@@ -64,7 +64,6 @@ jobs:
         if: hashFiles('bot/package.json') != ''
         working-directory: bot
         run: |
-          cp ../.github/ci/bot-package-lock.json package-lock.json
           npm ci --ignore-scripts --no-audit --no-fund
           npm run typecheck
           npm test

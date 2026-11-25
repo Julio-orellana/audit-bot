@@ -99,6 +99,7 @@ function limites(periodo: Periodo, hoy: Date): Limites {
       return [sumarDias(hoy, -indiceSemana(hoy)), hoy];
     case "semana_pasada":
     case "fin_de_semana": {
+      if (periodo.tipo === "fin_de_semana" && indiceSemana(hoy) === 6) return [sumarDias(hoy, -1), hoy];
       const domingo = sumarDias(hoy, -indiceSemana(hoy) - 1);
       return [sumarDias(domingo, periodo.tipo === "semana_pasada" ? -6 : -1), domingo];
     }
@@ -108,8 +109,11 @@ function limites(periodo: Periodo, hoy: Date): Limites {
     }
     case "quincena": {
       const inicio = conDia(hoy, hoy.getUTCDate() <= 15 ? 1 : 16);
-      if (periodo.modo === undefined || periodo.modo === "actual") return [inicio, hoy];
-      if (periodo.modo !== "ultima_cerrada") throw new ErrorPeriodo("periodo_invalido");
+      const modo = periodo.modo === undefined
+        ? (inicio.getTime() === hoy.getTime() ? "ultima_cerrada" : "actual")
+        : periodo.modo;
+      if (modo === "actual") return [inicio, hoy];
+      if (modo !== "ultima_cerrada") throw new ErrorPeriodo("periodo_invalido");
       const fin = sumarDias(inicio, -1);
       return [conDia(fin, fin.getUTCDate() === 15 ? 1 : 16), fin];
     }
@@ -179,7 +183,7 @@ export function resolverPeriodo(periodo: Periodo | null = null, ahora = new Date
     return {
       desde: desde.toISOString().slice(0, 10),
       hasta: hasta.toISOString().slice(0, 10),
-      etiqueta: etiqueta(desde, hasta),
+      etiqueta: etiqueta(desde, hasta) + (consulta.tipo === "fin_de_semana" && hasta.getTime() === hoy.getTime() ? " (hasta ahora)" : ""),
     };
   } catch (error) {
     if (error instanceof ErrorPeriodo) return { error: error.codigo };

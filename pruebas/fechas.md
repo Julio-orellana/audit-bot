@@ -28,13 +28,13 @@ Ambas funciones devuelven `{desde, hasta, etiqueta}` con fechas ISO inclusivas o
 
 Los meses admiten 1–12 o su nombre en español. Los nombres de mes y de día de semana se envían en minúsculas, con tilde cuando corresponde. En una fecha de calendario, `dia` es obligatorio. Para `mes` y `anio`, omitir el campo o enviarlo como `null` expresa que el dueño lo dejó implícito. En el tipo `mes`, el mes sí es obligatorio.
 
-## Decisiones pendientes de confirmación de Julio
+## Decisiones confirmadas por Julio el 25/11/2026
 
 | Ambigüedad | Decisión tomada | Por qué |
 | --- | --- | --- |
 | «El viernes», dicho un viernes | Elegir el viernes de hace siete días. | El banco pide el más reciente «ya pasado». Hoy todavía está en curso. |
-| «El finde», dicho sábado o domingo | Usar el fin de semana anterior hasta el lunes a las 00:00. | Solo entonces han terminado los dos días que pide el banco. |
-| «La quincena» | Por defecto, del 1 o del 16 hasta hoy. Con `modo: ultima_cerrada`, devolver la mitad anterior completa. | Distingue «cuánto llevamos» de «cómo cerró» y respeta la duración real del mes. |
+| «El finde», dicho sábado o domingo | El domingo, usar el sábado de ayer y hoy con la etiqueta «(hasta ahora)». El sábado y de lunes a viernes, usar el último fin de semana completo. | El domingo ya hay datos del fin de semana en curso. |
+| «La quincena» | Sin modo, el 1 y el 16 se usa la última quincena cerrada. Los demás días, del 1 o del 16 hasta hoy. Con `modo: ultima_cerrada`, devolver la mitad anterior completa. | Distingue «cuánto llevamos» de «cómo cerró» y respeta la duración real del mes. |
 | Mes nombrado | Para el mes actual, terminar hoy. Un mes posterior sin año da error de futuro. | El banco admite lo que va del mes y la spec indica usar el año actual cuando se omite. |
 | «Los últimos N días» y el límite de 366 | Incluir hoy como uno de los N. Contar ambos extremos del rango. «Hace N días» consulta una sola fecha, incluso si es antigua. | El límite controla cuántos días se consultan. |
 | «Del 1 al 15» y fechas incompletas | Usar el mes de Guatemala si falta en ambos extremos. Si se menciona un solo mes, compartirlo. Cada año omitido toma el año actual. | Permite «del 1 al 15 de octubre» sin pedirle al modelo que complete el calendario. |

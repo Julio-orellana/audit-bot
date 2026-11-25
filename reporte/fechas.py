@@ -67,6 +67,8 @@ def _limites(periodo, hoy):
         case "esta_semana":
             return hoy - hoy.weekday() * DIA, hoy
         case "semana_pasada" | "fin_de_semana" as tipo:
+            if tipo == "fin_de_semana" and hoy.weekday() == 6:
+                return hoy - DIA, hoy
             domingo = hoy - (hoy.weekday() + 1) * DIA
             return domingo - (6 if tipo == "semana_pasada" else 1) * DIA, domingo
         case "dia_semana":
@@ -74,7 +76,7 @@ def _limites(periodo, hoy):
             return dia, dia
         case "quincena":
             inicio = hoy.replace(day=1 if hoy.day <= 15 else 16)
-            modo = periodo.get("modo", "actual")
+            modo = periodo.get("modo", "ultima_cerrada" if hoy == inicio else "actual")
             if modo == "actual":
                 return inicio, hoy
             if modo != "ultima_cerrada":
@@ -156,4 +158,7 @@ def resolver_periodo(periodo: dict | None = None, ahora: datetime | None = None)
         return {"error": "fecha_futura"}
     if (hasta - desde).days >= 366:
         return {"error": "periodo_demasiado_largo"}
-    return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "etiqueta": _etiqueta(desde, hasta)}
+    etiqueta = _etiqueta(desde, hasta)
+    if periodo.get("tipo") == "fin_de_semana" and hasta == hoy:
+        etiqueta += " (hasta ahora)"
+    return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "etiqueta": etiqueta}

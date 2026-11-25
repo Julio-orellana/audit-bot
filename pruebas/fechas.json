@@ -117,7 +117,19 @@
     "id": "finde-el-domingo-sin-cerrar",
     "ahora": "2026-11-22T23:59:59-06:00",
     "periodo": {"tipo": "fin_de_semana"},
-    "esperado": {"desde": "2026-11-14", "hasta": "2026-11-15", "etiqueta": "del sábado 14 al domingo 15 de noviembre de 2026"}
+    "esperado": {"desde": "2026-11-21", "hasta": "2026-11-22", "etiqueta": "del sábado 21 al domingo 22 de noviembre de 2026 (hasta ahora)"}
+  },
+  {
+    "id": "finde-domingo-0030",
+    "ahora": "2026-11-22T00:30:00-06:00",
+    "periodo": {"tipo": "fin_de_semana"},
+    "esperado": {"desde": "2026-11-21", "hasta": "2026-11-22", "etiqueta": "del sábado 21 al domingo 22 de noviembre de 2026 (hasta ahora)"}
+  },
+  {
+    "id": "finde-domingo-1200",
+    "ahora": "2026-11-22T12:00:00-06:00",
+    "periodo": {"tipo": "fin_de_semana"},
+    "esperado": {"desde": "2026-11-21", "hasta": "2026-11-22", "etiqueta": "del sábado 21 al domingo 22 de noviembre de 2026 (hasta ahora)"}
   },
   {
     "id": "finde-al-cerrar-el-domingo",
@@ -177,7 +189,7 @@
     "id": "quincena-primer-dia",
     "ahora": "2026-11-01T12:00:00-06:00",
     "periodo": {"tipo": "quincena"},
-    "esperado": {"desde": "2026-11-01", "hasta": "2026-11-01", "etiqueta": "domingo 1 de noviembre de 2026"}
+    "esperado": {"desde": "2026-10-16", "hasta": "2026-10-31", "etiqueta": "del viernes 16 al sábado 31 de octubre de 2026"}
   },
   {
     "id": "quincena-dia-14",
@@ -195,7 +207,19 @@
     "id": "quincena-dia-16",
     "ahora": "2026-11-16T12:00:00-06:00",
     "periodo": {"tipo": "quincena"},
-    "esperado": {"desde": "2026-11-16", "hasta": "2026-11-16", "etiqueta": "lunes 16 de noviembre de 2026"}
+    "esperado": {"desde": "2026-11-01", "hasta": "2026-11-15", "etiqueta": "del domingo 1 al domingo 15 de noviembre de 2026"}
+  },
+  {
+    "id": "quincena-sin-modo-2027-03-01",
+    "ahora": "2027-03-01T12:00:00-06:00",
+    "periodo": {"tipo": "quincena"},
+    "esperado": {"desde": "2027-02-16", "hasta": "2027-02-28", "etiqueta": "del martes 16 al domingo 28 de febrero de 2027"}
+  },
+  {
+    "id": "quincena-sin-modo-2028-02-16",
+    "ahora": "2028-02-16T12:00:00-06:00",
+    "periodo": {"tipo": "quincena"},
+    "esperado": {"desde": "2028-02-01", "hasta": "2028-02-15", "etiqueta": "del martes 1 al martes 15 de febrero de 2028"}
   },
   {
     "id": "quincena-en-curso",

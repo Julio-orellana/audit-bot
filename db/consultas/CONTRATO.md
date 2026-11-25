@@ -40,11 +40,11 @@ Lo que cambia respecto a las specs está marcado con **«Cambio»** y resumido e
 
 ### 1.3 Normalización de texto para buscar
 
-`nombre_busqueda`, `categoria_busqueda` y el `:texto` de `buscar_productos.sql` usan la misma función, que Python y TypeScript deben repetir tal cual:
+`nombre_busqueda`, `categoria_busqueda` y el `:texto` de `buscar_productos.sql` usan la misma función. En SQL está en un solo lugar, `reportes.normalizar(texto)`, y las consultas la llaman en vez de repetirla. Python y TypeScript la necesitan también (diccionario de sinónimos) y deben repetirla tal cual:
 
 1. Cambiar cada carácter de `ORIGEN` por el de la misma posición en `DESTINO`; cualquier otro carácter queda igual.
-2. Pasar a minúsculas.
-3. Cambiar cada tramo de espacio, tabulador o salto de línea por **un** espacio y quitar los de los extremos.
+2. Pasar a minúsculas **solo las letras de la A a la Z**. No se usa la conversión del idioma ni de la base, para que dé lo mismo en cualquier servidor.
+3. Cambiar cada tramo de espacio, tabulador, salto de línea o retorno de carro por **un** espacio y quitar los de los extremos.
 
 ```
 ORIGEN  = ÁÀÄÂÃÉÈËÊÍÌÏÎÓÒÖÔÕÚÙÜÛÑÇáàäâãéèëêíìïîóòöôõúùüûñç
@@ -54,6 +54,8 @@ DESTINO = AAAAAEEEEIIIIOOOOOUUUUNCaaaaaeeeeiiiiooooouuuunc
 Ejemplos: `Ron zacapà edicion` → `ron zacapa edicion` · `MARINERO PEQUEÑO` → `marinero pequeno` · `TACO DE  PUYASO` → `taco de puyaso`.
 
 Quitar la «s» final de los plurales («gallos» → «gallo») es trabajo de quien llama (003 `plan.md` §4) y se aplica solo al texto buscado, nunca a `nombre_busqueda`.
+
+`buscar_productos.sql` vuelve a pasar `:texto` por `reportes.normalizar()`: aplicarla dos veces no cambia nada, y así un cliente que normalice distinto no deja de encontrar productos.
 
 ### 1.4 Día, jornada y zona
 
@@ -68,6 +70,7 @@ Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_cata
 | Función | Devuelve |
 | --- | --- |
 | `reportes.info()` | 1 fila |
+| `reportes.normalizar(texto text)` | Un `text`: el texto normalizado (§1.3). Nulo si recibe nulo. **Cambio: no estaba en 001 `plan.md` §3.** |
 | `reportes.productos()` | 1 fila por producto (activos e inactivos) |
 | `reportes.ventas(desde date, hasta date)` | 1 fila por venta vigente |
 | `reportes.perdidas(desde date, hasta date)` | 1 fila por merma o faltante confirmado |
@@ -204,26 +207,28 @@ Devuelve los elementos cuyo `dia` está entre `desde` y `hasta` y, si `incluir_a
 | `tipo` | Origen | `dia` | `momento` | `cantidad` | `monto` | `quien` | `motivo` | `abierto` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `venta_eliminada` | corrección `eliminacion` de una venta | día de la corrección | hora de la corrección | la de la venta borrada | `cantidad × precio_venta_unitario` | quien la borró | motivo escrito | no |
-| `registro_eliminado` | corrección `eliminacion` de otra cosa (merma, ajuste, compra, conteo) | ídem | ídem | la del registro, si la tiene | merma o ajuste: `cantidad × costo_unitario_snapshot`; otros: nulo | ídem | ídem | no |
+| `registro_eliminado` | corrección `eliminacion` de otra cosa (merma, ajuste, compra, conteo) | ídem | ídem | la del registro, si la tiene | merma o faltante confirmado (ajuste con `cantidad > 0`): `cantidad × costo_unitario_snapshot`; otros: nulo | ídem | ídem | no |
 | `registro_editado` | corrección `edicion` | ídem | ídem | la de **antes** del cambio | nulo | quien lo cambió | ídem | no |
 | `faltante_sin_revisar` | discrepancia `pendiente` con diferencia vigente < 0 | fecha del conteo | hora del conteo | unidades que faltan | `cantidad × costo promedio` | quien contó | nulo | **sí** |
 | `sobrante_sin_revisar` | discrepancia `pendiente` con diferencia vigente > 0 | ídem | ídem | unidades que sobran | `cantidad × costo promedio` | ídem | nulo | **sí** |
-| `revisar_de_nuevo` | discrepancia con `requiere_revision` | ídem | ídem | valor absoluto de la diferencia vigente | `cantidad × costo promedio` | ídem | nulo | **sí** |
+| `revisar_de_nuevo` | discrepancia `pendiente` con `requiere_revision` | ídem | ídem | valor absoluto de la diferencia vigente | `cantidad × costo promedio` | ídem | nulo | **sí** |
 | `faltante_descartado` | discrepancia `descartada` con `diferencia < 0` | día de `resuelta_en` | `resuelta_en` | unidades que faltaban | `cantidad × costo promedio` | quien la descartó | nota | no |
 | `faltante_reducido` | discrepancia `resuelta` con `0 ≤ cantidad_confirmada < −diferencia` | ídem | ídem | unidades que faltaban | `(faltaban − confirmadas) × costo promedio`: lo que quedó sin contar | quien la resolvió | nota | no |
 | `reloj_mal_puesto` | `reloj_sospechoso` en salidas, compras o conteos | `fecha` del registro | `creado_en` (servidor) | la del registro | nulo | quien lo registró | nulo | no |
 
 - **Diferencia vigente** = `diferencia_recalculada` si existe; si no, `diferencia`.
 - **Costo promedio** = el de `Producto.costo_promedio(hasta_fecha = fecha del conteo)`: Σ(`cantidad × costo_unitario`) ÷ Σ `cantidad` de las compras del producto con `fecha ≤` la del conteo, a 2 decimales con el mismo redondeo de Audit App (mitad al par); `0.00` si no hay compras.
-- Una discrepancia pendiente con `requiere_revision` aparece **dos veces** (como faltante o sobrante sin revisar y como `revisar_de_nuevo`), con la misma `referencia`.
+- Una discrepancia pendiente con `requiere_revision` aparece **dos veces** (como faltante o sobrante sin revisar y como `revisar_de_nuevo`), con la misma `referencia`. Si al recalcular quedó en 0, solo aparece como `revisar_de_nuevo`.
+- Un faltante resuelto con `cantidad_confirmada = 0` («revisado, no hay nada que ajustar») cuenta como `faltante_reducido`.
 - Las notas automáticas (`accion = 'nota'`) no aparecen.
+- Un dato dañado dentro de una corrección (una cantidad que no es número, por ejemplo) deja nulos `cantidad` y `monto`; nunca hace fallar la función.
 
 Claves de `detalle`:
 
 | Tipos | Claves |
 | --- | --- |
 | Correcciones | `registro` (`venta` \| `merma` \| `ajuste` \| `salida` \| `compra` \| `conteo` \| `otro`), `antes` (objeto), y en ediciones `despues` (objeto) y `cambios` (lista de claves que cambiaron). `antes` y `despues` solo copian: `tipo`, `fecha`, `cantidad`, `precio_venta_unitario`, `costo_unitario_snapshot`, `producto_nombre`, `registrado_por_username`. |
-| Discrepancias | `fecha_conteo`, `contado`, `diferencia` (la vigente en pendientes; la original en cerradas), `costo_unitario`; además `diferencia_original` en `revisar_de_nuevo` y `cantidad_confirmada` en `faltante_reducido` |
+| Discrepancias | `fecha_conteo`, `contado`, `diferencia` (la vigente en pendientes; la original en cerradas), `costo_unitario` (texto con 2 decimales, como los precios de las correcciones); además `diferencia_original` en `revisar_de_nuevo` y `cantidad_confirmada` en `faltante_reducido` |
 | `reloj_mal_puesto` | `registro` (`venta` \| `merma` \| `ajuste` \| `compra` \| `conteo`), `ocurrido_en`, `creado_en` |
 
 ### 2.8 `corte_datos()`
@@ -470,7 +475,7 @@ Columnas: las 11 de §2.7, más:
 | --- | --- | --- |
 | `:texto` | `text` | Ya normalizado (§1.3). Vacío = sin resultados. |
 
-Coincide un producto cuando **todas** las palabras de `:texto` están dentro de su `nombre_busqueda`, en cualquier orden. Hasta **10** filas; orden: `coincidencia` (exacta, prefijo, palabra, contiene), activos antes que inactivos, `nombre`.
+Coincide un producto cuando **todas** las palabras de `reportes.normalizar(:texto)` están dentro de su `nombre_busqueda`, en cualquier orden. Hasta **10** filas; orden: `coincidencia` (exacta, prefijo, palabra, contiene), activos antes que inactivos, `nombre`.
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
@@ -761,3 +766,5 @@ Para todo `periodo`: `n` de 1 a 366; rangos al revés, futuros o de más de 366 
 | 6 | Consultas nuevas `info.sql` y `categorias.sql` | La comprobación de versión (001 R6) y pasar de nombre de categoría a id |
 | 7 | `periodo`: tipo `hace_n_dias`, `periodo` nulo y `mes` como número | Banco §10 («antier», período por defecto) |
 | 8 | Columnas `total_*` en las consultas con detalle | Las herramientas recortan a 20 filas y el modelo no puede sumar |
+| 9 | Función nueva `reportes.normalizar(texto)` | Una sola definición de «minúsculas sin tildes» para `nombre_busqueda`, las categorías y el texto buscado |
+| 10 | De `auth_user`, `reportes_definidor` solo puede leer `id`, `username`, `first_name` y `last_name` (permiso por columna) | 001 R5: aunque una función tuviera un error, no podría sacar contraseñas ni correos |

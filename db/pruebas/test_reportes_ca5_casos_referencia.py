@@ -8,7 +8,7 @@ from __future__ import annotations
 import datetime as dt
 from decimal import Decimal
 
-from conftest import DIA_D
+from reportes_base import DIA_D
 
 D = dt.date.fromisoformat(DIA_D)
 GT = dt.timezone(dt.timedelta(hours=-6))

@@ -9,7 +9,7 @@ import random
 from decimal import Decimal
 
 import reportes_ayudas as ay
-from conftest import DIA_D, FUNCIONES
+from reportes_base import DIA_D, FUNCIONES
 
 D = dt.date.fromisoformat(DIA_D)
 PROHIBIDAS = ("password", "email", "token", "secret", "is_")

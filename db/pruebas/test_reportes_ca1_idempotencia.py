@@ -9,7 +9,7 @@ import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict
 
-from conftest import PERMISOS, REPORTES, ROL_LECTOR, aplicar, lineas
+from reportes_base import PERMISOS, REPORTES, ROL_LECTOR, aplicar, lineas
 
 
 def _estado(conninfo: str) -> dict:

@@ -14,7 +14,7 @@ from decimal import Decimal
 import psycopg
 import pytest
 
-from conftest import DIA_D
+from reportes_base import DIA_D
 
 D = dt.date.fromisoformat(DIA_D)
 

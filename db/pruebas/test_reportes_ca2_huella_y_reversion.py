@@ -12,7 +12,7 @@ import re
 
 import psycopg
 
-from conftest import DEFINIDOR, HUELLA, LECTOR, PERMISOS, REPORTES, ROL_LECTOR, lineas
+from reportes_base import DEFINIDOR, HUELLA, LECTOR, PERMISOS, REPORTES, ROL_LECTOR, lineas
 
 
 def _reversion_documentada(ruta: pathlib.Path) -> list[str]:
@@ -22,6 +22,21 @@ def _reversion_documentada(ruta: pathlib.Path) -> list[str]:
     sentencias = [m.group(1).strip() for m in re.finditer(r"^--   (\S.*)$", bloque, re.M)]
     assert sentencias[0] == "BEGIN;" and sentencias[-1] == "COMMIT;", ruta.name
     return sentencias[1:-1]
+
+
+def _usado_en_otra_base(con, rol: str) -> bool:
+    """Los roles son de todo el servidor. En Neon hay una sola base; en CI, el flujo aplica
+    `reportes.sql` en otra base del mismo servidor, y entonces el rol no se puede borrar desde esta."""
+    return con.execute(
+        """SELECT EXISTS (
+                    SELECT 1
+                      FROM pg_shdepend d
+                      JOIN pg_database b ON b.oid = d.dbid
+                     WHERE d.refclassid = 'pg_authid'::regclass
+                       AND d.refobjid = (SELECT oid FROM pg_roles WHERE rolname = %s)
+                       AND b.datname <> current_database()) AS usado""",
+        (rol,),
+    ).fetchone()["usado"]
 
 
 def test_la_huella_no_cambia_al_aplicar(entorno, dueno):
@@ -71,7 +86,7 @@ def test_un_permiso_de_mas_al_definidor_sale_en_la_lista_de_permisos(dueno):
 
 def test_volver_a_aplicar_quita_al_definidor_cualquier_permiso_de_mas(entorno):
     """`reportes.sql` deja al definidor con lo suyo y nada más, aunque alguien le haya dado algo."""
-    from conftest import aplicar
+    from reportes_base import aplicar
 
     with psycopg.connect(entorno.dueno, autocommit=True) as con:
         antes = lineas(con, PERMISOS)
@@ -90,20 +105,28 @@ def test_la_reversion_completa_deja_la_base_como_estaba(entorno, dueno):
     assert reversion_reportes[0] == "DROP SCHEMA reportes CASCADE;"
     assert reversion_lector[-1] == f"DROP ROLE {LECTOR};"
 
+    # En un servidor compartido (CI) el rol sigue en uso en otra base: ahí no se borra.
+    compartidos = {rol for rol in (DEFINIDOR, LECTOR) if _usado_en_otra_base(dueno, rol)}
+
+    def ejecutar(sentencia: str) -> None:
+        if sentencia.startswith("DROP ROLE") and sentencia.split()[-1].rstrip(";") in compartidos:
+            return
+        dueno.execute(sentencia)
+
     with dueno.transaction(force_rollback=True):
         # 1. El esquema, con todas sus funciones.
-        dueno.execute(reversion_reportes[0])
+        ejecutar(reversion_reportes[0])
         # 2. El lector. Sin esquema, solo quedan sus dos últimas líneas (lo dice el archivo).
         for sentencia in reversion_lector[-2:]:
-            dueno.execute(sentencia)
+            ejecutar(sentencia)
         # 3. El definidor.
         for sentencia in reversion_reportes[1:]:
-            dueno.execute(sentencia)
+            ejecutar(sentencia)
 
         assert tuple(lineas(dueno, HUELLA)) == entorno.huella_inicial
         assert lineas(dueno, PERMISOS) == []
         roles = dueno.execute("SELECT rolname FROM pg_roles WHERE rolname LIKE 'reportes%'").fetchall()
-        assert roles == []
+        assert {r["rolname"] for r in roles} == compartidos
         esquema = dueno.execute("SELECT 1 FROM pg_namespace WHERE nspname = 'reportes'").fetchall()
         assert esquema == []
         por_defecto = dueno.execute("SELECT count(*) AS n FROM pg_default_acl").fetchone()

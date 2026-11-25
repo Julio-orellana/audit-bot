@@ -14,7 +14,7 @@ import pytest
 
 import reportes_ayudas as ay
 import reportes_referencia as ref
-from conftest import DIA_D
+from reportes_base import DIA_D
 
 D = dt.date.fromisoformat(DIA_D)
 GT = dt.timezone(dt.timedelta(hours=-6))

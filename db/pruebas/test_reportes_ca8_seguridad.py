@@ -15,7 +15,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from conftest import DEFINIDOR, DIA_D, DUENO, FUNCIONES, LECTOR, PERMISOS, lineas
+from reportes_base import DEFINIDOR, DIA_D, DUENO, FUNCIONES, LECTOR, PERMISOS, lineas
 
 D = dt.date.fromisoformat(DIA_D)
 
@@ -303,10 +303,14 @@ def test_el_definidor_no_escribe_ni_entra_ni_crea(lector):
 
 def test_solo_el_dueno_de_la_base_es_miembro_del_definidor(lector):
     """Queda documentado en `reportes.sql`: es lo que permite cambiar el dueño de las funciones."""
+    # Un superusuario no cuenta: puede actuar como cualquier rol, sea o no miembro.
+    # (En CI, `postgres` aplica `reportes.sql` en otra base del mismo servidor.)
     miembros = lector.execute(
-        """SELECT pg_get_userbyid(m.member) AS miembro, m.inherit_option, m.set_option
+        """SELECT r.rolname AS miembro, m.inherit_option, m.set_option
              FROM pg_auth_members m
+             JOIN pg_roles r ON r.oid = m.member
             WHERE m.roleid = (SELECT oid FROM pg_roles WHERE rolname = %s)
+              AND NOT r.rolsuper
               AND (m.inherit_option OR m.set_option)""",
         (DEFINIDOR,),
     ).fetchall()

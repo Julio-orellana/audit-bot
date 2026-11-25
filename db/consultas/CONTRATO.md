@@ -1,0 +1,763 @@
+# Contrato · consultas compartidas y herramientas del bot
+
+| Campo | Valor |
+| --- | --- |
+| Versión del contrato | **1.0.0** (la que devuelve `reportes.info()`) |
+| Estado | Propuesto el 25/11/2026 para congelar. Después se cambia solo con un PR propio (`roadmap.md`). |
+| Fuentes | 001 `plan.md` §3 y §4 · 003 `spec.md` §4 · `banco-preguntas.md` §10 |
+| Lo cumplen | `db/reportes.sql` (funciones), `db/consultas/*.sql` (día 2), `reporte/` y `bot/src/herramientas/` |
+
+Este archivo fija **firmas**: nombres, parámetros, columnas y tipos. No fija el SQL de adentro.
+Lo que cambia respecto a las specs está marcado con **«Cambio»** y resumido en §6.
+
+## 1. Reglas comunes
+
+### 1.1 Parámetros de las consultas
+
+- Se escriben `:nombre`, con `nombre` = `[a-z_][a-z0-9_]*`.
+- Un `:nombre` es parámetro solo si **no** lo precede otro `:` ni una letra, dígito o `_`. Así `::date` es una conversión de tipo y no un parámetro. Expresión de referencia: `(?<![:\w]):([a-z_][a-z0-9_]*)`.
+- Cada uso lleva su conversión explícita (`:desde::date`, `:producto_ids::bigint[]`), para que ningún cliente tenga que adivinar tipos.
+- Un mismo nombre puede aparecer varias veces. En TypeScript todas sus apariciones van al mismo `$n`; en Python, a `%(nombre)s`.
+- Las consultas **no** usan `%` (se busca con `strpos`, no con `LIKE`) ni llevan `:palabra` dentro de comentarios o textos. El traductor de Python duplica igualmente cualquier `%`.
+- Cada archivo es **una sola sentencia** `SELECT` (puede empezar por `WITH`), sin `;` intermedios, y lee **solo** `reportes.*`.
+- «Nulo» en la columna *Admite nulo* significa que se puede pasar `NULL`; si no lo dice, es obligatorio.
+
+### 1.2 Tipos y cómo llegan a cada cliente
+
+| Tipo SQL | Se usa para | Python (`psycopg`) | TypeScript (`pg`) |
+| --- | --- | --- | --- |
+| `date` | días | `datetime.date` | **Configurar el tipo 1082 como texto** (`'AAAA-MM-DD'`). Por defecto `pg` crea un `Date` a medianoche local y corre el día. |
+| `timestamptz` | instantes | `datetime` con zona | `Date` (instante correcto; se muestra en `America/Guatemala`) |
+| `numeric` | dinero, siempre con 2 decimales | `Decimal` | **texto** (`'575.00'`). No pasar por `number`. |
+| `integer` | cantidades de una fila, factor, porcentajes | `int` | `number` |
+| `bigint` | ids y sumas de cantidades | `int` | **texto** por defecto; convertir con `Number()` (ningún valor de este proyecto pasa de 2^53) |
+| `bigint[]` | listas de ids | `list[int]` | `number[]` |
+| `text`, `boolean`, `jsonb` | — | `str`, `bool`, `dict` | `string`, `boolean`, objeto |
+
+- Dinero: quetzales con 2 decimales exactos. Ninguna pieza redondea ni suma dinero por su cuenta.
+- Porcentajes: `integer`, redondeado en SQL (mitad hacia afuera). Nulo cuando el período anterior vale 0.
+- Los totales que necesita una respuesta vienen **ya calculados** en columnas `total_*`, aunque el cliente recorte filas.
+
+### 1.3 Normalización de texto para buscar
+
+`nombre_busqueda`, `categoria_busqueda` y el `:texto` de `buscar_productos.sql` usan la misma función, que Python y TypeScript deben repetir tal cual:
+
+1. Cambiar cada carácter de `ORIGEN` por el de la misma posición en `DESTINO`; cualquier otro carácter queda igual.
+2. Pasar a minúsculas.
+3. Cambiar cada tramo de espacio, tabulador o salto de línea por **un** espacio y quitar los de los extremos.
+
+```
+ORIGEN  = ÁÀÄÂÃÉÈËÊÍÌÏÎÓÒÖÔÕÚÙÜÛÑÇáàäâãéèëêíìïîóòöôõúùüûñç
+DESTINO = AAAAAEEEEIIIIOOOOOUUUUNCaaaaaeeeeiiiiooooouuuunc
+```
+
+Ejemplos: `Ron zacapà edicion` → `ron zacapa edicion` · `MARINERO PEQUEÑO` → `marinero pequeno` · `TACO DE  PUYASO` → `taco de puyaso`.
+
+Quitar la «s» final de los plurales («gallos» → «gallo») es trabajo de quien llama (003 `plan.md` §4) y se aplica solo al texto buscado, nunca a `nombre_busqueda`.
+
+### 1.4 Día, jornada y zona
+
+- `fecha` es la columna `fecha` del registro (D1 = A). Todos los rangos `desde`–`hasta` filtran por `fecha` y son **inclusivos** en los dos extremos.
+- `jornada` acompaña a `fecha`: con `hora_corte_jornada = 0` (hoy) es igual a `fecha`; con una hora de corte `h > 0` sería el día en `America/Guatemala` de `ocurrido_en` menos `h` horas. Pasar a filtrar por `jornada` (D1 = B) sube la versión mayor.
+- El día de un **evento** (corrección, resolución de un faltante, confirmación) es el día calendario en `America/Guatemala` de su hora en el servidor.
+
+## 2. Funciones del esquema `reportes` (lo que leen las consultas)
+
+Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_catalog, public`, cuerpo en texto y dueño `reportes_definidor`. El lector (`reportes_lector`) solo tiene `EXECUTE`.
+
+| Función | Devuelve |
+| --- | --- |
+| `reportes.info()` | 1 fila |
+| `reportes.productos()` | 1 fila por producto (activos e inactivos) |
+| `reportes.ventas(desde date, hasta date)` | 1 fila por venta vigente |
+| `reportes.perdidas(desde date, hasta date)` | 1 fila por merma o faltante confirmado |
+| `reportes.resumen_diario(desde date, hasta date)` | 1 fila por día con al menos una venta o una pérdida |
+| `reportes.existencias()` | 1 fila por producto (base y derivados) |
+| `reportes.para_revisar(desde date, hasta date, incluir_abiertos boolean DEFAULT true)` | 1 fila por elemento |
+| `reportes.corte_datos()` | 1 fila |
+
+### 2.1 `info()`
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `version` | `text` | Semver del contrato: `1.0.0` |
+| `zona` | `text` | `America/Guatemala` |
+| `hora_corte_jornada` | `integer` | `0` (D1 = A) |
+
+### 2.2 `productos()`
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `producto_id` | `bigint` | |
+| `nombre` | `text` | |
+| `nombre_busqueda` | `text` | §1.3 |
+| `categoria_id` | `bigint` | |
+| `categoria` | `text` | |
+| `activo` | `boolean` | |
+| `es_derivado` | `boolean` | `producto_base_id` de Audit App no es nulo |
+| `producto_base_id` | `bigint` | El de su base; **el propio id** si es base |
+| `producto_base` | `text` | Nombre de su base; el propio si es base |
+| `factor` | `integer` | `factor_equivalencia` si es derivado; `1` si es base |
+| `precio_venta_actual` | `numeric` | Precio de hoy en el catálogo (no el de una venta pasada) |
+
+### 2.3 `ventas(desde, hasta)`
+
+`tipo = 'venta'` y `fecha` entre `desde` y `hasta`.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `movimiento_id` | `bigint` | |
+| `fecha` | `date` | |
+| `jornada` | `date` | §1.4 |
+| `ocurrido_en` | `timestamptz` | Hora del equipo que registró |
+| `creado_en` | `timestamptz` | Hora en que llegó al servidor |
+| `producto_id` | `bigint` | Tal como se vendió |
+| `producto` | `text` | |
+| `categoria` | `text` | La del producto vendido |
+| `producto_base_id` | `bigint` | Como en `productos()` |
+| `producto_base` | `text` | |
+| `cantidad` | `integer` | |
+| `precio_unitario` | `numeric` | `precio_venta_unitario`; nulo si la venta no lo tiene |
+| `importe` | `numeric` | `cantidad × precio_unitario`; `0.00` si el precio es nulo (igual que la suma de Audit App) |
+| `costo_unitario` | `numeric` | `costo_unitario_snapshot` |
+| `costo` | `numeric` | `cantidad × costo_unitario` |
+| `unidades_base` | `bigint` | `cantidad × factor` (factor **actual**) |
+| `registrado_por` | `text` | Nombre para mostrar; nulo si ya no hay usuario |
+| `reloj_sospechoso` | `boolean` | |
+
+### 2.4 `perdidas(desde, hasta)`
+
+`tipo = 'merma'`, o `tipo = 'ajuste'` con `cantidad > 0`; `fecha` entre `desde` y `hasta`. Los sobrantes (`ajuste` con `cantidad < 0`) no aparecen.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `movimiento_id` | `bigint` | |
+| `fecha` | `date` | En un faltante confirmado es la fecha **del conteo** (D3 = A) |
+| `jornada` | `date` | §1.4 |
+| `confirmado_en` | `timestamptz` | `creado_en` del movimiento: cuándo se confirmó (o se registró la merma) |
+| `origen` | `text` | `merma` \| `faltante_confirmado` |
+| `producto_id` | `bigint` | |
+| `producto` | `text` | |
+| `producto_base_id` | `bigint` | |
+| `cantidad` | `integer` | |
+| `costo_unitario` | `numeric` | `costo_unitario_snapshot` |
+| `costo` | `numeric` | `cantidad × costo_unitario` |
+| `motivo` | `text` | |
+| `registrado_por` | `text` | |
+| `discrepancia_id` | `bigint` | Nulo en mermas y en ajustes registrados a mano |
+| `fecha_conteo` | `date` | Nulo si no hay conteo asociado |
+
+### 2.5 `resumen_diario(desde, hasta)`
+
+Se arma sumando `ventas()` y `perdidas()` del mismo rango: no tiene definiciones propias.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `fecha` | `date` | |
+| `vendio` | `numeric` | Σ `importe` |
+| `productos_vendidos` | `bigint` | Σ `cantidad` de las ventas (un cubetazo cuenta 1) |
+| `costo` | `numeric` | Σ `costo` de las ventas |
+| `perdida_mermas` | `numeric` | Σ `costo` con `origen = 'merma'` |
+| `perdida_faltantes` | `numeric` | Σ `costo` con `origen = 'faltante_confirmado'` |
+| `perdida` | `numeric` | `perdida_mermas + perdida_faltantes` |
+| `ganancia` | `numeric` | `vendio − costo − perdida` |
+| `lineas_venta` | `bigint` | Número de ventas |
+
+### 2.6 `existencias()`
+
+Misma regla que `Producto.stock_teorico()` sin argumentos (todo lo registrado hasta ahora, sin filtrar por `activo` ni por `tipo`).
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `producto_id` | `bigint` | |
+| `producto` | `text` | |
+| `categoria` | `text` | |
+| `activo` | `boolean` | |
+| `es_derivado` | `boolean` | |
+| `producto_base_id` | `bigint` | Como en `productos()` |
+| `existencias` | `bigint` | Base: compras − salidas propias − Σ(salidas de cada derivado × su factor actual). **Nulo en derivados.** |
+| `alcanza_para` | `bigint` | Derivado: `floor(existencias de su base ÷ factor)`, redondeando hacia abajo también con negativos. Nulo en productos base y si el factor es 0. |
+| `ultimo_conteo_fecha` | `date` | Último conteo físico del producto (por `fecha`, `ocurrido_en`, `id`). Nulo en derivados y si nunca se contó. |
+| `ultimo_conteo_cantidad` | `integer` | |
+| `ultimo_conteo_ocurrido_en` | `timestamptz` | |
+
+`stock_teorico()` de Audit App = `coalesce(existencias, alcanza_para)`.
+
+### 2.7 `para_revisar(desde, hasta, incluir_abiertos)`
+
+Devuelve los elementos cuyo `dia` está entre `desde` y `hasta` y, si `incluir_abiertos`, además todos los que tienen `abierto = true`, sin importar su día.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `tipo` | `text` | Ver la tabla de abajo |
+| `dia` | `date` | Día al que pertenece el elemento |
+| `momento` | `timestamptz` | Instante del hecho |
+| `producto` | `text` | |
+| `cantidad` | `integer` | |
+| `monto` | `numeric` | Nulo donde no aplica |
+| `quien` | `text` | Nombre para mostrar |
+| `motivo` | `text` | Lo que escribió la persona |
+| `detalle` | `jsonb` | Solo las claves listadas abajo |
+| `referencia` | `text` | `correccion:<id>`, `discrepancia:<id>`, `movimiento:<id>`, `compra:<id>` o `conteo:<id>` |
+| `abierto` | `boolean` | `true` mientras nadie lo haya revisado |
+
+| `tipo` | Origen | `dia` | `momento` | `cantidad` | `monto` | `quien` | `motivo` | `abierto` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `venta_eliminada` | corrección `eliminacion` de una venta | día de la corrección | hora de la corrección | la de la venta borrada | `cantidad × precio_venta_unitario` | quien la borró | motivo escrito | no |
+| `registro_eliminado` | corrección `eliminacion` de otra cosa (merma, ajuste, compra, conteo) | ídem | ídem | la del registro, si la tiene | merma o ajuste: `cantidad × costo_unitario_snapshot`; otros: nulo | ídem | ídem | no |
+| `registro_editado` | corrección `edicion` | ídem | ídem | la de **antes** del cambio | nulo | quien lo cambió | ídem | no |
+| `faltante_sin_revisar` | discrepancia `pendiente` con diferencia vigente < 0 | fecha del conteo | hora del conteo | unidades que faltan | `cantidad × costo promedio` | quien contó | nulo | **sí** |
+| `sobrante_sin_revisar` | discrepancia `pendiente` con diferencia vigente > 0 | ídem | ídem | unidades que sobran | `cantidad × costo promedio` | ídem | nulo | **sí** |
+| `revisar_de_nuevo` | discrepancia con `requiere_revision` | ídem | ídem | valor absoluto de la diferencia vigente | `cantidad × costo promedio` | ídem | nulo | **sí** |
+| `faltante_descartado` | discrepancia `descartada` con `diferencia < 0` | día de `resuelta_en` | `resuelta_en` | unidades que faltaban | `cantidad × costo promedio` | quien la descartó | nota | no |
+| `faltante_reducido` | discrepancia `resuelta` con `0 ≤ cantidad_confirmada < −diferencia` | ídem | ídem | unidades que faltaban | `(faltaban − confirmadas) × costo promedio`: lo que quedó sin contar | quien la resolvió | nota | no |
+| `reloj_mal_puesto` | `reloj_sospechoso` en salidas, compras o conteos | `fecha` del registro | `creado_en` (servidor) | la del registro | nulo | quien lo registró | nulo | no |
+
+- **Diferencia vigente** = `diferencia_recalculada` si existe; si no, `diferencia`.
+- **Costo promedio** = el de `Producto.costo_promedio(hasta_fecha = fecha del conteo)`: Σ(`cantidad × costo_unitario`) ÷ Σ `cantidad` de las compras del producto con `fecha ≤` la del conteo, a 2 decimales con el mismo redondeo de Audit App (mitad al par); `0.00` si no hay compras.
+- Una discrepancia pendiente con `requiere_revision` aparece **dos veces** (como faltante o sobrante sin revisar y como `revisar_de_nuevo`), con la misma `referencia`.
+- Las notas automáticas (`accion = 'nota'`) no aparecen.
+
+Claves de `detalle`:
+
+| Tipos | Claves |
+| --- | --- |
+| Correcciones | `registro` (`venta` \| `merma` \| `ajuste` \| `salida` \| `compra` \| `conteo` \| `otro`), `antes` (objeto), y en ediciones `despues` (objeto) y `cambios` (lista de claves que cambiaron). `antes` y `despues` solo copian: `tipo`, `fecha`, `cantidad`, `precio_venta_unitario`, `costo_unitario_snapshot`, `producto_nombre`, `registrado_por_username`. |
+| Discrepancias | `fecha_conteo`, `contado`, `diferencia` (la vigente en pendientes; la original en cerradas), `costo_unitario`; además `diferencia_original` en `revisar_de_nuevo` y `cantidad_confirmada` en `faltante_reducido` |
+| `reloj_mal_puesto` | `registro` (`venta` \| `merma` \| `ajuste` \| `compra` \| `conteo`), `ocurrido_en`, `creado_en` |
+
+### 2.8 `corte_datos()`
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `ultimo_en_servidor` | `timestamptz` | El mayor entre `max(creado_en)` de salidas, compras y conteos y `max(fecha)` de correcciones. Nulo si no hay nada. |
+| `ultimo_ocurrido_en` | `timestamptz` | `max(ocurrido_en)` de salidas, compras y conteos, **sin** los que tienen `reloj_sospechoso` |
+
+## 3. Consultas compartidas (`db/consultas/*.sql`)
+
+### 3.1 `info.sql` — **Cambio: nueva**
+
+Sin parámetros. Una fila con las columnas de §2.1. Es lo que cada pieza lee para comprobar la versión mayor antes de trabajar (001 R6).
+
+### 3.2 `corte.sql`
+
+Sin parámetros. Una fila.
+
+| Columna | Tipo |
+| --- | --- |
+| `ultimo_en_servidor` | `timestamptz` |
+| `ultimo_ocurrido_en` | `timestamptz` |
+| `zona` | `text` |
+
+### 3.3 `resumen.sql`
+
+| Parámetro | Tipo |
+| --- | --- |
+| `:desde` | `date` |
+| `:hasta` | `date` |
+
+Siempre **una** fila; con ceros si no hubo movimientos.
+
+| Columna | Tipo |
+| --- | --- |
+| `desde`, `hasta` | `date` |
+| `vendio` | `numeric` |
+| `productos_vendidos` | `bigint` |
+| `costo` | `numeric` |
+| `perdida_mermas` | `numeric` |
+| `perdida_faltantes` | `numeric` |
+| `perdida` | `numeric` |
+| `ganancia` | `numeric` |
+| `lineas_venta` | `bigint` |
+| `dias_con_datos` | `integer` |
+
+### 3.4 `resumen_comparado.sql`
+
+| Parámetro | Tipo |
+| --- | --- |
+| `:desde`, `:hasta` | `date` |
+| `:desde_ant`, `:hasta_ant` | `date` |
+
+Siempre **una** fila. Para cada medida `m` de `vendio`, `productos_vendidos`, `costo`, `perdida` y `ganancia` hay cuatro columnas:
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `m` | como en §3.3 | Período pedido |
+| `m_ant` | ídem | Período anterior |
+| `m_dif` | ídem | `m − m_ant` |
+| `m_pct` | `integer` | `round(100 × m_dif ÷ abs(m_ant))`; **nulo si `m_ant = 0`** |
+
+Además: `desde`, `hasta`, `desde_ant`, `hasta_ant` (`date`), `perdida_mermas`, `perdida_faltantes` (`numeric`), `lineas_venta` (`bigint`), `dias_con_datos` y `dias_con_datos_ant` (`integer`).
+
+### 3.5 `resumen_por_dia.sql`
+
+| Parámetro | Tipo |
+| --- | --- |
+| `:desde`, `:hasta` | `date` |
+
+Una fila por **cada día calendario** del rango, en orden de `fecha`.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `fecha` | `date` | |
+| `con_datos` | `boolean` | Falso si ese día no tuvo ventas ni pérdidas (entonces lo demás va en cero) |
+| `vendio`, `costo`, `perdida_mermas`, `perdida_faltantes`, `perdida`, `ganancia` | `numeric` | |
+| `productos_vendidos`, `lineas_venta` | `bigint` | |
+
+### 3.6 `ventas_por_producto.sql` — **Cambio: se agrega `:orden`**
+
+| Parámetro | Tipo | Admite nulo | Regla |
+| --- | --- | --- | --- |
+| `:desde`, `:hasta` | `date` | | |
+| `:orden` | `text` | | `mas` \| `menos` |
+| `:limite` | `integer` | Nulo = sin límite | ≥ 1 |
+
+- `mas`: productos con al menos una venta en el rango, tal como se vendieron (un cubetazo es un cubetazo); orden `importe` ↓, `cantidad` ↓, `producto` ↑.
+- `menos`: productos **activos**, incluidos los que no vendieron nada; orden `importe` ↑, `cantidad` ↑, `producto` ↑.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `puesto` | `bigint` | 1, 2, 3… en el orden pedido |
+| `producto_id` | `bigint` | |
+| `producto` | `text` | |
+| `categoria` | `text` | |
+| `activo`, `es_derivado` | `boolean` | |
+| `producto_base_id` | `bigint` | |
+| `producto_base` | `text` | |
+| `factor` | `integer` | |
+| `cantidad` | `bigint` | Unidades tal como se vendieron |
+| `unidades_base` | `bigint` | |
+| `importe`, `costo` | `numeric` | |
+| `total_productos` | `bigint` | Filas antes de aplicar `:limite` |
+| `total_cantidad` | `bigint` | Suma antes de aplicar `:limite` |
+| `total_importe` | `numeric` | Ídem |
+
+### 3.7 `ventas_unidades_base.sql`
+
+| Parámetro | Tipo | Regla |
+| --- | --- | --- |
+| `:desde`, `:hasta` | `date` | |
+| `:producto_base_ids` | `bigint[]` | Ids de productos **base** (el `producto_base_id` que da `buscar_productos`). El id de un derivado no devuelve nada. |
+
+Por cada base pedido que exista: una fila por **presentación** (el propio base y cada derivado activo o con ventas en el rango), aunque su cantidad sea 0. Orden: `producto_base`, `es_derivado`, `producto`.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `producto_base_id` | `bigint` | |
+| `producto_base` | `text` | |
+| `producto_id` | `bigint` | La presentación |
+| `producto` | `text` | |
+| `es_derivado` | `boolean` | |
+| `factor` | `integer` | |
+| `cantidad` | `bigint` | De esa presentación |
+| `unidades_base` | `bigint` | `cantidad × factor` |
+| `importe` | `numeric` | |
+| `base_unidades` | `bigint` | Total del producto base (todas sus presentaciones) |
+| `base_importe` | `numeric` | Ídem |
+
+Nunca se suman productos base distintos: no hay total general.
+
+### 3.8 `ventas_por_categoria.sql` — **Cambio: varias categorías y `:limite`**
+
+| Parámetro | Tipo | Admite nulo | Regla |
+| --- | --- | --- | --- |
+| `:desde`, `:hasta` | `date` | | |
+| `:categoria_ids` | `bigint[]` | | Categoría del producto **tal como se vendió** (por eso «cervezas» pide Cervezas + Cubetazos) |
+| `:limite` | `integer` | Nulo = sin límite | |
+
+Una fila por producto con ventas en el rango; orden `importe` ↓, `producto` ↑. Sin filas = no se vendió nada.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `categoria_id` | `bigint` | |
+| `categoria` | `text` | |
+| `producto_id`, `producto_base_id` | `bigint` | |
+| `producto`, `producto_base` | `text` | |
+| `es_derivado` | `boolean` | |
+| `factor` | `integer` | |
+| `cantidad`, `unidades_base` | `bigint` | |
+| `importe` | `numeric` | |
+| `categoria_cantidad`, `categoria_unidades_base` | `bigint` | Total de esa categoría |
+| `categoria_importe` | `numeric` | Ídem |
+| `total_cantidad`, `total_unidades_base`, `total_productos` | `bigint` | Total de todas las categorías pedidas, antes de `:limite` |
+| `total_importe` | `numeric` | Ídem |
+
+### 3.9 `perdidas.sql`
+
+| Parámetro | Tipo |
+| --- | --- |
+| `:desde`, `:hasta` | `date` |
+
+Una fila por pérdida; orden `costo` ↓, `movimiento_id` ↑. Sin filas = no hubo pérdidas.
+
+| Columna | Tipo |
+| --- | --- |
+| `movimiento_id`, `producto_id`, `discrepancia_id` | `bigint` |
+| `fecha`, `fecha_conteo` | `date` |
+| `origen`, `producto`, `motivo`, `registrado_por` | `text` |
+| `cantidad` | `integer` |
+| `costo_unitario`, `costo` | `numeric` |
+| `confirmado_en` | `timestamptz` |
+| `total_mermas`, `total_faltantes`, `total_perdida` | `numeric` |
+| `total_filas` | `bigint` |
+
+### 3.10 `confirmadas_despues.sql` (D3)
+
+| Parámetro | Tipo |
+| --- | --- |
+| `:desde_evento`, `:hasta_evento` | `date` |
+
+Faltantes confirmados cuyo **día de confirmación** (Guatemala) cae en la ventana y cuya `fecha` es **anterior a `:desde_evento`**: pérdidas que ya están sumadas en un día anterior al del reporte. Orden: `confirmado_en` ↑.
+
+| Columna | Tipo |
+| --- | --- |
+| `movimiento_id`, `producto_id`, `discrepancia_id` | `bigint` |
+| `fecha`, `fecha_conteo`, `dia_confirmado` | `date` |
+| `confirmado_en` | `timestamptz` |
+| `producto`, `registrado_por` | `text` |
+| `cantidad` | `integer` |
+| `costo` | `numeric` |
+| `total_costo` | `numeric` |
+
+### 3.11 `existencias.sql` — **Cambio: varias categorías, `:orden` y `:limite`**
+
+| Parámetro | Tipo | Admite nulo | Regla |
+| --- | --- | --- | --- |
+| `:producto_ids` | `bigint[]` | Sí | |
+| `:categoria_ids` | `bigint[]` | Sí | |
+| `:orden` | `text` | Sí | `menos` \| `mas` |
+| `:limite` | `integer` | Sí | |
+
+- Filtro: sin `:producto_ids` ni `:categoria_ids`, todos los productos; con alguno, los que estén en cualquiera de las dos listas.
+- Con `:orden` nulo: base y derivados, orden `categoria`, `producto`.
+- Con `:orden`: **solo productos base, activos y con al menos una compra registrada** (`con_inventario`), por `existencias` ↑ (`menos`) o ↓ (`mas`). Es la lista de «qué se está acabando».
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `producto_id`, `producto_base_id` | `bigint` | |
+| `producto`, `categoria`, `producto_base` | `text` | |
+| `activo`, `es_derivado` | `boolean` | |
+| `factor` | `integer` | |
+| `con_inventario` | `boolean` | Su producto base tiene al menos una compra registrada |
+| `existencias` | `bigint` | Nulo en derivados (§2.6) |
+| `existencias_base` | `bigint` | Las de su producto base (en un base, las propias) |
+| `alcanza_para` | `bigint` | Solo en derivados |
+| `ultimo_conteo_fecha` | `date` | El de su producto base |
+| `ultimo_conteo_cantidad` | `integer` | Ídem |
+| `ultimo_conteo_ocurrido_en` | `timestamptz` | Ídem |
+| `total_existencias` | `bigint` | Σ `existencias` de los productos **base** del resultado, antes de `:limite` |
+| `total_filas` | `bigint` | Filas antes de `:limite` |
+
+### 3.12 `para_revisar.sql` — **Cambio: `:dia` pasa a `:desde` y `:hasta`**
+
+| Parámetro | Tipo |
+| --- | --- |
+| `:desde`, `:hasta` | `date` |
+
+Elementos con `dia` en el rango **y** todos los que siguen abiertos. El PDF diario pasa el mismo día en los dos; el bot, los últimos 7 días.
+
+Columnas: las 11 de §2.7, más:
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `prioridad` | `integer` | 1 borrados y cambios · 2 descartados y reducidos · 3 faltantes y sobrantes sin revisar · 4 revisar de nuevo · 5 reloj mal puesto |
+| `orden` | `bigint` | 1, 2, 3…: por `prioridad`, luego `monto` ↓ (nulos al final), luego `momento` ↓ |
+| `total_filas` | `bigint` | |
+
+### 3.13 `buscar_productos.sql`
+
+| Parámetro | Tipo | Regla |
+| --- | --- | --- |
+| `:texto` | `text` | Ya normalizado (§1.3). Vacío = sin resultados. |
+
+Coincide un producto cuando **todas** las palabras de `:texto` están dentro de su `nombre_busqueda`, en cualquier orden. Hasta **10** filas; orden: `coincidencia` (exacta, prefijo, palabra, contiene), activos antes que inactivos, `nombre`.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `producto_id`, `categoria_id`, `producto_base_id` | `bigint` | |
+| `nombre`, `categoria`, `producto_base` | `text` | |
+| `activo`, `es_derivado` | `boolean` | |
+| `factor` | `integer` | |
+| `precio_venta_actual` | `numeric` | Ampliación del banco §10 |
+| `coincidencia` | `text` | `exacta` \| `prefijo` \| `palabra` \| `contiene` |
+
+### 3.14 `categorias.sql` — **Cambio: nueva**
+
+Sin parámetros. Una fila por categoría con al menos un producto; orden `categoria`. La usan las herramientas para pasar de nombre de categoría a `categoria_ids`.
+
+| Columna | Tipo |
+| --- | --- |
+| `categoria_id` | `bigint` |
+| `categoria` | `text` |
+| `categoria_busqueda` | `text` |
+| `productos`, `productos_activos` | `bigint` |
+
+## 4. Herramientas del bot (esquemas JSON, modo estricto)
+
+### 4.1 Reglas
+
+- Cada herramienta se declara con `strict: true`. El esquema de abajo va en `parameters` (OpenAI, Responses API) o en `input_schema` (Anthropic); `name` y `description` son los mismos en los dos.
+- Solo se usa lo que admiten **los dos** proveedores en modo estricto: tipos básicos, `enum`, `anyOf`, `additionalProperties: false` en todos los objetos y **todas** las propiedades en `required`. Lo opcional se expresa con `anyOf` y `{"type": "null"}`.
+- No se usan `minimum`, `maximum`, `minItems`, `maxItems`, `minLength`, `pattern`, `format` ni `$ref`: no son comunes a los dos. **Los límites los valida el servidor** (columna «Validación» de §4.4) y, si no se cumplen, la herramienta devuelve un error que el modelo puede leer.
+- El Worker puede agregar un `enum` con los nombres vigentes de `categorias.sql` al construir las herramientas (catálogo vivo, 004). El esquema base no fija esa lista.
+- Toda herramienta devuelve como máximo 20 filas y siempre incluye `periodo_resuelto` (si tiene `periodo`) y `datos_hasta` (de `corte.sql`).
+
+### 4.2 `periodo` (pieza compartida)
+
+Va copiado tal cual dentro de `ventas`, `perdidas` y `resumen`. El modelo elige el tipo y copia los números que escribió el dueño; **las fechas las calcula el servidor** (`fechas.ts`, 003 §4 y banco §3).
+
+```json
+{
+  "anyOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tipo", "n", "dia_semana", "mes", "anio", "desde", "hasta"],
+      "properties": {
+        "tipo": {
+          "type": "string",
+          "enum": [
+            "hoy", "ayer", "hace_n_dias", "dia", "dia_semana", "fin_de_semana",
+            "esta_semana", "semana_pasada", "quincena", "este_mes", "mes_pasado",
+            "mes", "ultimos_n_dias", "rango"
+          ],
+          "description": "hoy; ayer (también «anoche»); hace_n_dias (antier = 2); dia = una fecha concreta, en `desde`; dia_semana = el más reciente ya pasado; fin_de_semana = último sábado y domingo completos; esta_semana = de lunes a hoy; semana_pasada = lunes a domingo; quincena = la que va; este_mes; mes_pasado; mes = un mes por nombre; ultimos_n_dias = contando hoy; rango = de `desde` a `hasta`."
+        },
+        "n": {
+          "anyOf": [{ "type": "integer" }, { "type": "null" }],
+          "description": "Solo para hace_n_dias y ultimos_n_dias. En los demás tipos, null."
+        },
+        "dia_semana": {
+          "anyOf": [
+            { "type": "string", "enum": ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"] },
+            { "type": "null" }
+          ],
+          "description": "Solo para tipo dia_semana."
+        },
+        "mes": {
+          "anyOf": [{ "type": "integer" }, { "type": "null" }],
+          "description": "Solo para tipo mes: 1 = enero … 12 = diciembre."
+        },
+        "anio": {
+          "anyOf": [{ "type": "integer" }, { "type": "null" }],
+          "description": "Solo para tipo mes y solo si el dueño dijo el año; si no, null."
+        },
+        "desde": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["dia", "mes", "anio"],
+              "properties": {
+                "dia": { "type": "integer", "description": "Día del mes." },
+                "mes": { "anyOf": [{ "type": "integer" }, { "type": "null" }], "description": "1 a 12; null si no lo dijo (mes actual)." },
+                "anio": { "anyOf": [{ "type": "integer" }, { "type": "null" }], "description": "null si no lo dijo (año actual)." }
+              }
+            },
+            { "type": "null" }
+          ],
+          "description": "Para tipo dia (la fecha) y rango (el primer día)."
+        },
+        "hasta": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["dia", "mes", "anio"],
+              "properties": {
+                "dia": { "type": "integer", "description": "Día del mes." },
+                "mes": { "anyOf": [{ "type": "integer" }, { "type": "null" }], "description": "1 a 12; null si no lo dijo (mes actual)." },
+                "anio": { "anyOf": [{ "type": "integer" }, { "type": "null" }], "description": "null si no lo dijo (año actual)." }
+              }
+            },
+            { "type": "null" }
+          ],
+          "description": "Solo para tipo rango (el último día)."
+        }
+      }
+    },
+    { "type": "null" }
+  ],
+  "description": "Período de la pregunta. null si el dueño no dijo cuándo: el servidor usa ayer antes de las 6 p. m. y hoy desde las 6 p. m."
+}
+```
+
+**Cambios respecto a 003 §4:** se agrega el tipo `hace_n_dias` («antier», banco §10); `periodo` admite `null` (regla de período por defecto del banco §10, aplicada por el servidor y no por el modelo); `mes` va como número, no como nombre; y en `dia` y `rango` el `mes` de la fecha también puede ser `null` («del 1 al 15»).
+
+### 4.3 Las seis herramientas
+
+En `ventas`, `perdidas` y `resumen`, `"periodo": { … §4.2 … }` significa el objeto completo de §4.2.
+
+#### `buscar_productos`
+
+```json
+{
+  "name": "buscar_productos",
+  "description": "Busca productos del bar por nombre. Devuelve hasta 10 con su id, categoría, precio actual, si es una presentación de otro producto y cuál es su producto base. Úsala antes de `ventas` o `existencias` cuando el dueño nombra un producto, y para preguntas de precio.",
+  "strict": true,
+  "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["texto"],
+    "properties": {
+      "texto": { "type": "string", "description": "Nombre o parte del nombre, como lo escribió el dueño o como lo traduce el diccionario." }
+    }
+  }
+}
+```
+
+#### `existencias`
+
+```json
+{
+  "name": "existencias",
+  "description": "Cuánto hay de cada producto según el sistema y cuándo fue el último conteo físico. Sin productos ni categorías devuelve todo. Con `orden` devuelve solo productos base con inventario, de menos a más o de más a menos.",
+  "strict": true,
+  "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["producto_ids", "categorias", "orden", "limite"],
+    "properties": {
+      "producto_ids": {
+        "anyOf": [{ "type": "array", "items": { "type": "integer" } }, { "type": "null" }],
+        "description": "Ids que devolvió buscar_productos. null si se pregunta por categoría o por todo."
+      },
+      "categorias": {
+        "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }],
+        "description": "Nombres de categoría tal como están en el catálogo. null si se pregunta por productos o por todo."
+      },
+      "orden": {
+        "anyOf": [{ "type": "string", "enum": ["menos", "mas"] }, { "type": "null" }],
+        "description": "menos = lo que se está acabando; mas = lo que más hay; null = sin ordenar por cantidad."
+      },
+      "limite": {
+        "anyOf": [{ "type": "integer" }, { "type": "null" }],
+        "description": "Cuántos devolver cuando hay `orden`. null = 10."
+      }
+    }
+  }
+}
+```
+
+#### `ventas`
+
+```json
+{
+  "name": "ventas",
+  "description": "Lo que se vendió en un período. Con `producto_ids`: por producto base, en unidades base y con el desglose por presentación. Con `categorias`: por producto dentro de esas categorías, con totales. Sin ninguno de los dos: lo más vendido o lo menos vendido.",
+  "strict": true,
+  "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["producto_ids", "categorias", "periodo", "orden", "limite"],
+    "properties": {
+      "producto_ids": {
+        "anyOf": [{ "type": "array", "items": { "type": "integer" } }, { "type": "null" }],
+        "description": "Ids de producto base que devolvió buscar_productos (`producto_base_id`). null si se pregunta por categoría o por lo más vendido."
+      },
+      "categorias": {
+        "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }],
+        "description": "Nombres de categoría tal como están en el catálogo. null si se pregunta por productos o por lo más vendido."
+      },
+      "periodo": { "…": "§4.2" },
+      "orden": {
+        "anyOf": [{ "type": "string", "enum": ["mas", "menos"] }, { "type": "null" }],
+        "description": "Solo sin productos ni categorías: mas = lo más vendido, menos = lo menos vendido. null = mas."
+      },
+      "limite": {
+        "anyOf": [{ "type": "integer" }, { "type": "null" }],
+        "description": "Cuántos productos devolver. null = 5."
+      }
+    }
+  }
+}
+```
+
+#### `perdidas`
+
+```json
+{
+  "name": "perdidas",
+  "description": "Lo que se perdió en un período: producto quebrado o vencido y faltantes ya confirmados, al costo. Devuelve los totales y el detalle.",
+  "strict": true,
+  "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["periodo"],
+    "properties": {
+      "periodo": { "…": "§4.2" }
+    }
+  }
+}
+```
+
+#### `resumen`
+
+```json
+{
+  "name": "resumen",
+  "description": "Cómo le fue al negocio en un período: lo que vendió, lo que le costó, lo que se perdió, la ganancia y los productos vendidos, con la comparación contra el período anterior equivalente. Mismas definiciones que el PDF.",
+  "strict": true,
+  "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["periodo"],
+    "properties": {
+      "periodo": { "…": "§4.2" }
+    }
+  }
+}
+```
+
+#### `pendientes_revision`
+
+```json
+{
+  "name": "pendientes_revision",
+  "description": "Lo que hay para revisar: ventas borradas o cambiadas, faltantes del conteo sin revisar, faltantes descartados o reducidos y registros con la hora mal puesta. Devuelve lo que sigue abierto y lo de los últimos 7 días.",
+  "strict": true,
+  "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {}
+  }
+}
+```
+
+### 4.4 De cada herramienta a su consulta
+
+| Herramienta | Caso | Consulta | Validación en el servidor |
+| --- | --- | --- | --- |
+| `buscar_productos` | — | `buscar_productos.sql` | `texto` normalizado (§1.3) y sin la «s» final; de 2 a 60 caracteres |
+| `existencias` | `producto_ids` y/o `categorias` | `categorias.sql` → `existencias.sql` | Como máximo 20 ids y 10 categorías; una categoría que no existe devuelve error con los nombres válidos |
+| `existencias` | con `orden` | `existencias.sql` | `limite` de 1 a 20 (por defecto 10) |
+| `ventas` | con `producto_ids` | `ventas_unidades_base.sql` | Como máximo 20 ids; no se combinan con `categorias` |
+| `ventas` | con `categorias` | `categorias.sql` → `ventas_por_categoria.sql` | Como máximo 10 categorías; `limite` 20 |
+| `ventas` | sin ninguno | `ventas_por_producto.sql` | `orden` por defecto `mas`; `limite` de 1 a 20 (por defecto 5) |
+| `perdidas` | — | `perdidas.sql` | Detalle de hasta 10 filas |
+| `resumen` | — | `resumen_comparado.sql` | El período anterior equivalente lo calcula `fechas.ts` |
+| `pendientes_revision` | — | `para_revisar.sql` con `:desde` = hoy − 6 y `:hasta` = hoy | — |
+| todas | — | `corte.sql` (para `datos_hasta`) | — |
+
+Para todo `periodo`: `n` de 1 a 366; rangos al revés, futuros o de más de 366 días se rechazan (003 §4).
+
+## 5. Versión y compatibilidad
+
+- `reportes.info().version` es la versión de este contrato. El PDF y el bot comprueban que la versión **mayor** sea `1` antes de leer y se detienen si no lo es.
+- Quitar o renombrar una función, un parámetro o una columna, o cambiar su tipo o su significado: versión **mayor**.
+- Agregar una columna al final, una función o una consulta: versión **menor**.
+- Las consultas piden las columnas por nombre (nunca `SELECT *` de una función), para que una columna nueva no rompa a nadie.
+
+## 6. Cambios respecto a las specs (para que Julio los apruebe al congelar)
+
+| # | Cambio | Por qué |
+| --- | --- | --- |
+| 1 | Las funciones de rango reciben `(desde, hasta)` y `para_revisar` recibe además `incluir_abiertos` | Con D2 = B no hay vistas: una función `SECURITY DEFINER` no se puede filtrar «desde afuera», así que el rango entra como parámetro |
+| 2 | `para_revisar.sql`: `:dia` → `:desde`, `:hasta` | El bot pide «los últimos 7 días» (003 §4) y el semanal, la semana |
+| 3 | `ventas_por_producto.sql`: nuevo `:orden` | Banco §10: lo más y lo menos vendido |
+| 4 | `ventas_por_categoria.sql` y `existencias.sql`: `categoria_id` → `categoria_ids` | Banco §10: varias categorías |
+| 5 | `existencias.sql`: `:orden` y `:limite`; con `:orden` solo productos base, activos y con compras | Banco §10: «qué se está acabando». Sin ese filtro saldrían primero los platos de cocina, que no llevan inventario |
+| 6 | Consultas nuevas `info.sql` y `categorias.sql` | La comprobación de versión (001 R6) y pasar de nombre de categoría a id |
+| 7 | `periodo`: tipo `hace_n_dias`, `periodo` nulo y `mes` como número | Banco §10 («antier», período por defecto) |
+| 8 | Columnas `total_*` en las consultas con detalle | Las herramientas recortan a 20 filas y el modelo no puede sumar |

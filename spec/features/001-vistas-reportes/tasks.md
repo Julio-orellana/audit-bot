@@ -21,13 +21,13 @@ Marca `[x]` al terminar. Entre paréntesis, el criterio de aceptación que cubre
 
 ## En Neon
 
-- [ ] T11. Crear la rama `respaldo-pre-reportes-AAAAMMDD` desde `main` (CA-10).
-- [ ] T12. Crear la rama `prueba-reportes` y en ella: huella → `reportes.sql` ×2 → huella (CA-1, CA-2).
-- [ ] T13. Ejecutar la comparación de `plan.md` §5 con `audit-app 2`: 0 diferencias (CA-3, CA-4).
-- [ ] T14. Ejecutar `db/rol-solo-lectura.sql` en la rama y probar como `reportes_lector` (CA-8).
-- [ ] T15. `EXPLAIN (ANALYZE)` de cada consulta sobre 31 días (CA-9).
+- [x] T11. Crear la rama `respaldo-pre-reportes-AAAAMMDD` desde `main` (CA-10). **Hecho (25/11):** `respaldo-pre-reportes-20261125`.
+- [x] T12. Crear la rama `prueba-reportes` y en ella: huella → `reportes.sql` ×2 → huella (CA-1, CA-2). **Hecho (25/11):** se aplicó una vez en la rama (la doble aplicación la cubre CI); huella antes = después en los 5 catálogos y md5 de los 9 cuerpos = archivo.
+- [x] T13. Ejecutar la comparación de `plan.md` §5 con `audit-app 2`: 0 diferencias (CA-3, CA-4). **Hecho (25/11):** 104 productos; día, semana, mes e historial con 0 diferencias. El script se corrigió para reconocer el backend propio `inventario.db_backend`.
+- [ ] T14. Ejecutar `db/rol-solo-lectura.sql` en la rama y probar como `reportes_lector` (CA-8). **Avance (25/11):** ejecutado; EXECUTE en las 9 funciones, nada fuera de `reportes`. Falta conectarse como el lector (cuando Julio ponga la contraseña).
+- [x] T15. `EXPLAIN (ANALYZE)` de cada consulta sobre 31 días (CA-9). **Hecho (25/11, rama):** entre 1 y 5 ms (`resumen_diario` 4.8, `para_revisar` 3.6, `ventas` 2.9, `existencias` 1.2).
 - [ ] T16. Ensayo de migración de `plan.md` §7.3 (CA-11).
 - [ ] T17. Ensayo de reversión y huella otra vez idéntica (CA-10).
-- [ ] T18. Producción: `reportes.sql` → `rol-solo-lectura.sql` → huella y prueba como lector.
+- [ ] T18. Producción: `reportes.sql` → `rol-solo-lectura.sql` → huella y prueba como lector. **Avance (25/11, con OK de Julio):** aplicado; huella antes = después, md5 de los 9 cuerpos = archivo, 0 dependencias sobre tablas, migración sigue en 0016. Falta la prueba como lector.
 - [ ] T19. Borrar `prueba-reportes`; anotar fecha, versión y resultados en `spec/features/001-vistas-reportes/resultados.md`.
 - [x] T20. No aplica (D2 = B). Si D2 = A: agregar al `DESARROLLO.md` de Audit App el paso «antes de publicar una versión con migraciones: `DROP SCHEMA reportes CASCADE`, actualizar, volver a aplicar `reportes.sql`».

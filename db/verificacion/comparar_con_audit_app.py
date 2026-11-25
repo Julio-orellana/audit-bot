@@ -85,7 +85,11 @@ def _comprobar_entorno():
             _detener(f"{nombre} no apunta a la rama esperada. Exporta las dos variables con la URL de la rama.")
 
     base = settings.DATABASES["default"]
-    if "postgresql" not in base.get("ENGINE", ""):
+    # Audit App usa su propio backend (`inventario.db_backend`), que hereda
+    # del de PostgreSQL: el nombre del ENGINE no dice "postgresql", así que
+    # se pregunta al backend qué motor es. Esto no abre ninguna conexión.
+    from django.db import connections
+    if connections["default"].vendor != "postgresql":
         _detener("la base por defecto no es PostgreSQL: Audit App cayó a su SQLite local.")
     if rama not in str(base.get("HOST", "")):
         _detener("el servidor al que Django se va a conectar NO es la rama esperada. No se consultó nada.")

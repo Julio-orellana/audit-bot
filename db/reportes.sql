@@ -1013,6 +1013,9 @@ BEGIN
       JOIN pg_catalog.pg_roles r ON r.oid = m.member
      WHERE m.roleid = 'reportes_definidor'::regrole
        AND r.rolname <> current_user
+       -- Un superusuario no cuenta: puede actuar como cualquier rol, sea
+       -- o no miembro (es el caso del servidor de pruebas de CI).
+       AND NOT r.rolsuper
        AND (m.set_option OR m.inherit_option)
   ) THEN
     RAISE EXCEPTION 'Otro rol, además de quien ejecuta (%), puede actuar como reportes_definidor. Este archivo lo ejecuta siempre el mismo rol: el dueño de las tablas de Audit App.', current_user;

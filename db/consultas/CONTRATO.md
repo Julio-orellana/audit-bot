@@ -212,7 +212,7 @@ Devuelve los elementos cuyo `dia` está entre `desde` y `hasta` y, si `incluir_a
 | `faltante_sin_revisar` | discrepancia `pendiente` con diferencia vigente < 0 | fecha del conteo | hora del conteo | unidades que faltan | `cantidad × costo promedio` | quien contó | nulo | **sí** |
 | `sobrante_sin_revisar` | discrepancia `pendiente` con diferencia vigente > 0 | ídem | ídem | unidades que sobran | `cantidad × costo promedio` | ídem | nulo | **sí** |
 | `revisar_de_nuevo` | discrepancia `pendiente` con `requiere_revision` | ídem | ídem | valor absoluto de la diferencia vigente | `cantidad × costo promedio` | ídem | nulo | **sí** |
-| `faltante_descartado` | discrepancia `descartada` con `diferencia < 0` | día de `resuelta_en` | `resuelta_en` | unidades que faltaban | `cantidad × costo promedio` | quien la descartó | nota | no |
+| `faltante_descartado` | discrepancia `descartada` con diferencia **vigente** < 0 (**cambio, revisión del PR #2**: antes era la original) | día de `resuelta_en` | `resuelta_en` | unidades que faltaban según la vigente | `cantidad × costo promedio` | quien la descartó | nota | no |
 | `faltante_reducido` | discrepancia `resuelta` con `0 ≤ cantidad_confirmada < −diferencia` | ídem | ídem | unidades que faltaban | `(faltaban − confirmadas) × costo promedio`: lo que quedó sin contar | quien la resolvió | nota | no |
 | `reloj_mal_puesto` | `reloj_sospechoso` en salidas, compras o conteos | `fecha` del registro | `creado_en` (servidor) | la del registro | nulo | quien lo registró | nulo | no |
 
@@ -221,6 +221,8 @@ Devuelve los elementos cuyo `dia` está entre `desde` y `hasta` y, si `incluir_a
 - Una discrepancia pendiente con `requiere_revision` aparece **dos veces** (como faltante o sobrante sin revisar y como `revisar_de_nuevo`), con la misma `referencia`. Si al recalcular quedó en 0, solo aparece como `revisar_de_nuevo`.
 - Un faltante resuelto con `cantidad_confirmada = 0` («revisado, no hay nada que ajustar») cuenta como `faltante_reducido`.
 - Las notas automáticas (`accion = 'nota'`) no aparecen.
+- **Cambio (revisión del PR #2).** `faltante_descartado` usa la diferencia vigente porque `descartar_discrepancia()` de Audit App no borra `diferencia_recalculada`: un faltante de 3 recalculado a 0 y luego descartado no aparece. En su `detalle`, `diferencia` sigue siendo la original (no se pidió cambiarla).
+- Para ubicar el producto base de un derivado se siguen como máximo 5 niveles de `producto_base`, para que un ciclo en los datos no cuelgue la función. Audit App no deja encadenar derivados: en datos válidos hay 1 nivel.
 - Un dato dañado dentro de una corrección (una cantidad que no es número, por ejemplo) deja nulos `cantidad` y `monto`; nunca hace fallar la función.
 
 Claves de `detalle`:

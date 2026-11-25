@@ -564,14 +564,18 @@ AS $cuerpo$
       FROM public.auth_user u
   ),
   -- Cada producto con su producto base final y el factor acumulado.
+  -- `nivel` pone un tope de profundidad: un ciclo en los datos (A → B → A)
+  -- nunca hace que la recursión siga sin fin. Audit App no deja encadenar
+  -- derivados, así que en datos válidos el nivel máximo es 1.
   cadena AS (
-    SELECT p.id AS producto_id, p.id AS raiz_id, 1::numeric AS factor
+    SELECT p.id AS producto_id, p.id AS raiz_id, 1::numeric AS factor, 0 AS nivel
       FROM public.inventario_producto p
      WHERE p.producto_base_id IS NULL
     UNION ALL
-    SELECT d.id, c.raiz_id, c.factor * d.factor_equivalencia
+    SELECT d.id, c.raiz_id, c.factor * d.factor_equivalencia, c.nivel + 1
       FROM cadena c
       JOIN public.inventario_producto d ON d.producto_base_id = c.producto_id
+     WHERE c.nivel < 5
   ),
   -- ----- Correcciones hechas por una persona (las notas automáticas no) -----
   correcciones AS (
@@ -738,12 +742,14 @@ AS $cuerpo$
 
     UNION ALL
     -- Un faltante que se revisó y se decidió no contar.
+    -- Usa la diferencia VIGENTE: descartar_discrepancia() de Audit App no
+    -- borra diferencia_recalculada (resolver_discrepancia() sí).
     SELECT 'faltante_descartado',
            COALESCE((d.resuelta_en AT TIME ZONE i.zona)::date, d.fecha_conteo),
            COALESCE(d.resuelta_en, d.conteo_en),
            d.producto,
-           -d.diferencia,
-           -d.diferencia * d.costo_unitario,
+           -d.vigente,
+           -d.vigente * d.costo_unitario,
            u.nombre,
            NULLIF(d.nota_resolucion, ''),
            jsonb_build_object('fecha_conteo', d.fecha_conteo, 'contado', d.contado,
@@ -754,7 +760,7 @@ AS $cuerpo$
      CROSS JOIN reportes.info() i
       LEFT JOIN usuarios u ON u.id = d.resuelta_por_id
      WHERE d.estado = 'descartada'
-       AND d.diferencia < 0
+       AND d.vigente < 0
 
     UNION ALL
     -- Un faltante que se confirmó por menos de lo que faltaba.

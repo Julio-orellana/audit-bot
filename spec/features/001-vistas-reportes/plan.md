@@ -72,7 +72,7 @@ Tipos de `para_revisar`:
 | `registro_editado` | `accion = 'edicion'`; `detalle` dice qué cambió (cantidad, precio, fecha, producto, tipo) | ídem |
 | `faltante_sin_revisar`, `sobrante_sin_revisar` | discrepancia `pendiente`; `monto` = cantidad × costo promedio hasta `conteo.fecha` | día del conteo; `abierto = true` mientras siga pendiente |
 | `revisar_de_nuevo` | discrepancia con `requiere_revision = true` | día del conteo |
-| `faltante_descartado` | `estado = 'descartada'` con diferencia < 0 | día de `resuelta_en` |
+| `faltante_descartado` | `estado = 'descartada'` con diferencia **vigente** < 0. **Cambio (revisión del PR #2):** antes decía la diferencia original; `descartar_discrepancia()` no borra `diferencia_recalculada`. | día de `resuelta_en` |
 | `faltante_reducido` | `resuelta` con `0 ≤ cantidad_confirmada < −diferencia` | día de `resuelta_en` |
 | `reloj_mal_puesto` | `reloj_sospechoso = true` en ventas, compras o conteos | `fecha` del registro |
 

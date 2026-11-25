@@ -15,7 +15,7 @@ Crear en la base de Audit App (Neon) un esquema `reportes` de solo lectura que d
 
 **Incluye**
 
-- `db/vistas.sql`: crea el esquema `reportes` y sus objetos con `CREATE OR REPLACE`. Se puede ejecutar varias veces.
+- `db/reportes.sql`: crea el esquema `reportes` y sus objetos con `CREATE OR REPLACE`. Se puede ejecutar varias veces.
 - `db/consultas/*.sql`: consultas con parámetros (rango de fechas, productos) que leen solo `reportes.*`.
 - Comprobación de existencias contra `Producto.stock_teorico()` y de totales contra `services.resumen_general()` de Audit App.
 - Procedimiento de respaldo, prueba en una rama de Neon, aplicación y reversión.
@@ -74,7 +74,7 @@ Coinciden con `inventario/services.py` (`resumen_producto` y `resumen_general`),
 
 | # | Criterio | Cómo se mide |
 | --- | --- | --- |
-| CA-1 | `db/vistas.sql` se ejecuta dos veces seguidas sin error | Rama de prueba: dos ejecuciones con `ON_ERROR_STOP=1`, código de salida 0 |
+| CA-1 | `db/reportes.sql` se ejecuta dos veces seguidas sin error | Rama de prueba: dos ejecuciones con `ON_ERROR_STOP=1`, código de salida 0 |
 | CA-2 | No cambia nada fuera de `reportes` | Huella de `pg_class`, `pg_attribute`, `pg_proc`, `pg_namespace` y `pg_default_acl` sin `reportes`, antes y después: idéntica |
 | CA-3 | Existencias = `stock_teorico()` en el **100 %** de los productos (base y derivados) | Script de `plan.md` §5 sobre la misma rama: 0 diferencias |
 | CA-4 | Totales = `resumen_general()` de Audit App al centavo (vendió, costo, merma, pérdida por ajuste, ganancia neta) en un día, una semana y un mes reales, con **todos** los productos | Mismo script: 0 diferencias en los 3 rangos |

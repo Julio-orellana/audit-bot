@@ -9,7 +9,7 @@ Dar a los dueños de un bar que usa **Audit App** una forma simple de saber, des
 
 ## Principios que no se negocian
 
-- **Solo lectura.** Nunca se escribe en la base de Audit App, salvo las vistas del esquema `reportes`, con respaldo previo.
+- **Solo lectura.** Nunca se escribe en la base de Audit App, salvo las funciones del esquema `reportes`, con respaldo previo.
 - **Números exactos.** Toda cifra sale de SQL. El modelo de IA interpreta preguntas y redacta respuestas; nunca calcula.
 - **Lenguaje sencillo**, con las definiciones acordadas de ganancia y pérdida (ver `CONTEXTO.md` §4).
 - **Un solo origen de los números.** El PDF y el bot leen las mismas vistas.

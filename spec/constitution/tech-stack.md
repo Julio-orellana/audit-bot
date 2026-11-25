@@ -13,7 +13,7 @@
 CONTEXTO.md
 spec/constitution/   misión, stack, ruta
 spec/features/       001-vistas-reportes, 002-reporte-diario, 003-bot-preguntas
-db/                  vistas.sql (CREATE OR REPLACE, idempotente) y rol-solo-lectura.sql
+db/                  reportes.sql (funciones de solo lectura; CREATE OR REPLACE, idempotente) y rol-solo-lectura.sql
 reporte/             script del PDF y sus pruebas
 bot/                 Worker de Cloudflare y sus pruebas
 referencias/         PDF de muestra y su script

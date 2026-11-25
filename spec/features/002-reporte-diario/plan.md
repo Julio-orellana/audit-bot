@@ -86,7 +86,7 @@ permissions: { contents: read, actions: read }
 ## 8. Pruebas
 
 - **Unitarias:** fechas (vectores compartidos con el bot en `pruebas/fechas.json`, que incluyen fin de mes, año bisiesto, domingo y lunes 1), formato de dinero y horas, y frases.
-- **Integración:** Postgres de servicio en CI + `esquema_audit_app.sql` + `casos_referencia.sql` + `vistas.sql`; se genera el PDF y se lee su texto con `pypdf` (CA-1 a CA-5, CA-7).
+- **Integración:** Postgres de servicio en CI + `esquema_audit_app.sql` + `casos_referencia.sql` + `reportes.sql`; se genera el PDF y se lee su texto con `pypdf` (CA-1 a CA-5, CA-7).
 - **Datos extremos** para CA-2.
 - Telegram simulado con `httpx.MockTransport` (CA-8, CA-10).
 

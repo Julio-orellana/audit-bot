@@ -80,7 +80,7 @@ Cada mañana, los dueños del bar (un matrimonio) reciben en Telegram un **PDF d
 | Fase | Qué | Días de trabajo |
 | --- | --- | --- |
 | 0. Preparación | Confirmar la copia vigente de Audit App y los nombres reales de tablas. Escribir las specs (SDD) de las features 001–003. Crear el bot en Telegram (BotFather), el rol de solo lectura en Neon y el proyecto de OpenAI con límite. | 1 |
-| 1. Vistas en Neon | Esquema `reportes` con vistas de solo lectura (ventas, existencias, pérdidas, pendientes). Respaldo antes de aplicarlas, prueba primero en una base de pruebas, y comprobación de que `existencias` coincide con `stock_teorico` de Django producto por producto. | 1 |
+| 1. Funciones en Neon | Esquema `reportes` con funciones de solo lectura (ventas, existencias, pérdidas, pendientes). Respaldo antes de aplicarlas, prueba primero en una base de pruebas, y comprobación de que `existencias` coincide con `stock_teorico` de Django producto por producto. | 1 |
 | 2. Reporte diario | Script en Python con `reportlab` siguiendo la muestra, envío por Telegram y flujo de GitHub Actions a las 13:00 UTC (7:00 a. m. en Guatemala). Al principio solo le llega a Julio. | 2–3 |
 | 3. Prueba con los dueños | Dos semanas gratis recibiendo el PDF y ajustes de lenguaje. Corre en paralelo con la fase 4. | — |
 | 4. Bot de preguntas | Worker con webhook, lista blanca, Hyperdrive, Responses API con funciones fijas, fechas, tope de gasto y un banco de unas 30 preguntas para elegir el modelo. | 4–5 |

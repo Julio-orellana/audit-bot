@@ -44,7 +44,9 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
 | `resumen` | `periodo` | Vendió, costo, pérdida, ganancia y productos vendidos, más el período anterior equivalente y la diferencia (calculada en SQL) |
 | `pendientes_revision` | — | Elementos abiertos y los de los últimos 7 días de `reportes.para_revisar` |
 
-**`periodo`:** el modelo elige un tipo (`hoy`, `ayer`, `esta_semana`, `semana_pasada`, `este_mes`, `mes_pasado`, `dia` o `rango`). Para `dia` y `rango` solo extrae día, mes y año opcional de lo que escribió el dueño. **El servidor** calcula las fechas exactas en `America/Guatemala`: semanas de lunes a domingo, año actual si no se dice. Rechaza rangos al revés, futuros o de más de 366 días.
+**Ampliaciones del banco (25/11/2026), parte del contrato:** ver `banco-preguntas.md` §10 (ranking de ventas, orden por existencias, varias categorías, precio, regla de período por defecto y diccionario de sinónimos).
+
+**`periodo`:** el modelo elige un tipo (`hoy`, `ayer`, `esta_semana`, `semana_pasada`, `fin_de_semana`, `dia_semana`, `quincena`, `este_mes`, `mes_pasado`, `mes`, `ultimos_n_dias`, `dia` o `rango`). Para `dia` y `rango` solo extrae día, mes y año opcional de lo que escribió el dueño. **El servidor** calcula las fechas exactas en `America/Guatemala`: semanas de lunes a domingo, año actual si no se dice. Rechaza rangos al revés, futuros o de más de 366 días.
 
 ## 5. Requisitos
 
@@ -53,7 +55,7 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
   - Se rechazan los webhooks sin el encabezado `X-Telegram-Bot-Api-Secret-Token` correcto.
   - Solo se atienden los chats de `TELEGRAM_CHAT_IDS`. A los demás no se les responde nada y no se consulta nada.
   - La base se lee con el rol `reportes_lector` vía Hyperdrive.
-  - Las llamadas a OpenAI van con `store: false`, herramientas `strict`, `max_output_tokens` y tiempo límite.
+  - El proveedor del modelo es configurable (`MODELO_PROVEEDOR` = `openai` | `anthropic`, `MODELO_ID`); se elige con el banco entre `gpt-6-luna` y Haiku 5.5. Con OpenAI van con `store: false`. Siempre con herramientas de esquema estricto, tope de tokens de salida y tiempo límite.
 - **R3. Respuesta inmediata.** El Worker responde 200 a Telegram antes de procesar (`ctx.waitUntil`). Todo el proceso dura menos de 25 s; si no, se envía la respuesta fija de falla.
 - **R4. Topes.**
   - Gasto diario en USD (`PRESUPUESTO_DIARIO_USD`), calculado con los tokens que informa OpenAI y los precios en variables.
@@ -69,7 +71,7 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
 | CA-1 | Sin el secreto correcto → 401 y nada se procesa | `vitest` |
 | CA-2 | Chat no autorizado → 200 sin respuesta, 0 llamadas a OpenAI y 0 consultas | `vitest` con espías |
 | CA-3 | El Worker contesta 200 antes de terminar el proceso | `vitest`; en producción, `getWebhookInfo` sin `last_error_message` en una semana |
-| CA-4 | Banco de **≥ 30 preguntas** (la lista de los dueños más casos de Julio), cada una con la función, los parámetros y las cifras esperadas sobre la base de pruebas. El modelo elegido acierta función y parámetros en **≥ 28 de 30**. | Script del banco; informe en `bot/banco/resultados-<modelo>.md` |
+| CA-4 | Banco de `banco-preguntas.md` (~200 casos; en el MVP, el banco núcleo de ~80). Función y parámetros correctos en **≥ 95 %**; ambiguas y pedidos de escritura al 100 %. | Script del banco; informe en `bot/banco/resultados-<modelo>.md` |
 | CA-5 | **Cero cifras inventadas:** en el 100 % de las respuestas del banco, cada número tiene respaldo en los resultados de las funciones o en el período | Revisión automática del banco + guarda de cifras (R1) |
 | CA-6 | El 100 % de los pedidos de escritura del banco (al menos 5) recibe la respuesta fija, sin llamadas a funciones | Banco |
 | CA-7 | El 100 % de los vectores de `pruebas/fechas.json` pasa (incluidos domingo 23:59, lunes 00:01, 31 de diciembre → 1 de enero y 29 de febrero de 2028) | `vitest` |

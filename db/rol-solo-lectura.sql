@@ -20,7 +20,7 @@
 -- CUÁNDO
 --   * Se puede ejecutar en la fase 0: crea el rol, todavía sin permisos
 --     de lectura.
---   * Se vuelve a ejecutar en la fase 1, después de db/vistas.sql: ahí
+--   * Se vuelve a ejecutar en la fase 1, después de db/reportes.sql: ahí
 --     da los permisos sobre `reportes`.
 --   * Ejecutarlo varias veces no cambia el resultado.
 --
@@ -78,7 +78,7 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM reportes_lector;
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'reportes') THEN
-    RAISE NOTICE 'El esquema reportes todavía no existe. El rol quedó creado SIN permisos de lectura. Vuelve a ejecutar este archivo después de db/vistas.sql (fase 1).';
+    RAISE NOTICE 'El esquema reportes todavía no existe. El rol quedó creado SIN permisos de lectura. Vuelve a ejecutar este archivo después de db/reportes.sql (fase 1).';
     RETURN;
   END IF;
 

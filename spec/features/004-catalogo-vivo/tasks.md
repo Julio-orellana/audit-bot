@@ -1,0 +1,17 @@
+# 004 · Tareas
+
+## MVP (004-a)
+
+- [ ] T1. Generar `bot/catalogo/conocidos.json` inicial desde `reportes.productos`.
+- [ ] T2. `reporte/catalogo.py`: comparación, señales de calidad (R3) y texto del aviso (CA-1, CA-2).
+- [ ] T3. Integrarlo al flujo diario: aviso solo a `TELEGRAM_CHAT_ID_ADMIN` y commit del archivo actualizado (CA-3).
+
+## Sprint 2 (004-b)
+
+- [ ] T4. `validar.ts` con la lista de palabras genéricas y pruebas de «litro», «marinero grande» y «light» (CA-4).
+- [ ] T5. `proponer.ts` con salida estructurada, `store: false` y tope por producto (CA-10).
+- [ ] T6. Endpoint `/interno/proponer` con `INTERNO_SECRETO`; el flujo diario lo llama si hay productos nuevos.
+- [ ] T7. `aprobar.ts`: botones, «Elegir», `agregar:` / `quitar:`, recordatorio y archivo (CA-5 a CA-8).
+- [ ] T8. Registro de términos no encontrados en `buscar_productos` (CA-9).
+- [ ] T9. `respaldo-sinonimos.yml` semanal.
+- [ ] T10. Prueba de punta a punta en `prueba-reportes`: agregar «Cabro Light», recibir la propuesta, aprobar y preguntar.

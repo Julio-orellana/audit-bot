@@ -26,6 +26,7 @@ Cada mañana, cada dueño recibe en su chat privado de Telegram un PDF de **una 
 5. **Lo que más se vendió:** los 5 productos con mayor importe, tal como se vendieron (un cubetazo es un cubetazo).
 6. **Lo que se perdió (Qx):** cada merma con su motivo y cada faltante confirmado («ya revisado»), al costo. Abajo: «Se cuenta a lo que le costó el producto, no al precio de venta». Si en la decisión D3 (001 `plan.md` §2) se elige la opción A, también los faltantes de días anteriores que se confirmaron ese día, aclarando que ya están sumados en su día.
 7. **Para revisar (n):** hasta 5 elementos en frases completas, ordenados por importancia. Si hay más, «y N más» y dónde verlos.
+   - **Registros atrasados** (decisión del 25/11/2026): ventas y mermas con fecha de un día **anterior** al del reporte que se registraron después de que salió el reporte de su día. Se agrupan por día y por persona, con cuántos son, el monto y la hora. No cambian las cifras del día del reporte (pertenecen a su propio día): avisan que el PDF de ese día ya quedó corto y en cuánto. Motivo: el 25/11 se registraron entre las 11:02 y las 11:52 a. m. 5 ventas del 24/11 (Q363) que el reporte de las 7:00 no habría incluido.
 8. **Pie:** «Datos registrados en el sistema hasta las 2:15 a. m. del jueves 19 de noviembre», tomado de `reportes.corte_datos`.
 
 **Días sin ventas:** el PDF se envía igual, con «No hay ventas registradas para el martes 17. Si el bar abrió, puede que las ventas no hayan llegado al sistema».
@@ -71,3 +72,4 @@ Cada mañana, cada dueño recibe en su chat privado de Telegram un PDF de **una 
 | CA-11 | El trabajo completo dura menos de 3 minutos y el PDF pesa menos de 200 KB | Duración del flujo y tamaño del archivo |
 | CA-12 | El registro del flujo no contiene el token, la URL de la base ni los chats | Búsqueda en el registro de una ejecución: 0 coincidencias |
 | CA-13 | En las dos semanas de prueba, al menos 13 de 14 reportes llegan antes de las 7:30 a. m. | Hora del mensaje en Telegram |
+| CA-14 | Una venta con fecha del día D−1 registrada el día D a las 11:00 a. m. aparece en «Para revisar» del reporte del día D (con persona, monto y hora) y no en el de ningún otro día; no se suma a las cifras del día D | `pytest` con fecha y horas inyectadas |

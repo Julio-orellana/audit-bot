@@ -22,7 +22,8 @@ Dependencias fijadas en `reporte/requirements.txt`: `psycopg[binary]`, `reportla
 - Una conexión por ejecución: `SET TRANSACTION READ ONLY`, `statement_timeout = 15s`. Hasta 3 intentos de conexión con espera creciente, porque el cómputo de Neon puede estar dormido.
 - Verificaciones antes de leer (R3): `current_user = $REPORTES_ROL`, `current_setting('transaction_read_only') = 'on'` y versión mayor de `reportes.info`.
 - Consultas por tipo de reporte:
-  - **Diario:** `resumen_comparado` (el día contra el mismo día de la semana anterior), `ventas_por_producto` (límite 5), `perdidas`, `confirmadas_despues` (si D3 = A), `para_revisar`, `corte`.
+  - **Diario:** `resumen_comparado` (el día contra el mismo día de la semana anterior), `ventas_por_producto` (límite 5), `perdidas`, `confirmadas_despues` (si D3 = A), `para_revisar`, `registros_tardios`, `corte`.
+  - **Ventana de `registros_tardios`** para el reporte del día D: `:antes_de` = D, `:desde_registro` = D a las 6:45 a. m. y `:hasta_registro` = D+1 a las 6:45 a. m. (Guatemala). Las ventanas de días seguidos no se traslapan, así que cada registro atrasado sale en un solo reporte. Las 6:45 es un poco antes del primer horario de envío (6:47); si ese envío falla y sale el de las 7:27, un registro hecho entre las 6:45 y las 7:27 puede aparecer en los dos reportes. Se acepta.
   - **Semanal y mensual:** `resumen_comparado` contra el período anterior, más `resumen_por_dia` para el mejor y el peor día.
 - La diferencia y el porcentaje llegan calculados desde SQL; Python solo les da formato.
 
@@ -44,8 +45,10 @@ Dependencias fijadas en `reporte/requirements.txt`: `psycopg[binary]`, `reportla
 | `faltante_reducido` | En el conteo del lunes 16 faltaban 6 Gallo, pero solo se confirmaron 2. Lo hizo Ana López. |
 | `revisar_de_nuevo` | El faltante de Gallo del lunes 16 cambió porque llegaron registros atrasados. Hay que volver a revisarlo. |
 | `reloj_mal_puesto` | 2 ventas se registraron con la hora de la computadora mal puesta. |
+| `registro_tardio` (venta) | El martes 25, entre las 11:02 y las 11:52 a. m., Ana López registró 5 ventas del lunes 24 (Q363). Llegaron después del reporte de ese día, así que no aparecen en él. |
+| `registro_tardio` (merma) | El martes 25 a las 9:10 a. m., Ana López registró una pérdida del lunes 24 (Q40). Llegó después del reporte de ese día. |
 
-Orden: borrados y cambios → descartados y reducidos → faltantes sin revisar (por monto) → revisar de nuevo → reloj. Los registros con el reloj mal puesto se agrupan en una sola frase.
+Orden: borrados y cambios → registros atrasados (por monto) → descartados y reducidos → faltantes sin revisar (por monto) → revisar de nuevo → reloj. Los registros con el reloj mal puesto se agrupan en una sola frase.
 
 Mientras el bot no exista, «y N más» remite a Audit App («véalos en Audit App, sección Correcciones»). Cuando exista: «pregúntele al bot: ¿qué hay para revisar?».
 

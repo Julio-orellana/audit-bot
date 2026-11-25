@@ -499,6 +499,25 @@ Sin parámetros. Una fila por categoría con al menos un producto; orden `catego
 | `categoria_busqueda` | `text` |
 | `productos`, `productos_activos` | `bigint` |
 
+### 3.15 `registros_tardios.sql` — **Cambio: nueva (25/11/2026)**
+
+| Parámetro | Tipo |
+| --- | --- |
+| `:antes_de` | `date` |
+| `:desde_registro`, `:hasta_registro` | `timestamptz` |
+
+Ventas y mermas con `fecha` **anterior** a `:antes_de` cuyo `creado_en` cae en `[:desde_registro, :hasta_registro)`. Lee `reportes.ventas` y `reportes.perdidas` (solo `origen = 'merma'`: los faltantes confirmados después ya los cubre §3.10) desde el inicio del historial hasta `:antes_de − 1`. Una fila por `tipo`, `fecha` y `registrado_por`. Orden: `monto` ↓, luego `fecha`, `tipo` y `registrado_por`.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `tipo` | `text` | `venta` o `merma` |
+| `fecha` | `date` | Día al que pertenecen los registros |
+| `registrado_por` | `text` | |
+| `registros` | `bigint` | Cuántas filas |
+| `cantidad` | `bigint` | Suma de unidades, tal como se registraron |
+| `monto` | `numeric` | Venta: suma de `importe`. Merma: suma de `costo` |
+| `primero`, `ultimo` | `timestamptz` | `creado_en` mínimo y máximo del grupo |
+
 ## 4. Herramientas del bot (esquemas JSON, modo estricto)
 
 ### 4.1 Reglas
@@ -770,3 +789,4 @@ Para todo `periodo`: `n` de 1 a 366; rangos al revés, futuros o de más de 366 
 | 8 | Columnas `total_*` en las consultas con detalle | Las herramientas recortan a 20 filas y el modelo no puede sumar |
 | 9 | Función nueva `reportes.normalizar(texto)` | Una sola definición de «minúsculas sin tildes» para `nombre_busqueda`, las categorías y el texto buscado |
 | 10 | De `auth_user`, `reportes_definidor` solo puede leer `id`, `username`, `first_name` y `last_name` (permiso por columna) | 001 R5: aunque una función tuviera un error, no podría sacar contraseñas ni correos |
+| 11 | Consulta nueva `registros_tardios.sql` (§3.15) | 002 §3.7: el 25/11 se registraron 5 ventas del 24/11 (Q363) después del reporte de ese día. No cambia ninguna función |

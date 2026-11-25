@@ -1,0 +1,33 @@
+# 001 · Tareas
+
+Marca `[x]` al terminar. Entre paréntesis, el criterio de aceptación que cubre cada tarea.
+
+## Antes de escribir SQL
+
+- [x] T0. Leer `models.py` y las migraciones 0001–0016 y confirmar tablas y columnas (`plan.md` §1).
+- [ ] T1. Julio confirma que `~/Desktop/audit-app` es la copia vigente y decide qué hacer con `audit-app 2`.
+- [x] T2. (25/11: D1 = A provisional, D2 = B, D3 = A) Julio decide D1, D2 y D3 (`plan.md` §2). Si D2 = B, actualizar CONTEXTO §4.6 y `tech-stack.md`.
+- [ ] T3. Preguntar a los dueños cómo cuentan «el día» cuando el bar cierra después de medianoche (alimenta D1).
+- [ ] T4. Julio genera `pg_dump --schema-only --no-owner --no-privileges` de Neon → `db/fixtures/esquema_audit_app.sql`. Comprobar que no tenga ningún `COPY` ni `INSERT`.
+
+## Construcción (local, sin Neon)
+
+- [ ] T5. Base de pruebas local (Postgres 16 en Docker o en el servicio de CI) cargada con `esquema_audit_app.sql`.
+- [ ] T6. `db/fixtures/casos_referencia.sql` con los 9 casos de `spec.md` §6.
+- [ ] T7. `db/vistas.sql` versión 1.0.0 (vistas o funciones, según D2) con el contrato de `plan.md` §3.
+- [ ] T8. `pruebas/test_vistas.py`: idempotencia, casos de referencia, cuadre diario y columnas prohibidas (CA-1, CA-5, CA-6, CA-7).
+- [ ] T9. `db/consultas/*.sql` y el traductor de parámetros de Python, con pruebas.
+- [ ] T10. `db/verificacion/huella.sql` (CA-2) y `db/verificacion/comparar_con_audit_app.py` (CA-3, CA-4), con la comprobación de rama esperada y la sesión de solo lectura.
+
+## En Neon
+
+- [ ] T11. Crear la rama `respaldo-pre-reportes-AAAAMMDD` desde `main` (CA-10).
+- [ ] T12. Crear la rama `prueba-reportes` y en ella: huella → `vistas.sql` ×2 → huella (CA-1, CA-2).
+- [ ] T13. Ejecutar la comparación de `plan.md` §5 con `audit-app 2`: 0 diferencias (CA-3, CA-4).
+- [ ] T14. Ejecutar `db/rol-solo-lectura.sql` en la rama y probar como `reportes_lector` (CA-8).
+- [ ] T15. `EXPLAIN (ANALYZE)` de cada consulta sobre 31 días (CA-9).
+- [ ] T16. Ensayo de migración de `plan.md` §7.3 (CA-11).
+- [ ] T17. Ensayo de reversión y huella otra vez idéntica (CA-10).
+- [ ] T18. Producción: `vistas.sql` → `rol-solo-lectura.sql` → huella y prueba como lector.
+- [ ] T19. Borrar `prueba-reportes`; anotar fecha, versión y resultados en `spec/features/001-vistas-reportes/resultados.md`.
+- [x] T20. No aplica (D2 = B). Si D2 = A: agregar al `DESARROLLO.md` de Audit App el paso «antes de publicar una versión con migraciones: `DROP SCHEMA reportes CASCADE`, actualizar, volver a aplicar `vistas.sql`».

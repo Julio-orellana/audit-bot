@@ -1,0 +1,101 @@
+# 002 · Plan
+
+## 1. Estructura
+
+```
+reporte/
+  generar.py        # punto de entrada: --fecha, --tipo diario|semanal|mensual|auto, --destino julio|todos, --forzar, --solo-pdf
+  fechas.py         # «ayer», semana lunes–domingo, mes, comparaciones; zoneinfo America/Guatemala
+  datos.py          # abre la conexión, hace las verificaciones de R3 y ejecuta db/consultas/*.sql
+  consultas.py      # traductor de parámetros :nombre → %(nombre)s
+  textos.py         # todas las frases, nombres de días y meses, formato de dinero y horas
+  pdf.py            # dibujo con reportlab, basado en referencias/generar_muestra.py
+  telegram.py       # sendDocument y sendMessage, con reintentos
+  pruebas/
+.github/workflows/reporte-diario.yml
+```
+
+Dependencias fijadas en `reporte/requirements.txt`: `psycopg[binary]`, `reportlab`, `httpx`, `pytest`, `pypdf` (para leer el texto en las pruebas).
+
+## 2. Datos
+
+- Una conexión por ejecución: `SET TRANSACTION READ ONLY`, `statement_timeout = 15s`. Hasta 3 intentos de conexión con espera creciente, porque el cómputo de Neon puede estar dormido.
+- Verificaciones antes de leer (R3): `current_user = $REPORTES_ROL`, `current_setting('transaction_read_only') = 'on'` y versión mayor de `reportes.info`.
+- Consultas por tipo de reporte:
+  - **Diario:** `resumen_comparado` (el día contra el mismo día de la semana anterior), `ventas_por_producto` (límite 5), `perdidas`, `confirmadas_despues` (si D3 = A), `para_revisar`, `corte`.
+  - **Semanal y mensual:** `resumen_comparado` contra el período anterior, más `resumen_por_dia` para el mejor y el peor día.
+- La diferencia y el porcentaje llegan calculados desde SQL; Python solo les da formato.
+
+## 3. PDF
+
+- Se parte de `referencias/generar_muestra.py`: tamaño 400 × 832 pt, mismos colores, márgenes y bloques. Las fuentes estándar (Helvetica) bastan. Se comprobó que en la muestra el «−» sale bien porque reportlab lo toma de la fuente Symbol.
+- Cada bloque recibe la `y` actual y devuelve la nueva. Si la siguiente sección no cabe sobre el margen inferior, se recorta («y N más») en lugar de salirse de la página (CA-2).
+- Prioridad cuando falta espacio: tarjetas → cálculo → Para revisar → lo que se perdió → lo más vendido. «Para revisar» es lo último que se recorta, porque es lo que más pesa en la venta.
+
+## 4. Frases de «Para revisar» (`textos.py`)
+
+| `tipo` | Frase |
+| --- | --- |
+| `venta_eliminada` | Se borró una venta de 3 micheladas (Q105). La borró Ana López a las 11:48 p. m. y escribió: «se registró dos veces». |
+| `registro_editado` | Se cambió una venta de Gallo: de 10 a 6 unidades. Lo hizo Ana López a las 9:02 p. m.: «me equivoqué». |
+| `faltante_sin_revisar` | En el conteo del lunes 16 faltan 3 botellas de Gallo (Q36). Todavía no se ha revisado, por eso no está sumado en la pérdida. |
+| `sobrante_sin_revisar` | En el conteo del lunes 16 sobran 2 botellas de Gallo. Todavía no se ha revisado. |
+| `faltante_descartado` | Se revisó un faltante de 1 Gallo lata del lunes 16 y se decidió no contarlo. Lo hizo Ana López: «(nota)». |
+| `faltante_reducido` | En el conteo del lunes 16 faltaban 6 Gallo, pero solo se confirmaron 2. Lo hizo Ana López. |
+| `revisar_de_nuevo` | El faltante de Gallo del lunes 16 cambió porque llegaron registros atrasados. Hay que volver a revisarlo. |
+| `reloj_mal_puesto` | 2 ventas se registraron con la hora de la computadora mal puesta. |
+
+Orden: borrados y cambios → descartados y reducidos → faltantes sin revisar (por monto) → revisar de nuevo → reloj. Los registros con el reloj mal puesto se agrupan en una sola frase.
+
+Mientras el bot no exista, «y N más» remite a Audit App («véalos en Audit App, sección Correcciones»). Cuando exista: «pregúntele al bot: ¿qué hay para revisar?».
+
+## 5. Envío por Telegram
+
+- `sendDocument` (multipart) a cada chat de `TELEGRAM_CHAT_IDS`, con `caption` de 1024 caracteres como máximo.
+- Ante 429 se espera `parameters.retry_after`. Ante 5xx o un error de red, hasta 3 reintentos con espera creciente. Un 403 (el dueño bloqueó el bot) se avisa a Julio y no se reintenta.
+- El aviso de falla va a `TELEGRAM_CHAT_ID_ADMIN` (Julio) con `sendMessage`: tipo de error y fecha del reporte, sin cifras ni datos de conexión.
+
+## 6. Flujo de GitHub Actions (`reporte-diario.yml`)
+
+```yaml
+on:
+  schedule:
+    - cron: "47 12 * * *"   # 6:47 a. m. Guatemala: lejos del minuto 00, que es la hora más cargada
+    - cron: "27 13 * * *"   # 7:27 a. m.: respaldo por si la primera se retrasó mucho o se perdió
+  workflow_dispatch:        # entradas: fecha, tipo, destino (julio|todos; por defecto julio), forzar
+concurrency: { group: reporte-diario, cancel-in-progress: false }
+permissions: { contents: read, actions: read }
+```
+
+- **Por qué dos horarios:** GitHub advierte que los flujos programados pueden atrasarse cuando hay mucha carga, sobre todo al inicio de cada hora, y que algunos pueden no ejecutarse nunca. El segundo horario solo envía si el primero no lo hizo.
+- **Idempotencia sin base de datos:** al terminar bien se sube un artefacto `enviado-<tipo>-<fecha>` (retención 7 días). Antes de generar, el flujo busca ese artefacto con `gh api .../actions/artifacts?name=...`; si existe y no hay `forzar`, termina sin enviar.
+- `timeout-minutes: 10`; Python 3.12; secretos solo como variables de entorno del paso que los usa.
+- **Repositorio privado:** por los datos del negocio y porque en los repositorios públicos GitHub desactiva los flujos programados tras 60 días sin actividad.
+- **Si el atraso persiste en la prueba (CA-13):** pasar a un Cron Trigger de Cloudflare (puntual) que llame a `workflow_dispatch`. Necesita un token de GitHub con permiso solo de Actions en este repositorio.
+
+## 7. Secretos y variables
+
+| Nombre | Tipo | Nota |
+| --- | --- | --- |
+| `REPORTES_DATABASE_URL` | secreto | Rol `reportes_lector`, `sslmode=require` |
+| `TELEGRAM_BOT_TOKEN` | secreto | |
+| `TELEGRAM_CHAT_IDS` | secreto | Separados por coma. Fase 2: solo Julio. |
+| `TELEGRAM_CHAT_ID_ADMIN` | secreto | **Nuevo**, no está en `tech-stack.md`: avisos de falla para Julio |
+| `REPORTES_ROL` | variable | `reportes_lector` |
+
+## 8. Pruebas
+
+- **Unitarias:** fechas (vectores compartidos con el bot en `pruebas/fechas.json`, que incluyen fin de mes, año bisiesto, domingo y lunes 1), formato de dinero y horas, y frases.
+- **Integración:** Postgres de servicio en CI + `esquema_audit_app.sql` + `casos_referencia.sql` + `vistas.sql`; se genera el PDF y se lee su texto con `pypdf` (CA-1 a CA-5, CA-7).
+- **Datos extremos** para CA-2.
+- Telegram simulado con `httpx.MockTransport` (CA-8, CA-10).
+
+## 9. Riesgos
+
+| Riesgo | Mitigación |
+| --- | --- |
+| Atraso o pérdida del cron de GitHub | Dos horarios, idempotencia y, si no alcanza, Cron Trigger de Cloudflare |
+| D1 sin decidir: la noche queda partida entre dos reportes | El pie dice desde y hasta qué hora hay datos; se ajusta tras la prueba con los dueños |
+| El Excel excluye productos inactivos | CA-6 compara contra el Excel generado con todos los productos |
+| El cómputo de Neon tarda en despertar | Reintentos de conexión |
+| El texto no cabe | Recorte por prioridad (§3) y CA-2 |

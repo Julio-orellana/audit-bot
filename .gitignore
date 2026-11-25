@@ -1,0 +1,26 @@
+# Secretos y configuración local: nunca al repositorio
+.env
+.env.*
+.dev.vars
+*.pem
+
+# Bases locales y salidas de verificación (pueden tener datos del negocio)
+*.sqlite3
+db/verificacion/salida/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Cloudflare Worker
+node_modules/
+.wrangler/
+
+# Sistema
+.DS_Store
+
+# No es de este proyecto (relevo de otro trabajo)
+plan-v1.1.md

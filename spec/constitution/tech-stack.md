@@ -1,0 +1,37 @@
+# Stack técnico
+
+| Pieza | Tecnología | Dónde corre |
+| --- | --- | --- |
+| Datos | Postgres de Audit App en Neon; esquema `reportes` con funciones de solo lectura | Neon |
+| Reporte diario | Python 3.12, `psycopg`, `reportlab`, API de bots de Telegram (`sendDocument`) | GitHub Actions (cron `0 13 * * *` = 7:00 a. m. en Guatemala, más ejecución manual) |
+| Bot de preguntas | TypeScript, Cloudflare Worker, Hyperdrive con `pg`, Responses API de OpenAI por `fetch` | Cloudflare Workers (plan gratuito) |
+| Pruebas | `pytest` (reporte) y `vitest` (Worker); banco de preguntas versionado | Local y CI |
+
+## Estructura del repositorio
+
+```
+CONTEXTO.md
+spec/constitution/   misión, stack, ruta
+spec/features/       001-vistas-reportes, 002-reporte-diario, 003-bot-preguntas
+db/                  vistas.sql (CREATE OR REPLACE, idempotente) y rol-solo-lectura.sql
+reporte/             script del PDF y sus pruebas
+bot/                 Worker de Cloudflare y sus pruebas
+referencias/         PDF de muestra y su script
+.github/workflows/   reporte-diario.yml
+```
+
+## Secretos
+
+Nunca en el repositorio.
+
+| Dónde | Secretos |
+| --- | --- |
+| GitHub | `REPORTES_DATABASE_URL` (rol de solo lectura), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_IDS` |
+| Worker | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_CHAT_IDS`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `PRESUPUESTO_DIARIO_USD`; conexión por Hyperdrive con el rol de solo lectura |
+
+## Reglas técnicas
+
+- Zona horaria `America/Guatemala`. El «día» es el campo `fecha` de cada registro.
+- Las llamadas a OpenAI van con `store: false`, funciones de esquema estricto, timeout y tope de tokens.
+- El webhook responde 200 de inmediato y procesa después (`ctx.waitUntil`). Rechaza mensajes sin el token secreto o de chats no autorizados.
+- Las funciones de `reportes` tienen una comprobación contra `Producto.stock_teorico` de Audit App, que se repite cuando cambie Audit App.

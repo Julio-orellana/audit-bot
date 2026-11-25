@@ -51,6 +51,8 @@ Decisiones por defecto, que se pueden cambiar:
 
 El texto de abajo dice qué devuelve cada uno. Con D2 = A son vistas; con D2 = B, funciones con las mismas columnas (`reportes.ventas(desde, hasta)`, etc.).
 
+> **Cambio (25/11/2026, PR de 001).** Las firmas exactas, con parámetros y tipos, quedaron en `db/consultas/CONTRATO.md` §2, que es lo que manda si hay diferencia con esta tabla. Respecto a lo de abajo: las funciones de rango reciben `(desde, hasta)`; `para_revisar` recibe además `incluir_abiertos`; hay una función más, `reportes.normalizar(texto)`, con la única definición de `nombre_busqueda`; `revisar_de_nuevo` exige que la discrepancia siga `pendiente`; y `ultimo_ocurrido_en` no cuenta los registros con el reloj adelantado.
+
 | Objeto | Columnas | Reglas |
 | --- | --- | --- |
 | `info` | `version`, `zona` (`America/Guatemala`), `hora_corte_jornada` (entero, 0 si D1 = A) | Una sola fila |
@@ -79,6 +81,8 @@ Tipos de `para_revisar`:
 **Costo promedio para valorar lo pendiente.** Es el de `Producto.costo_promedio()`: Σ(`cantidad × costo_unitario`) / Σ `cantidad` de los lotes del producto base con `fecha ≤` la fecha del conteo, redondeado a centavos. En un derivado se multiplica por su factor.
 
 ## 4. Consultas compartidas (`db/consultas/`)
+
+> **Cambio (25/11/2026, PR de 001).** Los parámetros y las columnas de cada consulta están en `db/consultas/CONTRATO.md` §3, que es lo que manda. Cambia respecto a la tabla de abajo: `para_revisar.sql` recibe `desde` y `hasta` en lugar de `dia`; `ventas_por_producto.sql` recibe `orden`; `ventas_por_categoria.sql` y `existencias.sql` reciben `categoria_ids` (varias); `existencias.sql` recibe `orden` y `limite`; y hay dos consultas nuevas, `info.sql` y `categorias.sql`. El porqué de cada una está en el §6 del contrato.
 
 Archivos `.sql` con parámetros escritos como `:nombre`. Python (`psycopg`) los traduce a `%(nombre)s` y TypeScript (`pg`) a `$1…$n`, cada uno con un traductor de pocas líneas que tiene sus propias pruebas. El Worker los importa como texto (regla `Text` de Wrangler). Así ninguna de las dos piezas escribe su propio SQL.
 
@@ -118,6 +122,7 @@ cd ~/Desktop/"audit-app 2" && venv/bin/python manage.py shell < ~/Desktop/audit-
 
 - Dueño de los objetos (D2 = A): el rol dueño de la base en Neon. Sin `security_invoker`, el lector no necesita permisos sobre las tablas.
 - Dueño de los objetos (D2 = B): rol `reportes_definidor` `NOLOGIN` con `SELECT` sobre las 8 tablas y nada más, y funciones con `SET search_path = pg_catalog, public` y sin SQL dinámico.
+  - **Cambio (25/11/2026, PR de 001).** De `auth_user` el permiso es por columna: solo `id`, `username`, `first_name` y `last_name`. El rol que aplica `reportes.sql` queda como miembro de `reportes_definidor` (con `SET` e `INHERIT`): Postgres 16+ lo exige para cambiar el dueño de las funciones y para volver a aplicar el archivo. No le agrega permisos, porque ya es dueño de esas tablas. Está explicado en el encabezado de `db/reportes.sql`.
 - Rol lector: `db/rol-solo-lectura.sql`. Se crea **por SQL**, no en la consola de Neon, porque los roles de la consola entran en `neon_superuser`.
 
 ## 7. Aplicación y reversión
@@ -128,7 +133,7 @@ cd ~/Desktop/"audit-app 2" && venv/bin/python manage.py shell < ~/Desktop/audit-
 4. **Producción**, de día (el bar cerrado): `reportes.sql` → `rol-solo-lectura.sql` → CA-2 y CA-8 otra vez.
 5. **Limpieza:** borrar `prueba-reportes`; conservar el respaldo 7 días.
 
-Reversión: `DROP SCHEMA reportes CASCADE;` y luego la reversión del rol que está al final de `db/rol-solo-lectura.sql` (y lo mismo para `reportes_definidor` si D2 = B). `DROP OWNED BY` no sirve: lo ejecuta el dueño de la base, que no es superusuario, y en Postgres 16 falla (comprobado).
+Reversión: `DROP SCHEMA reportes CASCADE;` y luego la reversión del rol que está al final de `db/rol-solo-lectura.sql` (y lo mismo para `reportes_definidor` si D2 = B; **cambio:** sus sentencias están al final de `db/reportes.sql` y `db/pruebas` las ejecuta tal como están escritas). `DROP OWNED BY` no sirve: lo ejecuta el dueño de la base, que no es superusuario, y en Postgres 16 falla (comprobado).
 
 ## 8. Riesgos
 

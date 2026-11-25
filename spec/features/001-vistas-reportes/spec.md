@@ -86,6 +86,12 @@ Coinciden con `inventario/services.py` (`resumen_producto` y `resumen_general`),
 | CA-10 | Hay respaldo antes de aplicar en producción y la reversión está probada | Rama `respaldo-pre-reportes-AAAAMMDD` creada; reversión ejecutada en la rama de prueba y CA-2 vuelve a dar idéntico |
 | CA-11 | Con la opción elegida en D2, una migración de Audit App que cambia el tipo de una columna usada no deja a la app sin abrir | Prueba en la rama de prueba con una migración de ensayo (ver `plan.md` §7) |
 
+> **Cambio (25/11/2026, PR de 001): cómo se miden con funciones (D2 = B).** Tres criterios estaban escritos para vistas:
+>
+> - **CA-2.** La huella (`db/verificacion/huella.sql`) deja fuera los permisos de `reportes_definidor`, porque con D2 = B ese rol recibe `SELECT` sobre 8 tablas de Audit App: es el único cambio fuera de `reportes` y es intencional. Esos permisos se comprueban uno por uno con `db/verificacion/permisos_fuera_de_reportes.sql` (deben ser exactamente 11 líneas). Los permisos de cualquier otro rol, incluido el lector, sí entran en la huella.
+> - **CA-7.** Con funciones no hay columnas en `information_schema.columns`; se revisan los nombres de las columnas de salida y de los parámetros de cada función (`pg_proc.proargnames` e `information_schema.parameters`) y las claves de `detalle`.
+> - **CA-8.** En `reportes` no hay vistas, así que no hay `security_invoker` que revisar. Se comprueba que cada función sea `SECURITY DEFINER`, con `search_path` fijo, cuerpo en texto y dueño `reportes_definidor`; que `PUBLIC` no pueda ejecutarlas; y, conectado como `reportes_lector`, que las ejecute todas y no pueda leer ni escribir ninguna tabla de Audit App.
+
 ## 6. Casos de referencia (datos sintéticos)
 
 Compras del día D−1: 100 `Gallo` a Q12 y 24 `Gallo lata` a Q9. Movimientos del día D:

@@ -1,0 +1,50 @@
+# Pruebas de `db/` (feature 001)
+
+Prueban `db/reportes.sql`, `db/rol-solo-lectura.sql`, `db/fixtures/casos_referencia.sql` y `db/verificacion/` contra un **Postgres 18 local**. Nunca se conectan a Neon: se niegan a correr si el servidor no es `127.0.0.1`, `localhost` o un socket local.
+
+## Cómo correrlas
+
+```bash
+docker run -d --name auditbot-pg18 -e POSTGRES_PASSWORD=local_solo_pruebas -p 127.0.0.1:55432:5432 postgres:18
+```
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r db/pruebas/requirements.txt
+```
+
+```bash
+.venv/bin/python -m pytest db/pruebas -q
+```
+
+La contraseña de arriba no es un secreto: es la de un contenedor desechable que solo escucha en este equipo. Para usar otro servidor local, o el servicio de Postgres de CI:
+
+```bash
+PRUEBAS_ADMIN_URL="postgresql://postgres:<clave>@localhost:5432/postgres" .venv/bin/python -m pytest db/pruebas -q
+```
+
+En CI (`CI=true`) y sin `PRUEBAS_ADMIN_URL`, usan el `DATABASE_URL` del servicio de Postgres del flujo. Fuera de CI nunca miran `DATABASE_URL`. Si el servicio se llama distinto de `localhost` (por ejemplo `postgres`), hay que permitirlo con `PRUEBAS_HOSTS_PERMITIDOS=postgres`. Un host que contenga `neon` se rechaza siempre.
+
+## Qué hacen con el servidor
+
+Al empezar borran y vuelven a crear la base `reportes_pruebas` y los roles `audit_app_dueno`, `reportes_definidor` y `reportes_lector`; al terminar los borran (con `PRUEBAS_CONSERVAR=1` los dejan, para mirar con `psql`). Por eso el servidor debe ser uno de pruebas.
+
+Los roles son de todo el servidor, no de una base. Si otra base del mismo servidor ya tiene aplicado `reportes.sql` (el flujo de CI lo aplica en la suya antes de llamar a pytest), `reportes_definidor` y `reportes_lector` no se borran: se reutilizan, y a `reportes_lector` se le cambia la contraseña. Esa otra base no se toca.
+
+La base se arma como en Neon: el dueño de las tablas (`audit_app_dueno`) **no es superusuario**, y es él quien aplica `reportes.sql` y `rol-solo-lectura.sql`. Cada prueba que agrega datos lo hace en una transacción que se deshace, así que los 9 casos de referencia quedan siempre intactos.
+
+## Qué cubre cada archivo
+
+| Archivo | Criterio de 001 `spec.md` §5 |
+| --- | --- |
+| `test_reportes_ca1_idempotencia.py` | CA-1: dos ejecuciones seguidas, sin error y sin cambios |
+| `test_reportes_ca2_huella_y_reversion.py` | CA-2 (huella idéntica) y ensayo local de la reversión de CA-10 |
+| `test_reportes_ca5_casos_referencia.py` | CA-5: los 9 casos de §6, uno por uno, leídos como `reportes_lector` |
+| `test_reportes_ca6_ca7_cuadre_y_columnas.py` | CA-6 (ganancia = vendió − costo − pérdida) y CA-7 (nombres prohibidos) |
+| `test_reportes_ca8_seguridad.py` | CA-8: `SECURITY DEFINER`, `search_path`, dueño, y que el lector no lee ni escribe |
+| `test_reportes_ca11_migraciones.py` | CA-11: cambiar el tipo de una columna usada pasa sin error |
+| `test_reportes_reglas.py` | Reglas del contrato: negativos, redondeo, cada tipo de `para_revisar`, D1 y D3 |
+| `test_reportes_paridad_audit_app.py` | Ensayo local de CA-3 y CA-4 contra las fórmulas de Audit App transcritas |
+
+`reportes_base.py` tiene las rutas y los nombres comunes, `reportes_ayudas.py` inserta filas de prueba y `reportes_referencia.py` es la transcripción a Python de `MotorStockCosto` y `resumen_general()` de Audit App (commit `29762c2`).
+
+CA-3 y CA-4 se miden de verdad con `db/verificacion/comparar_con_audit_app.py`, dentro de `manage.py shell` de Audit App y sobre la rama `prueba-reportes`. CA-9 y CA-10 también son de la rama de Neon.

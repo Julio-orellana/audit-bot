@@ -101,8 +101,10 @@ BEGIN
 
   -- Decisión D2 = B (25/11/2026): `reportes` usa funciones en lugar de
   -- vistas, así que el lector necesita EXECUTE sobre ellas.
-  -- Nota: las funciones nuevas nacen ejecutables por PUBLIC, pero solo
-  -- puede llamarlas quien tenga USAGE sobre `reportes`, que es este rol.
+  -- db/reportes.sql le quita EXECUTE a PUBLIC en cada función: este es
+  -- el único rol que las puede llamar. Quien ejecuta este archivo puede
+  -- dar ese permiso porque db/reportes.sql lo dejó como miembro de
+  -- `reportes_definidor`, el dueño de las funciones.
   EXECUTE 'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA reportes TO reportes_lector';
   EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA reportes GRANT EXECUTE ON FUNCTIONS TO reportes_lector';
 END
@@ -190,6 +192,16 @@ WHERE n.nspname = 'reportes'
   AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
 ORDER BY 1;
 
+-- V7. Las funciones de `reportes` (decisión D2 = B): las ejecuta todas.
+-- Esperado: puede_ejecutar = true y publico_puede = false en cada fila.
+SELECT p.proname AS funcion,
+       has_function_privilege('reportes_lector', p.oid, 'EXECUTE') AS puede_ejecutar,
+       has_function_privilege('public', p.oid, 'EXECUTE')          AS publico_puede
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'reportes'
+ORDER BY 1;
+
 
 -- =====================================================================
 -- PRUEBA DE HUMO, conectado COMO reportes_lector (fase 1)
@@ -213,10 +225,13 @@ ORDER BY 1;
 -- REVERSIÓN (no ejecutar salvo que se quiera quitar el rol)
 -- `DROP OWNED BY` no sirve aquí: el dueño de la base no es
 -- superusuario y en Postgres 16 eso falla. Se quitan los permisos uno
--- por uno. Si el esquema `reportes` ya no existe, omite las tres
--- primeras líneas.
+-- por uno. Si el esquema `reportes` ya no existe (porque antes se hizo
+-- `DROP SCHEMA reportes CASCADE`, ver db/reportes.sql), omite las cinco
+-- primeras líneas: quedan solo las dos últimas.
 --
 --   BEGIN;
+--   REVOKE ALL ON ALL FUNCTIONS IN SCHEMA reportes FROM reportes_lector;
+--   ALTER DEFAULT PRIVILEGES IN SCHEMA reportes REVOKE EXECUTE ON FUNCTIONS FROM reportes_lector;
 --   REVOKE ALL ON ALL TABLES IN SCHEMA reportes FROM reportes_lector;
 --   ALTER DEFAULT PRIVILEGES IN SCHEMA reportes REVOKE SELECT ON TABLES FROM reportes_lector;
 --   REVOKE ALL ON SCHEMA reportes FROM reportes_lector;

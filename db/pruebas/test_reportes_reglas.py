@@ -527,3 +527,69 @@ def test_con_la_base_vacia_ninguna_funcion_falla(dueno):
     ):
         assert dueno.execute(consulta).fetchall() == [], consulta
     assert dueno.execute("SELECT version FROM reportes.info()").fetchone()["version"] == "1.0.0"
+
+
+# ---------------------------------------------------------------- cambios pedidos en la revisión del PR #2
+
+
+def test_descartado_usa_la_diferencia_vigente_y_no_sale_si_quedo_en_cero(dueno):
+    """descartar_discrepancia() no borra diferencia_recalculada: −3 recalculada a 0 no es un faltante."""
+    _caso_conteo(dueno, "zz descartado vigente cero", contado=67, teorico=70, estado="descartada",
+                 confirmada=0, recalculada=0, resuelta_en="2026-10-08 23:50:00-06")
+    assert dueno.execute(
+        "SELECT diferencia, diferencia_recalculada FROM public.inventario_discrepanciainventario "
+        "WHERE producto_id = (SELECT id FROM public.inventario_producto WHERE nombre = 'zz descartado vigente cero')"
+    ).fetchone() == {"diferencia": -3, "diferencia_recalculada": 0}
+    assert _revisar(dueno, "2026-10-01", "2026-10-31") == []
+
+
+def test_descartado_calcula_cantidad_y_monto_con_la_vigente(dueno):
+    _, did = _caso_conteo(dueno, "zz descartado vigente", contado=64, teorico=70, estado="descartada",
+                          confirmada=0, recalculada=-2, resuelta_en="2026-10-08 23:50:00-06")
+    filas = _revisar(dueno, "2026-10-08", "2026-10-08")
+    assert [(f["tipo"], f["cantidad"], f["monto"], f["referencia"]) for f in filas] == [
+        ("faltante_descartado", 2, Decimal("9.00"), f"discrepancia:{did}")  # vigente −2, no la original −6
+    ]
+
+
+def test_descartado_con_sobrante_original_y_faltante_vigente_si_sale(dueno):
+    _caso_conteo(dueno, "zz descartado cambia signo", contado=72, teorico=70, estado="descartada",
+                 confirmada=0, recalculada=-3, resuelta_en="2026-10-08 23:50:00-06")
+    filas = _revisar(dueno, "2026-10-08", "2026-10-08")
+    assert [(f["tipo"], f["cantidad"], f["monto"]) for f in filas] == [
+        ("faltante_descartado", 3, Decimal("13.50"))
+    ]
+
+
+def test_un_ciclo_de_productos_no_cuelga_para_revisar(dueno):
+    """A → B → A insertado directo en la tabla (Audit App no lo deja crear)."""
+    import time
+
+    cat = ay.categoria(dueno, "zz ciclo")
+    a = ay.producto(dueno, "zz ciclo A", cat)
+    b = ay.producto(dueno, "zz ciclo B", cat, base=a, factor=2)
+    dueno.execute("UPDATE public.inventario_producto SET producto_base_id = %s, factor_equivalencia = 3 WHERE id = %s",
+                  (b, a))
+    ay.compra(dueno, a, "2026-10-01", 10, "4.00")
+    conteo = ay.conteo(dueno, a, "2026-10-08", 5)
+    ay.discrepancia(dueno, conteo, a, contado=5, teorico=8)
+
+    dueno.execute("SET LOCAL statement_timeout = '5s'")
+    inicio = time.perf_counter()
+    filas = _revisar(dueno, "2026-10-01", "2026-10-31")
+    duracion = time.perf_counter() - inicio
+    assert duracion < 1, duracion
+    assert [(f["tipo"], f["cantidad"]) for f in filas] == [("faltante_sin_revisar", 3)]
+
+
+def test_una_cadena_mas_larga_que_el_tope_no_falla(dueno):
+    """Derivados encadenados 8 niveles (tampoco los deja crear Audit App): la función termina."""
+    cat = ay.categoria(dueno, "zz cadena larga")
+    anterior = ay.producto(dueno, "zz cadena 0", cat)
+    ay.compra(dueno, anterior, "2026-10-01", 10, "1.00")
+    for nivel in range(1, 9):
+        anterior = ay.producto(dueno, f"zz cadena {nivel}", cat, base=anterior, factor=1)
+        conteo = ay.conteo(dueno, anterior, "2026-10-08", 0)
+        ay.discrepancia(dueno, conteo, anterior, contado=0, teorico=1)
+    filas = _revisar(dueno, "2026-10-08", "2026-10-08")
+    assert len(filas) == 8 and {f["tipo"] for f in filas} == {"faltante_sin_revisar"}

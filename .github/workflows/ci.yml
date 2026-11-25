@@ -1,0 +1,70 @@
+name: Pruebas
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: audit_bot_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - '127.0.0.1:5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U postgres -d audit_bot_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres@127.0.0.1:5432/audit_bot_ci
+    steps:
+      - uses: actions/checkout@v6.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6.0.0
+        with:
+          python-version: '3.12'
+      - name: Instalar dependencias de prueba
+        run: python -m pip install -r .github/ci/requirements.txt
+      - name: Preparar Postgres local
+        run: |
+          psql -X --set=ON_ERROR_STOP=1 "$DATABASE_URL" -f db/fixtures/esquema_audit_app.sql
+          for archivo in db/reportes.sql db/fixtures/casos_referencia.sql; do
+            if [[ -f "$archivo" ]]; then
+              psql -X --set=ON_ERROR_STOP=1 "$DATABASE_URL" -f "$archivo"
+            fi
+          done
+      - name: Probar el reporte y las consultas disponibles
+        run: |
+          rutas=(reporte/pruebas)
+          if [[ -d db/pruebas ]]; then
+            rutas+=(db/pruebas)
+          fi
+          python -m pytest -q "${rutas[@]}"
+
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6.0.0
+        if: hashFiles('bot/package.json') != ''
+        with:
+          node-version: '24'
+      - name: Comprobar tipos y probar el bot
+        if: hashFiles('bot/package.json') != ''
+        working-directory: bot
+        run: |
+          cp ../.github/ci/bot-package-lock.json package-lock.json
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run typecheck
+          npm test

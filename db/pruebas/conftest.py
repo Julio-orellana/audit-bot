@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import sys
 
 import psycopg
 import pytest
@@ -22,8 +23,13 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
 
 from reportes_base import (
-    BASE, CASOS, DEFINIDOR, DUENO, ESQUEMA, HUELLA, LECTOR, REPORTES, ROL_LECTOR, Entorno, aplicar, lineas,
+    BASE, CASOS, DEFINIDOR, DUENO, ESQUEMA, HUELLA, LECTOR, RAIZ, REPORTES, ROL_LECTOR, Entorno, aplicar, lineas,
 )
+
+# Las pruebas de db/consultas usan `reporte.consultas` y `reporte.datos`, que
+# se importan desde la raíz del repositorio (también con el ejecutable pytest).
+if str(RAIZ) not in sys.path:
+    sys.path.insert(0, str(RAIZ))
 
 # Postgres 18 local en Docker (ver db/pruebas/README.md). No es un secreto:
 # es la contraseña de un contenedor desechable que solo escucha en 127.0.0.1.

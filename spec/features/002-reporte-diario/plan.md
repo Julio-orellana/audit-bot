@@ -73,7 +73,7 @@ permissions: { contents: read, actions: read }
 - **Por qué dos horarios:** GitHub advierte que los flujos programados pueden atrasarse cuando hay mucha carga, sobre todo al inicio de cada hora, y que algunos pueden no ejecutarse nunca. El segundo horario solo envía si el primero no lo hizo.
 - **Idempotencia sin base de datos:** al terminar bien se sube un artefacto `enviado-<tipo>-<fecha>` (`enviado-<tipo>-<fecha>-julio` en los envíos con `destino=julio`, para que una prueba no bloquee el de los dueños; retención 7 días) que contiene **solo** un archivo de texto con la fecha, el tipo y la hora de envío: el repositorio es público y cualquiera puede descargar los artefactos (spec R7). Antes de generar, el flujo busca ese artefacto con `gh api .../actions/artifacts?name=...`; si existe y no hay `forzar`, termina sin enviar.
 - `timeout-minutes: 10`; Python 3.12; secretos solo como variables de entorno del paso que los usa.
-- **Repositorio privado:** por los datos del negocio y porque en los repositorios públicos GitHub desactiva los flujos programados tras 60 días sin actividad.
+- **Repositorio público** (desde el 29/11/2026, spec R7). En los repositorios públicos GitHub desactiva los flujos programados tras 60 días sin actividad: se acepta por ahora, y en el sprint 3 un Cron Trigger de Cloudflare lanzará el flujo (decisión del 29/11/2026).
 - **Si el atraso persiste en la prueba (CA-13):** pasar a un Cron Trigger de Cloudflare (puntual) que llame a `workflow_dispatch`. Necesita un token de GitHub con permiso solo de Actions en este repositorio.
 
 ## 7. Secretos y variables

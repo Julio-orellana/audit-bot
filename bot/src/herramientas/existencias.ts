@@ -1,0 +1,79 @@
+import { columnas, ErrorHerramienta, ids, idsDeCategorias, limite, MAX_FILAS, type Contexto, type Definicion } from "./comun";
+
+export const definicion = {
+  name: "existencias",
+  description:
+    "Cuánto hay de cada producto según el sistema y cuándo fue el último conteo físico. Sin productos ni " +
+    "categorías devuelve todo. Con `orden` devuelve solo productos base con inventario, de menos a más o de " +
+    "más a menos.",
+  strict: true,
+  parameters: {
+    type: "object",
+    additionalProperties: false,
+    required: ["producto_ids", "categorias", "orden", "limite"],
+    properties: {
+      producto_ids: {
+        anyOf: [{ type: "array", items: { type: "integer" } }, { type: "null" }],
+        description: "Ids que devolvió buscar_productos. null si se pregunta por categoría o por todo.",
+      },
+      categorias: {
+        anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }],
+        description: "Nombres de categoría tal como están en el catálogo. null si se pregunta por productos o por todo.",
+      },
+      orden: {
+        anyOf: [{ type: "string", enum: ["menos", "mas"] }, { type: "null" }],
+        description: "menos = lo que se está acabando; mas = lo que más hay; null = sin ordenar por cantidad.",
+      },
+      limite: {
+        anyOf: [{ type: "integer" }, { type: "null" }],
+        description: "Cuántos devolver cuando hay `orden`. null = 10.",
+      },
+    },
+  },
+} as const satisfies Definicion;
+
+export interface Argumentos {
+  producto_ids: number[] | null;
+  categorias: string[] | null;
+  orden: "menos" | "mas" | null;
+  limite: number | null;
+}
+
+const COLUMNAS = [
+  "producto_id", "producto", "categoria", "activo", "es_derivado", "producto_base_id", "producto_base",
+  "factor", "existencias", "alcanza_para", "existencias_base",
+  "ultimo_conteo_fecha", "ultimo_conteo_cantidad", "ultimo_conteo_ocurrido_en",
+] as const;
+
+export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
+  const producto_ids = ids(argumentos.producto_ids, 20);
+  if (argumentos.orden === null && argumentos.limite !== null) {
+    throw new ErrorHerramienta("limite_no_aplica", { campo: "limite" });
+  }
+  const filasPedidas = argumentos.orden === null ? MAX_FILAS : limite(argumentos.limite, 10);
+  const categorias = await idsDeCategorias(argumentos.categorias, contexto);
+  const [filas, datos_hasta] = await Promise.all([
+    contexto.consultor.consulta("existencias", {
+      producto_ids,
+      categoria_ids: categorias?.ids ?? null,
+      orden: argumentos.orden,
+      limite: filasPedidas,
+    }),
+    contexto.datosHasta(),
+  ]);
+  const encontrados = new Set(filas.map((f) => f.producto_id));
+  const total_filas = (filas[0]?.total_filas as number | undefined) ?? 0;
+  return {
+    productos: filas.map((f) => columnas(f, COLUMNAS)),
+    total_filas,
+    // Σ existencias de los productos base del resultado, antes del límite (§3.11).
+    total_existencias: (filas[0]?.total_existencias as number | undefined) ?? 0,
+    recortado: total_filas > filas.length,
+    ...(categorias ? { categorias: categorias.nombres } : {}),
+    // Con `orden` no salen derivados ni productos sin inventario: ahí no se avisa.
+    ...(producto_ids && argumentos.orden === null && total_filas <= filas.length
+      ? { ids_no_encontrados: producto_ids.filter((id) => !encontrados.has(id)) }
+      : {}),
+    datos_hasta,
+  };
+}

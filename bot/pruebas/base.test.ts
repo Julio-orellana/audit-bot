@@ -1,0 +1,365 @@
+/**
+ * consultas.ts y las 6 herramientas contra Postgres, como `reportes_lector`.
+ *
+ * Base: db/fixtures/esquema_audit_app.sql, db/reportes.sql, db/rol-solo-lectura.sql y
+ * db/fixtures/casos_referencia.sql (los 9 casos de 001 §6). Valores esperados del día D
+ * (miércoles 18/11/2026): vendió Q575 · costo Q309 · pérdida Q120 · ganancia Q146 ·
+ * existencias Gallo 70, Cubetazo gallo alcanza para 11, Gallo lata 19 · 4 para revisar.
+ *
+ * La base se arma con bot/pruebas/preparar_base.sh. Se activan con
+ * CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE (ver
+ * vitest.config.ts). En la CI son obligatorias.
+ */
+import { Client } from "pg";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { abrirLector, ErrorBase, type Lector } from "../src/consultas";
+import { crearContexto, ejecutarHerramienta } from "../src/herramientas";
+import { normalizar } from "../src/normalizar";
+import { env } from "./utiles";
+
+const base = env as unknown as { HYPERDRIVE: Hyperdrive; PRUEBAS_CON_BASE: string; PRUEBAS_BASE_ADMIN: string };
+const CON_BASE = base.PRUEBAS_CON_BASE === "1";
+
+// Jueves 19/11/2026 a las 12:00 en Guatemala: «ayer» es el día D.
+const AHORA = new Date("2026-11-19T12:00:00-06:00");
+const D = "2026-11-18";
+
+const periodo = (tipo: string, resto: Record<string, unknown> = {}) => ({
+  tipo, n: null, dia_semana: null, mes: null, anio: null, desde: null, hasta: null, ...resto,
+});
+
+describe.skipIf(!CON_BASE)("contra Postgres", () => {
+  let lector: Lector;
+  const contexto = () => crearContexto(lector, AHORA);
+  const herramienta = (nombre: string, argumentos: unknown) => ejecutarHerramienta(nombre, argumentos, contexto());
+
+  beforeAll(async () => {
+    lector = await abrirLector(base.HYPERDRIVE.connectionString);
+  });
+  afterAll(async () => {
+    await lector?.cerrar();
+  });
+
+  // ---------------------------------------------------------------- consultas.ts
+
+  describe("consultas.ts", () => {
+    test("tipos de §1.2: date y numeric como texto, bigint como number, timestamptz como Date", async () => {
+      const [fila] = await lector.consulta("resumen", { desde: D, hasta: D });
+      expect(fila).toEqual({
+        desde: D, hasta: D,
+        vendio: "575.00", productos_vendidos: 17, costo: "309.00",
+        perdida_mermas: "48.00", perdida_faltantes: "72.00", perdida: "120.00",
+        ganancia: "146.00", lineas_venta: 3, dias_con_datos: 1,
+      });
+      const corte = await lector.una("corte");
+      expect(corte.ultimo_en_servidor).toBeInstanceOf(Date);
+      expect((corte.ultimo_en_servidor as Date).toISOString()).toBe("2026-11-19T05:48:00.000Z");
+    });
+
+    test("bigint[] se pasa como number[] y NULL como null", async () => {
+      const filas = await lector.consulta("existencias", { producto_ids: [1, 3], categoria_ids: null, orden: null, limite: null });
+      expect(filas.map((f) => f.producto_id).sort()).toEqual([1, 3]);
+    });
+
+    test("cada consulta va en su transacción READ ONLY; la verificación, una vez por conexión", async () => {
+      const espia = vi.spyOn(Client.prototype, "query");
+      const otro = await abrirLector(base.HYPERDRIVE.connectionString);
+      try {
+        await otro.consulta("info");
+        await Promise.all([otro.consulta("corte"), otro.consulta("categorias")]);
+        const sql = espia.mock.calls.map(([texto]) => String(texto).trim().split(/\s+/).slice(0, 4).join(" "));
+        const bloque = (inicio: string) => ["BEGIN TRANSACTION READ ONLY", inicio, "COMMIT"];
+        expect(sql).toEqual([
+          // verificación: rol y versión mayor
+          ...bloque("SELECT current_user::text AS usuario"),
+          ...bloque("-- CONTRATO.md §3.1 ·"),
+          // info, corte y categorías, cada una en su transacción aunque se pidan a la vez
+          ...bloque("-- CONTRATO.md §3.1 ·"),
+          ...bloque("-- CONTRATO.md §3.2 ·"),
+          ...bloque("-- CONTRATO.md §3.14 ·"),
+        ]);
+      } finally {
+        espia.mockRestore();
+        await otro.cerrar();
+      }
+    });
+
+    test("la transacción es de solo lectura y corre como reportes_lector", async () => {
+      // Se observa lo que ve la propia conexión, entre el BEGIN y la consulta.
+      const vistos: unknown[] = [];
+      const original = Client.prototype.query;
+      const espia = vi.spyOn(Client.prototype, "query").mockImplementation(async function (this: Client, ...args: unknown[]) {
+        const resultado = await (original as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+        if (String(args[0]).startsWith("BEGIN")) {
+          const consultar = original as unknown as (this: Client, sql: string) => Promise<{ rows: unknown[] }>;
+          const { rows } = await consultar.call(this,
+            "SELECT current_setting('transaction_read_only') AS ro, current_user::text AS quien");
+          vistos.push(rows[0]);
+        }
+        return resultado;
+      } as never);
+      const otro = await abrirLector(base.HYPERDRIVE.connectionString);
+      try {
+        await otro.consulta("info");
+      } finally {
+        espia.mockRestore();
+        await otro.cerrar();
+      }
+      expect(vistos.length).toBeGreaterThan(0);
+      for (const visto of vistos) expect(visto).toEqual({ ro: "on", quien: "reportes_lector" });
+    });
+
+    test("rechaza la conexión si la versión mayor no es 1", async () => {
+      const original = Client.prototype.query;
+      const espia = vi.spyOn(Client.prototype, "query").mockImplementation(async function (this: Client, ...args: unknown[]) {
+        const resultado = await (original as (...a: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>).apply(this, args);
+        if (String(args[0]).includes("§3.1")) return { ...resultado, rows: [{ ...resultado.rows[0], version: "2.0.0" }] };
+        return resultado;
+      } as never);
+      const otro = await abrirLector(base.HYPERDRIVE.connectionString);
+      try {
+        await expect(otro.consulta("corte")).rejects.toEqual(new ErrorBase("base_version_incompatible"));
+        // Sigue rechazando en cada consulta de esa conexión.
+        await expect(otro.consulta("categorias")).rejects.toEqual(new ErrorBase("base_version_incompatible"));
+      } finally {
+        espia.mockRestore();
+        await otro.cerrar();
+      }
+    });
+
+    test.skipIf(!base.PRUEBAS_BASE_ADMIN)("rechaza una conexión que no es reportes_lector", async () => {
+      const otro = await abrirLector(base.PRUEBAS_BASE_ADMIN);
+      try {
+        await expect(otro.consulta("info")).rejects.toEqual(new ErrorBase("base_rol_incorrecto"));
+      } finally {
+        await otro.cerrar();
+      }
+    });
+
+    test("sin servidor: base_no_disponible, sin el mensaje de pg", async () => {
+      const error = await abrirLector("postgres://reportes_lector:x@127.0.0.1:1/nada", { tiempoConexionMs: 1_000 })
+        .catch((e: unknown) => e);
+      expect(error).toEqual(new ErrorBase("base_no_disponible"));
+      expect((error as Error).message).toBe("base_no_disponible");
+    });
+
+    test("después de cerrar no se puede consultar", async () => {
+      const otro = await abrirLector(base.HYPERDRIVE.connectionString);
+      await otro.cerrar();
+      await expect(otro.consulta("info")).rejects.toEqual(new ErrorBase("base_no_disponible"));
+    });
+
+    test("normalizar de TypeScript es igual a reportes.normalizar", async () => {
+      for (const fila of await lector.consulta("categorias")) {
+        expect(normalizar(fila.categoria as string)).toBe(fila.categoria_busqueda);
+      }
+      if (!base.PRUEBAS_BASE_ADMIN) return;
+      const textos = [
+        "Ron zacapà edicion", "MARINERO PEQUEÑO", "TACO DE  PUYASO", "  Cerveza\t\nfría \r ",
+        "ÁÀÄÂÃÉÈËÊÍÌÏÎÓÒÖÔÕÚÙÜÛÑÇáàäâãéèëêíìïîóòöôõúùüûñç", "ŒÆ İ Σ ß ø", "Jäger 1/2 $ 100%", "",
+      ];
+      const admin = new Client({ connectionString: base.PRUEBAS_BASE_ADMIN });
+      admin.on("error", () => {});
+      await admin.connect();
+      try {
+        const { rows } = await admin.query("SELECT t, reportes.normalizar(t) AS n FROM unnest($1::text[]) AS t", [textos]);
+        for (const { t, n } of rows) expect(normalizar(t)).toBe(n);
+      } finally {
+        await admin.end().catch(() => {});
+      }
+    });
+  });
+
+  // ---------------------------------------------------------------- herramientas (001 §6)
+
+  describe("herramientas", () => {
+    test("resumen de ayer: Q575 / Q309 / Q120 / Q146, contra el mismo día de la semana anterior", async () => {
+      expect(await herramienta("resumen", { periodo: periodo("ayer") })).toEqual({
+        periodo_resuelto: { desde: D, hasta: D, etiqueta: "miércoles 18 de noviembre de 2026" },
+        periodo_anterior: { desde: "2026-11-11", hasta: "2026-11-11", etiqueta: "miércoles 11 de noviembre de 2026" },
+        vendio: { actual: "575.00", anterior: "0.00", diferencia: "575.00", porcentaje: null },
+        productos_vendidos: { actual: 17, anterior: 0, diferencia: 17, porcentaje: null },
+        costo: { actual: "309.00", anterior: "0.00", diferencia: "309.00", porcentaje: null },
+        perdida: { actual: "120.00", anterior: "0.00", diferencia: "120.00", porcentaje: null },
+        perdida_mermas: "48.00",
+        perdida_faltantes: "72.00",
+        ganancia: { actual: "146.00", anterior: "0.00", diferencia: "146.00", porcentaje: null },
+        lineas_venta: 3,
+        dias_con_datos: 1,
+        dias_con_datos_anterior: 0,
+        datos_hasta: "2026-11-18T23:48:00-06:00",
+      });
+    });
+
+    test("resumen sin período a mediodía es el de ayer (regla de las 6 p. m.)", async () => {
+      const resultado = await herramienta("resumen", { periodo: null }) as Record<string, any>;
+      expect(resultado.periodo_resuelto.desde).toBe(D);
+      expect(resultado.vendio.actual).toBe("575.00");
+      expect(resultado.ganancia.actual).toBe("146.00");
+    });
+
+    test("resumen de la semana pasada contra la anterior", async () => {
+      const ahora = new Date("2026-11-23T09:00:00-06:00"); // lunes
+      const resultado = await ejecutarHerramienta("resumen", { periodo: periodo("semana_pasada") }, crearContexto(lector, ahora)) as Record<string, any>;
+      expect(resultado.periodo_resuelto).toMatchObject({ desde: "2026-11-16", hasta: "2026-11-22" });
+      expect(resultado.periodo_anterior).toMatchObject({ desde: "2026-11-09", hasta: "2026-11-15" });
+      expect(resultado.vendio).toEqual({ actual: "575.00", anterior: "0.00", diferencia: "575.00", porcentaje: null });
+    });
+
+    test("existencias: Gallo 70, Cubetazo gallo alcanza para 11, Gallo lata 19", async () => {
+      const resultado = await herramienta("existencias", {
+        producto_ids: [1, 3, 2], categorias: null, orden: null, limite: null,
+      }) as Record<string, any>;
+      const por = Object.fromEntries(resultado.productos.map((p: any) => [p.producto, p]));
+      expect(por["Gallo"]).toMatchObject({ existencias: 70, alcanza_para: null, existencias_base: 70, es_derivado: false });
+      expect(por["Cubetazo gallo"]).toMatchObject({ existencias: null, alcanza_para: 11, existencias_base: 70, factor: 6, producto_base: "Gallo" });
+      expect(por["Gallo lata"]).toMatchObject({ existencias: 19, alcanza_para: null });
+      // Último conteo del base, en hora de Guatemala.
+      expect(por["Gallo"]).toMatchObject({ ultimo_conteo_fecha: D, ultimo_conteo_cantidad: 67, ultimo_conteo_ocurrido_en: "2026-11-18T23:30:00-06:00" });
+      expect(resultado).toMatchObject({ total_filas: 3, total_existencias: 89, recortado: false, ids_no_encontrados: [] });
+      expect(resultado.datos_hasta).toBe("2026-11-18T23:48:00-06:00");
+    });
+
+    test("existencias por categoría, con el nombre como lo escriba el modelo", async () => {
+      const resultado = await herramienta("existencias", {
+        producto_ids: null, categorias: ["cerveza"], orden: null, limite: null,
+      }) as Record<string, any>;
+      expect(resultado.categorias).toEqual(["Cervezas"]);
+      expect(resultado.productos.map((p: any) => [p.producto, p.existencias])).toEqual([["Gallo", 70], ["Gallo lata", 19]]);
+      expect(resultado.total_existencias).toBe(89);
+    });
+
+    test("existencias de lo que se está acabando: solo productos base con inventario", async () => {
+      const resultado = await herramienta("existencias", {
+        producto_ids: null, categorias: null, orden: "menos", limite: 1,
+      }) as Record<string, any>;
+      expect(resultado.productos.map((p: any) => [p.producto, p.existencias])).toEqual([["Gallo lata", 19]]);
+      expect(resultado).toMatchObject({ total_filas: 2, total_existencias: 89, recortado: true });
+    });
+
+    test("existencias de un id que no existe lo avisa", async () => {
+      const resultado = await herramienta("existencias", {
+        producto_ids: [1, 999], categorias: null, orden: null, limite: null,
+      }) as Record<string, any>;
+      expect(resultado.ids_no_encontrados).toEqual([999]);
+    });
+
+    test("ventas de Gallo en unidades base: 22, con el desglose por presentación", async () => {
+      const resultado = await herramienta("ventas", {
+        producto_ids: [1], categorias: null, periodo: periodo("ayer"), orden: null, limite: null,
+      }) as Record<string, any>;
+      expect(resultado.modo).toBe("por_producto_base");
+      expect(resultado.productos_base).toHaveLength(1);
+      const [gallo] = resultado.productos_base;
+      expect(gallo).toMatchObject({ producto_base_id: 1, producto_base: "Gallo", base_unidades: 22, base_importe: "500.00" });
+      expect(gallo.presentaciones.map((p: any) => [p.producto, p.cantidad, p.unidades_base, p.importe])).toEqual([
+        ["Gallo", 10, 10, "200.00"],
+        ["Cubetazo gallo", 2, 12, "300.00"],
+      ]);
+      expect(resultado).toMatchObject({ ids_no_encontrados: [], recortado: false });
+    });
+
+    test("ventas con el id de un derivado no suman nada y lo avisan", async () => {
+      const resultado = await herramienta("ventas", {
+        producto_ids: [3], categorias: null, periodo: periodo("ayer"), orden: null, limite: null,
+      }) as Record<string, any>;
+      expect(resultado).toMatchObject({ productos_base: [], ids_no_encontrados: [3] });
+    });
+
+    test("ventas por categoría: Cervezas y Cubetazos, con sus totales", async () => {
+      const resultado = await herramienta("ventas", {
+        producto_ids: null, categorias: ["Cervezas", "Cubetazos", "Preparadas"], periodo: periodo("ayer"), orden: null, limite: null,
+      }) as Record<string, any>;
+      expect(resultado.modo).toBe("por_categoria");
+      expect(resultado.productos.map((p: any) => [p.producto, p.importe])).toEqual([
+        ["Cubetazo gallo", "300.00"], ["Gallo", "200.00"], ["Gallo lata", "75.00"],
+      ]);
+      expect(resultado.categorias).toEqual(expect.arrayContaining([
+        { categoria_id: 1, categoria: "Cervezas", categoria_cantidad: 15, categoria_unidades_base: 15, categoria_importe: "275.00" },
+        { categoria_id: 2, categoria: "Cubetazos", categoria_cantidad: 2, categoria_unidades_base: 12, categoria_importe: "300.00" },
+      ]));
+      // La venta de Michelada se borró (caso 6): no queda nada vendido de Preparadas.
+      expect(resultado.categorias_sin_ventas).toEqual(["Preparadas"]);
+      expect(resultado).toMatchObject({ total_productos: 3, total_cantidad: 17, total_importe: "575.00", recortado: false });
+    });
+
+    test("ventas por categoría con límite: recorta los productos, no los totales", async () => {
+      const resultado = await herramienta("ventas", {
+        producto_ids: null, categorias: ["Cervezas", "Cubetazos"], periodo: periodo("ayer"), orden: null, limite: 1,
+      }) as Record<string, any>;
+      expect(resultado.productos).toHaveLength(1);
+      expect(resultado.categorias).toHaveLength(2);
+      expect(resultado).toMatchObject({ total_importe: "575.00", recortado: true });
+    });
+
+    test("lo más vendido y lo menos vendido", async () => {
+      const mas = await herramienta("ventas", {
+        producto_ids: null, categorias: null, periodo: periodo("ayer"), orden: null, limite: 2,
+      }) as Record<string, any>;
+      expect(mas.productos.map((p: any) => [p.puesto, p.producto, p.cantidad, p.importe])).toEqual([
+        [1, "Cubetazo gallo", 2, "300.00"], [2, "Gallo", 10, "200.00"],
+      ]);
+      expect(mas).toMatchObject({ orden: "mas", total_productos: 3, total_cantidad: 17, total_importe: "575.00", recortado: true });
+
+      const menos = await herramienta("ventas", {
+        producto_ids: null, categorias: null, periodo: periodo("ayer"), orden: "menos", limite: null,
+      }) as Record<string, any>;
+      expect(menos.productos[0]).toMatchObject({ puesto: 1, producto: "Michelada", importe: "0.00" });
+    });
+
+    test("pérdidas de ayer: Q120 = mermas Q48 + faltantes Q72", async () => {
+      const resultado = await herramienta("perdidas", { periodo: periodo("ayer") }) as Record<string, any>;
+      expect(resultado).toMatchObject({
+        total_perdida: "120.00", total_mermas: "48.00", total_faltantes: "72.00", total_filas: 2, recortado: false,
+      });
+      expect(resultado.detalle.map((d: any) => [d.origen, d.producto, d.cantidad, d.costo])).toEqual([
+        ["faltante_confirmado", "Gallo", 6, "72.00"],
+        ["merma", "Gallo", 4, "48.00"],
+      ]);
+    });
+
+    test("pérdidas de un período sin pérdidas", async () => {
+      const resultado = await herramienta("perdidas", { periodo: periodo("hoy") }) as Record<string, any>;
+      expect(resultado).toMatchObject({ total_perdida: "0.00", total_filas: 0, detalle: [], recortado: false });
+    });
+
+    test("pendientes de revisión: 4 elementos", async () => {
+      const resultado = await herramienta("pendientes_revision", {}) as Record<string, any>;
+      expect(resultado.periodo_resuelto).toMatchObject({ desde: "2026-11-13", hasta: "2026-11-19" });
+      expect(resultado).toMatchObject({ total_filas: 4, recortado: false });
+      expect(resultado.elementos.map((e: any) => e.tipo).sort()).toEqual([
+        "faltante_descartado", "faltante_sin_revisar", "reloj_mal_puesto", "venta_eliminada",
+      ]);
+      expect(resultado.elementos.map((e: any) => e.orden)).toEqual([1, 2, 3, 4]);
+      const borrada = resultado.elementos.find((e: any) => e.tipo === "venta_eliminada");
+      expect(borrada).toMatchObject({ dia: D, monto: "105.00", momento: "2026-11-18T23:48:00-06:00", abierto: false });
+    });
+
+    test("buscar productos: «gallos» encuentra Gallo primero, con su precio", async () => {
+      const resultado = await herramienta("buscar_productos", { texto: "GALLOS" }) as Record<string, any>;
+      expect(resultado.texto_buscado).toBe("gallo");
+      expect(resultado.productos.map((p: any) => [p.nombre, p.coincidencia])).toEqual([
+        ["Gallo", "exacta"], ["Gallo lata", "prefijo"], ["Cubetazo gallo", "palabra"],
+      ]);
+      expect(resultado.productos[0]).toMatchObject({ producto_id: 1, precio_venta_actual: "20.00", producto_base_id: 1 });
+      expect(resultado.productos[2]).toMatchObject({ es_derivado: true, producto_base_id: 1, producto_base: "Gallo", factor: 6 });
+    });
+
+    test("buscar un producto que no existe no da filas", async () => {
+      expect(await herramienta("buscar_productos", { texto: "whisky" })).toMatchObject({ productos: [] });
+    });
+
+    test("una categoría que no existe devuelve los nombres válidos", async () => {
+      expect(await herramienta("ventas", {
+        producto_ids: null, categorias: ["licores"], periodo: null, orden: null, limite: null,
+      })).toEqual({
+        error: { codigo: "categoria_desconocida", desconocidas: ["licores"], validas: ["Cervezas", "Cubetazos", "Preparadas"] },
+      });
+    });
+  });
+});
+
+test.runIf(!CON_BASE)("las pruebas contra Postgres se saltaron (falta la base local)", () => {
+  // Ver bot/pruebas/preparar_base.sh y vitest.config.ts. En la CI no se pueden saltar.
+  expect(CON_BASE).toBe(false);
+});

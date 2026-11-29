@@ -1,0 +1,156 @@
+import {
+  columnas, ErrorHerramienta, ids, idsDeCategorias, limite, MAX_FILAS, type Contexto, type Definicion, type Fila,
+} from "./comun";
+import { ESQUEMA_PERIODO, resolver, type PeriodoModelo, type PeriodoResuelto } from "./periodo";
+
+export const definicion = {
+  name: "ventas",
+  description:
+    "Lo que se vendió en un período. Con `producto_ids`: por producto base, en unidades base y con el desglose " +
+    "por presentación. Con `categorias`: por producto dentro de esas categorías, con totales. Sin ninguno de los " +
+    "dos: lo más vendido o lo menos vendido.",
+  strict: true,
+  parameters: {
+    type: "object",
+    additionalProperties: false,
+    required: ["producto_ids", "categorias", "periodo", "orden", "limite"],
+    properties: {
+      producto_ids: {
+        anyOf: [{ type: "array", items: { type: "integer" } }, { type: "null" }],
+        description:
+          "Ids de producto base que devolvió buscar_productos (`producto_base_id`). null si se pregunta por " +
+          "categoría o por lo más vendido.",
+      },
+      categorias: {
+        anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }],
+        description: "Nombres de categoría tal como están en el catálogo. null si se pregunta por productos o por lo más vendido.",
+      },
+      periodo: ESQUEMA_PERIODO,
+      orden: {
+        anyOf: [{ type: "string", enum: ["mas", "menos"] }, { type: "null" }],
+        description: "Solo sin productos ni categorías: mas = lo más vendido, menos = lo menos vendido. null = mas.",
+      },
+      limite: {
+        anyOf: [{ type: "integer" }, { type: "null" }],
+        description: "Cuántos productos devolver. null = 5.",
+      },
+    },
+  },
+} as const satisfies Definicion;
+
+export interface Argumentos {
+  producto_ids: number[] | null;
+  categorias: string[] | null;
+  periodo: PeriodoModelo;
+  orden: "mas" | "menos" | null;
+  limite: number | null;
+}
+
+const PRESENTACION = ["producto_id", "producto", "es_derivado", "factor", "cantidad", "unidades_base", "importe"] as const;
+const POR_CATEGORIA = [
+  "categoria_id", "categoria", "producto_id", "producto", "producto_base_id", "producto_base", "es_derivado",
+  "factor", "cantidad", "unidades_base", "importe",
+] as const;
+const RANKING = [
+  "puesto", "producto_id", "producto", "categoria", "activo", "es_derivado", "producto_base_id", "producto_base",
+  "factor", "cantidad", "unidades_base", "importe",
+] as const;
+
+/** Con `producto_ids`: `ventas_unidades_base.sql`, agrupado por producto base. */
+async function porProductoBase(base_ids: number[], periodo: PeriodoResuelto, contexto: Contexto) {
+  const filas = await contexto.consultor.consulta("ventas_unidades_base", {
+    desde: periodo.desde, hasta: periodo.hasta, producto_base_ids: base_ids,
+  });
+  const bases = new Map<unknown, { producto_base_id: unknown; producto_base: unknown; base_unidades: unknown;
+    base_importe: unknown; presentaciones: Record<string, unknown>[] }>();
+  let mostradas = 0;
+  for (const f of filas) {
+    let base = bases.get(f.producto_base_id);
+    if (!base) {
+      // Los totales de cada base vienen en cada fila (§3.7): aunque se recorten las
+      // presentaciones, el total de la base no se pierde.
+      base = { producto_base_id: f.producto_base_id, producto_base: f.producto_base,
+        base_unidades: f.base_unidades, base_importe: f.base_importe, presentaciones: [] };
+      bases.set(f.producto_base_id, base);
+    }
+    if (mostradas < MAX_FILAS) {
+      base.presentaciones.push(columnas(f, PRESENTACION));
+      mostradas++;
+    }
+  }
+  return {
+    modo: "por_producto_base" as const,
+    productos_base: [...bases.values()],
+    // Un id que no es de un producto base (o no existe) no devuelve nada (§3.7).
+    ids_no_encontrados: base_ids.filter((id) => !bases.has(id)),
+    recortado: filas.length > mostradas,
+  };
+}
+
+/** Con `categorias`: `categorias.sql` → `ventas_por_categoria.sql`. */
+async function porCategoria(categorias: { ids: number[]; nombres: string[] }, cuantos: number,
+  periodo: PeriodoResuelto, contexto: Contexto) {
+  // Se piden todas las filas y se recortan aquí, para no perder los totales de una
+  // categoría cuyos productos queden fuera del límite.
+  const filas = await contexto.consultor.consulta("ventas_por_categoria", {
+    desde: periodo.desde, hasta: periodo.hasta, categoria_ids: categorias.ids, limite: null,
+  });
+  const totales = new Map<unknown, Fila>();
+  for (const f of filas) if (!totales.has(f.categoria_id)) totales.set(f.categoria_id, f);
+  const primera = filas[0];
+  return {
+    modo: "por_categoria" as const,
+    categorias: [...totales.values()].map((f) => columnas(f, [
+      "categoria_id", "categoria", "categoria_cantidad", "categoria_unidades_base", "categoria_importe",
+    ] as const)),
+    categorias_sin_ventas: categorias.nombres.filter((n) => ![...totales.values()].some((f) => f.categoria === n)),
+    productos: filas.slice(0, cuantos).map((f) => columnas(f, POR_CATEGORIA)),
+    // Sin filas no se vendió nada (§3.8): los totales son cero, no se calculan aquí.
+    total_productos: primera?.total_productos ?? 0,
+    total_cantidad: primera?.total_cantidad ?? 0,
+    total_unidades_base: primera?.total_unidades_base ?? 0,
+    total_importe: primera?.total_importe ?? "0.00",
+    recortado: filas.length > cuantos,
+  };
+}
+
+/** Sin ninguno: `ventas_por_producto.sql`, lo más o lo menos vendido. */
+async function ranking(orden: "mas" | "menos", cuantos: number, periodo: PeriodoResuelto, contexto: Contexto) {
+  const filas = await contexto.consultor.consulta("ventas_por_producto", {
+    desde: periodo.desde, hasta: periodo.hasta, orden, limite: cuantos,
+  });
+  const primera = filas[0];
+  const total_productos = (primera?.total_productos as number | undefined) ?? 0;
+  return {
+    modo: "ranking" as const,
+    orden,
+    productos: filas.map((f) => columnas(f, RANKING)),
+    total_productos,
+    total_cantidad: primera?.total_cantidad ?? 0,
+    total_importe: primera?.total_importe ?? "0.00",
+    recortado: total_productos > filas.length,
+  };
+}
+
+export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
+  const producto_ids = ids(argumentos.producto_ids, 20);
+  const conCategorias = argumentos.categorias !== null && argumentos.categorias.length > 0;
+  if (producto_ids && conCategorias) throw new ErrorHerramienta("productos_y_categorias");
+  if ((producto_ids || conCategorias) && argumentos.orden !== null) {
+    throw new ErrorHerramienta("orden_no_aplica", { campo: "orden" });
+  }
+  if (producto_ids && argumentos.limite !== null) throw new ErrorHerramienta("limite_no_aplica", { campo: "limite" });
+  const cuantos = limite(argumentos.limite, conCategorias ? MAX_FILAS : 5);
+  const periodo_resuelto = resolver(argumentos.periodo, contexto.ahora);
+
+  const categorias = conCategorias ? await idsDeCategorias(argumentos.categorias, contexto) : null;
+  const [detalle, datos_hasta] = await Promise.all([
+    producto_ids
+      ? porProductoBase(producto_ids, periodo_resuelto, contexto)
+      : categorias
+        ? porCategoria(categorias, cuantos, periodo_resuelto, contexto)
+        : ranking(argumentos.orden ?? "mas", cuantos, periodo_resuelto, contexto),
+    contexto.datosHasta(),
+  ]);
+  return { periodo_resuelto, ...detalle, datos_hasta };
+}

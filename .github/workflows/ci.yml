@@ -52,6 +52,22 @@ jobs:
 
   node:
     runs-on: ubuntu-latest
+    # Las herramientas del bot se prueban contra Postgres como reportes_lector (003-T6).
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: audit_bot_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - '127.0.0.1:5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U postgres -d audit_bot_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Base local con autenticación trust: las claves son de relleno (Hyperdrive local exige una).
+      CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://reportes_lector:sin-clave@127.0.0.1:5432/audit_bot_ci
+      PRUEBAS_BASE_ADMIN: postgres://postgres:sin-clave@127.0.0.1:5432/audit_bot_ci
     steps:
       - uses: actions/checkout@v6.0.0
         with:
@@ -60,6 +76,9 @@ jobs:
         if: hashFiles('bot/package.json') != ''
         with:
           node-version: '24'
+      - name: Preparar Postgres local
+        if: hashFiles('bot/package.json') != ''
+        run: bot/pruebas/preparar_base.sh postgresql://postgres@127.0.0.1:5432/audit_bot_ci
       - name: Comprobar tipos y probar el bot
         if: hashFiles('bot/package.json') != ''
         working-directory: bot

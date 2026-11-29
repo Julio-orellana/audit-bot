@@ -190,3 +190,81 @@ export function resolverPeriodo(periodo: Periodo | null = null, ahora = new Date
     throw error;
   }
 }
+
+// ------------------------------------------------------------------ período anterior equivalente
+
+/**
+ * Cómo se busca el período anterior para comparar (`resumen`, CONTRATO §4.4):
+ * - `semana`: los mismos días de la semana anterior (un día contra el mismo día de la
+ *   semana pasada, como el PDF diario; una semana o un fin de semana contra el anterior).
+ * - `mes`: los mismos días del mes anterior; si el período llega al último día de su mes,
+ *   hasta el último día del mes anterior.
+ * - `quincena`: la quincena anterior, con la misma regla del último día.
+ * - `contiguo`: los mismos días inmediatamente antes (últimos N días, rangos).
+ */
+export type FormaAnterior = "semana" | "mes" | "quincena" | "contiguo";
+
+function desdeIso(iso: string): Date {
+  const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!partes) throw new ErrorPeriodo("fecha_invalida");
+  return fechaCivil(Number(partes[1]), Number(partes[2]), Number(partes[3]));
+}
+
+function iso(fecha: Date): string {
+  return fecha.toISOString().slice(0, 10);
+}
+
+function ultimoDelMes(anio: number, mes: number): number {
+  return new Date(Date.UTC(anio, mes, 0)).getUTCDate();
+}
+
+/** El mismo día en el mes anterior, recortado al largo de ese mes. */
+function mesAnterior(fecha: Date, alUltimo: boolean): Date {
+  const anio = fecha.getUTCMonth() === 0 ? fecha.getUTCFullYear() - 1 : fecha.getUTCFullYear();
+  const mes = fecha.getUTCMonth() === 0 ? 12 : fecha.getUTCMonth();
+  const ultimo = ultimoDelMes(anio, mes);
+  return fechaCivil(anio, mes, alUltimo ? ultimo : Math.min(fecha.getUTCDate(), ultimo));
+}
+
+function esUltimoDelMes(fecha: Date): boolean {
+  return fecha.getUTCDate() === ultimoDelMes(fecha.getUTCFullYear(), fecha.getUTCMonth() + 1);
+}
+
+/** Inicio y fin de la quincena que contiene `fecha`. */
+function quincenaDe(fecha: Date): Limites {
+  const primera = fecha.getUTCDate() <= 15;
+  return [conDia(fecha, primera ? 1 : 16),
+    conDia(fecha, primera ? 15 : ultimoDelMes(fecha.getUTCFullYear(), fecha.getUTCMonth() + 1))];
+}
+
+function limitesAnteriores(desde: Date, hasta: Date, forma: FormaAnterior): Limites {
+  const dias = Math.round((hasta.getTime() - desde.getTime()) / MS_POR_DIA);
+  switch (forma) {
+    case "semana":
+      return [sumarDias(desde, -7), sumarDias(hasta, -7)];
+    case "mes":
+      return [mesAnterior(desde, false), mesAnterior(hasta, esUltimoDelMes(hasta))];
+    case "quincena": {
+      const [inicio, fin] = quincenaDe(desde);
+      const [inicioAnt, finAnt] = quincenaDe(sumarDias(inicio, -1));
+      if (hasta.getTime() >= fin.getTime()) return [inicioAnt, finAnt];
+      const finRecortado = sumarDias(inicioAnt, dias);
+      return [inicioAnt, finRecortado < finAnt ? finRecortado : finAnt];
+    }
+    case "contiguo":
+      return [sumarDias(desde, -dias - 1), sumarDias(desde, -1)];
+    default:
+      throw new ErrorPeriodo("periodo_invalido");
+  }
+}
+
+/** El período anterior equivalente a `desde`–`hasta` (fechas ISO inclusivas). */
+export function periodoAnterior(desde: string, hasta: string, forma: FormaAnterior): ResultadoPeriodo {
+  try {
+    const [inicio, fin] = limitesAnteriores(desdeIso(desde), desdeIso(hasta), forma);
+    return { desde: iso(inicio), hasta: iso(fin), etiqueta: etiqueta(inicio, fin) };
+  } catch (error) {
+    if (error instanceof ErrorPeriodo) return { error: error.codigo };
+    throw error;
+  }
+}

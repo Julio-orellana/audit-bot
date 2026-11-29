@@ -30,3 +30,11 @@ PRECIO_SALIDA_USD_MTOK = "0.50"
 # Mensajes por chat (003 plan §7).
 LIMITE_MENSAJES_DIA = "40"
 LIMITE_MENSAJES_MINUTO = "6"
+
+# Los .sql de ../db/consultas se incrustan como texto en el build: Workers no lee
+# archivos en tiempo de ejecución (003 plan §1). Los .md, solo para que las pruebas
+# comparen los esquemas con db/consultas/CONTRATO.md.
+[[rules]]
+type = "Text"
+globs = ["**/*.sql", "**/*.md"]
+fallthrough = false

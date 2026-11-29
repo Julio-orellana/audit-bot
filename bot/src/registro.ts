@@ -1,0 +1,107 @@
+/**
+ * Registros técnicos (003 R5). Solo llevan: el evento, el hash del chat, la función,
+ * la duración, los tokens, el costo y un código de error.
+ *
+ * Nunca el texto de la pregunta ni de la respuesta, ni tokens o secretos. Por eso
+ * no hay ningún campo de texto libre: `evento` y `codigo_error` son listas
+ * cerradas y los mensajes de las excepciones no se registran (un fallo de `fetch`
+ * puede traer la URL de Telegram, que lleva el token del bot).
+ */
+
+export type Evento =
+  | "secreto_invalido"
+  | "update_invalido"
+  | "update_ignorado"
+  | "duplicado"
+  | "no_autorizado"
+  | "no_privado"
+  | "mensaje"
+  | "tope_mensajes_dia"
+  | "tope_mensajes_minuto"
+  | "tope_gasto"
+  | "envio_fallido"
+  | "error";
+
+export type CodigoError =
+  | "config_invalida"
+  | "kv"
+  | "telegram_http"
+  | "telegram_red"
+  | "inesperado";
+
+export interface Registro {
+  evento: Evento;
+  /** hashChat(), nunca el id del chat. */
+  chat?: string;
+  funcion?: string;
+  duracion_ms?: number;
+  tokens_entrada?: number;
+  tokens_salida?: number;
+  costo_usd?: number;
+  codigo_error?: CodigoError;
+  /** Código HTTP de una respuesta de Telegram que falló. */
+  http?: number;
+}
+
+const EVENTOS = new Set<string>([
+  "secreto_invalido", "update_invalido", "update_ignorado", "duplicado", "no_autorizado",
+  "no_privado", "mensaje", "tope_mensajes_dia", "tope_mensajes_minuto", "tope_gasto", "envio_fallido", "error",
+]);
+const CODIGOS = new Set<string>(["config_invalida", "kv", "telegram_http", "telegram_red", "inesperado"]);
+const HASH = /^[0-9a-f]{16}$/;
+const FUNCION = /^[a-z_]{1,40}$/;
+
+function numero(valor: unknown): number | undefined {
+  return typeof valor === "number" && Number.isFinite(valor) ? valor : undefined;
+}
+
+/**
+ * Arma el registro campo por campo. Aunque alguien pase un objeto con más
+ * propiedades (o con texto donde no debe), solo sale lo que cumple el formato.
+ */
+export function depurar(entrada: Registro): Record<string, string | number> {
+  const salida: Record<string, string | number> = {
+    evento: EVENTOS.has(entrada.evento) ? entrada.evento : "error",
+  };
+  if (typeof entrada.chat === "string" && HASH.test(entrada.chat)) salida.chat = entrada.chat;
+  if (typeof entrada.funcion === "string" && FUNCION.test(entrada.funcion)) salida.funcion = entrada.funcion;
+  for (const campo of ["duracion_ms", "tokens_entrada", "tokens_salida", "costo_usd", "http"] as const) {
+    const valor = numero(entrada[campo]);
+    if (valor !== undefined) salida[campo] = valor;
+  }
+  if (typeof entrada.codigo_error === "string" && CODIGOS.has(entrada.codigo_error)) {
+    salida.codigo_error = entrada.codigo_error;
+  }
+  return salida;
+}
+
+export function registrar(entrada: Registro): void {
+  const linea = JSON.stringify(depurar(entrada));
+  if (entrada.codigo_error) console.error(linea);
+  else console.log(linea);
+}
+
+const codificador = new TextEncoder();
+const clavesHash = new Map<string, Promise<CryptoKey>>();
+
+function claveHash(secreto: string): Promise<CryptoKey> {
+  let clave = clavesHash.get(secreto);
+  if (!clave) {
+    clave = crypto.subtle.importKey(
+      "raw", codificador.encode(`hash-chat:${secreto}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+    );
+    clavesHash.set(secreto, clave);
+  }
+  return clave;
+}
+
+/**
+ * Identificador del chat para registros y claves de KV: HMAC-SHA-256 con una clave
+ * derivada del secreto del webhook, recortado a 16 caracteres hexadecimales.
+ * Con un SHA-256 sin clave, los ids de Telegram (números de unos 10 dígitos) se
+ * podrían recuperar probando todos.
+ */
+export async function hashChat(chatId: number | string, secreto: string): Promise<string> {
+  const firma = await crypto.subtle.sign("HMAC", await claveHash(secreto), codificador.encode(String(chatId)));
+  return [...new Uint8Array(firma).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

@@ -1,0 +1,40 @@
+/**
+ * Bindings, variables y secretos del Worker.
+ *
+ * Secretos (`wrangler secret put`, nunca en el repositorio): TELEGRAM_BOT_TOKEN,
+ * TELEGRAM_WEBHOOK_SECRET, TELEGRAM_CHAT_IDS, TELEGRAM_CHAT_ID_ADMIN,
+ * OPENAI_API_KEY, ANTHROPIC_API_KEY e INTERNO_SECRETO.
+ * Variables (`[vars]` de wrangler.toml): el resto de los textos.
+ */
+export interface Env {
+  /** KV con el estado del bot (003 plan §6 y 004 plan §2). */
+  ESTADO: KVNamespace;
+  /** Conexión a Neon con el rol `reportes_lector`, con la caché desactivada. */
+  HYPERDRIVE: Hyperdrive;
+
+  TELEGRAM_BOT_TOKEN: string;
+  /** Se compara con el encabezado X-Telegram-Bot-Api-Secret-Token. */
+  TELEGRAM_WEBHOOK_SECRET: string;
+  /** Chats de los dueños, separados por comas. */
+  TELEGRAM_CHAT_IDS: string;
+  /** Chat de Julio: también puede preguntar y recibe los avisos de 004. */
+  TELEGRAM_CHAT_ID_ADMIN: string;
+
+  /** Proveedor del modelo (003 R2). */
+  MODELO_PROVEEDOR: "openai" | "anthropic";
+  MODELO_ID: string;
+  OPENAI_API_KEY?: string;
+  ANTHROPIC_API_KEY?: string;
+  /** Modelo de las propuestas de apodos (004 plan §3). */
+  MODELO_PROPUESTAS?: string;
+
+  /** Números en texto; topes.ts los lee y usa valores seguros si no se pueden leer. */
+  PRESUPUESTO_DIARIO_USD: string;
+  PRECIO_ENTRADA_USD_MTOK: string;
+  PRECIO_SALIDA_USD_MTOK: string;
+  LIMITE_MENSAJES_DIA: string;
+  LIMITE_MENSAJES_MINUTO: string;
+
+  /** Encabezado X-Interno-Secreto de /interno/proponer (004, Sprint 2). */
+  INTERNO_SECRETO: string;
+}

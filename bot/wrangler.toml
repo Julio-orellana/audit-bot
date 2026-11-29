@@ -1,0 +1,32 @@
+# Worker del bot de preguntas (003). Todavía no se despliega: los ids son marcadores.
+#
+# Secretos (wrangler secret put, nunca aquí ni en .dev.vars del repositorio):
+#   TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_CHAT_IDS, TELEGRAM_CHAT_ID_ADMIN,
+#   OPENAI_API_KEY o ANTHROPIC_API_KEY (según MODELO_PROVEEDOR), INTERNO_SECRETO (004).
+name = "aylupita-reportes-bot"
+main = "src/index.ts"
+compatibility_date = "2026-11-20"
+# pg necesita las APIs de Node (003 plan §1).
+compatibility_flags = ["nodejs_compat"]
+
+# Estado del bot: duplicados, topes, última consulta y, en 004, apodos y propuestas.
+[[kv_namespaces]]
+binding = "ESTADO"
+id = "MARCADOR_ID_KV_ESTADO"
+
+# Rol reportes_lector de Neon, con la caché de consultas desactivada (003 plan §7).
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "MARCADOR_ID_HYPERDRIVE"
+
+[vars]
+MODELO_PROVEEDOR = "openai"
+MODELO_ID = "gpt-6-luna"
+# Tope de gasto diario en USD; se reinicia a medianoche de Guatemala.
+PRESUPUESTO_DIARIO_USD = "0.50"
+# Precios de gpt-6-luna del 16/11/2026, en USD por millón de tokens.
+PRECIO_ENTRADA_USD_MTOK = "0.10"
+PRECIO_SALIDA_USD_MTOK = "0.50"
+# Mensajes por chat (003 plan §7).
+LIMITE_MENSAJES_DIA = "40"
+LIMITE_MENSAJES_MINUTO = "6"

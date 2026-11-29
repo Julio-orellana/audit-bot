@@ -1,0 +1,112 @@
+/**
+ * Lo mínimo de la API de bots de Telegram que usa el Worker: los tipos del update
+ * que se leen, el envío de mensajes y la partición de textos largos (003-T14).
+ */
+import type { Env } from "./env";
+
+export interface Chat {
+  id: number;
+  type: "private" | "group" | "supergroup" | "channel";
+}
+
+export interface Mensaje {
+  message_id: number;
+  chat: Chat;
+  text?: string;
+}
+
+export interface Update {
+  update_id: number;
+  message?: Mensaje;
+}
+
+/** Valida la forma mínima de un update sin confiar en el resto del cuerpo. */
+export function esUpdate(valor: unknown): valor is Update {
+  if (typeof valor !== "object" || valor === null) return false;
+  const u = valor as Record<string, unknown>;
+  if (!Number.isSafeInteger(u.update_id)) return false;
+  if (u.message === undefined) return true;
+  if (typeof u.message !== "object" || u.message === null) return false;
+  const m = u.message as Record<string, unknown>;
+  if (typeof m.chat !== "object" || m.chat === null) return false;
+  const c = m.chat as Record<string, unknown>;
+  return Number.isSafeInteger(c.id) && typeof c.type === "string" &&
+    (m.text === undefined || typeof m.text === "string");
+}
+
+/** Límite de Telegram para `sendMessage`, en unidades UTF-16 (lo que mide `String.length`). */
+export const LIMITE_MENSAJE = 4096;
+
+/** Dónde se puede cortar: espacio, tabulador o salto de línea. El espacio duro (U+00A0) no. */
+const ES_CORTE = /[ \t\r\n]/;
+
+function esSurrogateAlto(codigo: number): boolean {
+  return codigo >= 0xd800 && codigo <= 0xdbff;
+}
+
+/**
+ * Parte un texto en trozos de hasta `limite` caracteres sin cortar palabras ni cifras.
+ * Prefiere cortar en un párrafo, después en un salto de línea y si no en un espacio.
+ * Solo si una «palabra» sola pasa el límite se corta dentro de ella (sin partir un emoji).
+ * Los espacios del corte se descartan y nunca sale un trozo vacío.
+ */
+export function partirMensaje(texto: string, limite = LIMITE_MENSAJE): string[] {
+  if (!Number.isInteger(limite) || limite < 2) throw new RangeError("limite");
+  const trozos: string[] = [];
+  let resto = texto.trim();
+  while (resto.length > limite) {
+    let corte = -1;
+    // Si justo después de la ventana hay un corte, la ventana entera cabe.
+    if (ES_CORTE.test(resto[limite])) corte = limite;
+    if (corte < 0) {
+      const ventana = resto.slice(0, limite);
+      const parrafo = ventana.lastIndexOf("\n\n");
+      const linea = ventana.lastIndexOf("\n");
+      let espacio = -1;
+      for (let i = ventana.length - 1; i > 0; i--) {
+        if (ES_CORTE.test(ventana[i])) { espacio = i; break; }
+      }
+      // Un párrafo o una línea solo se prefieren si no dejan el trozo demasiado corto.
+      const minimo = Math.floor(limite / 2);
+      if (parrafo >= minimo) corte = parrafo;
+      else if (linea >= minimo) corte = linea;
+      else if (espacio > 0) corte = espacio;
+    }
+    if (corte <= 0) {
+      corte = limite;
+      if (esSurrogateAlto(resto.charCodeAt(corte - 1))) corte -= 1;
+    }
+    const trozo = resto.slice(0, corte).trimEnd();
+    if (trozo) trozos.push(trozo);
+    resto = resto.slice(corte).trimStart();
+  }
+  if (resto) trozos.push(resto);
+  return trozos;
+}
+
+export type ResultadoEnvio = { ok: true } | { ok: false; http?: number };
+
+const TIEMPO_ENVIO_MS = 10_000;
+
+/** Envía un texto plano (sin parse_mode) y lo parte si pasa de 4096 caracteres. */
+export async function enviarMensaje(env: Env, chatId: number, texto: string): Promise<ResultadoEnvio> {
+  const url = `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`;
+  for (const trozo of partirMensaje(texto)) {
+    let respuesta: Response;
+    try {
+      respuesta = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, text: trozo, link_preview_options: { is_disabled: true } }),
+        signal: AbortSignal.timeout(TIEMPO_ENVIO_MS),
+      });
+    } catch {
+      // El mensaje del error puede traer la URL, y la URL lleva el token: no se propaga.
+      return { ok: false };
+    }
+    // Se consume el cuerpo para liberar la conexión.
+    await respuesta.body?.cancel();
+    if (!respuesta.ok) return { ok: false, http: respuesta.status };
+  }
+  return { ok: true };
+}

@@ -206,8 +206,8 @@
       "texto": "¿Qué es lo que menos se vende?",
       "tipo": "normal",
       "origen": "banco",
-      "nota": "La base manda este_mes aunque el dueño no dijo cuándo; ver duda en el informe.",
-      "esperado": {"herramienta":"ventas","parametros":{"orden":"menos","limite":5},"periodo":{"tipo":"este_mes"},"periodo_resuelto":{"desde":"2026-11-01","hasta":"2026-11-25"}}
+      "nota": "El dueño no dijo cuándo: el contrato manda periodo null (decisión de Julio).",
+      "esperado": {"herramienta":"ventas","parametros":{"orden":"menos","limite":5},"periodo":null}
     },
     {
       "id": "V17-a",

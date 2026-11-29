@@ -26,8 +26,10 @@ Nunca en el repositorio.
 
 | Dónde | Secretos |
 | --- | --- |
-| GitHub | `REPORTES_DATABASE_URL` (rol de solo lectura), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_IDS` |
-| Worker | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_CHAT_IDS`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `PRESUPUESTO_DIARIO_USD`; conexión por Hyperdrive con el rol de solo lectura |
+| GitHub | `REPORTES_DATABASE_URL` (rol de solo lectura), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_IDS`, `TELEGRAM_CHAT_ID_ADMIN`; variable `REPORTES_ROL` |
+| Worker | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_CHAT_IDS`, `TELEGRAM_CHAT_ID_ADMIN`, `OPENAI_API_KEY` o `ANTHROPIC_API_KEY` (según `MODELO_PROVEEDOR`), `INTERNO_SECRETO` (004); conexión por Hyperdrive con el rol de solo lectura |
+
+**Configuración visible** (no es secreta; va en `[vars]` de `bot/wrangler.toml`, decisión del 29/11/2026): `MODELO_PROVEEDOR`, `MODELO_ID`, `PRESUPUESTO_DIARIO_USD`, precios por millón de tokens y límites de mensajes. El repositorio es público, así que aquí nunca va un chat id, un token ni una URL.
 
 ## Reglas técnicas
 

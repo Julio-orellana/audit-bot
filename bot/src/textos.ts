@@ -4,7 +4,7 @@
  */
 export const TEXTOS = {
   /** Mientras no exista el modelo, toda pregunta recibe este texto. */
-  enPreparacion: "Estoy en preparación; pronto podré responder tus preguntas.",
+  enPreparacion: "Estoy en preparación; pronto podré responder sus preguntas.",
   saludo:
     "¡Hola! Soy el asistente de reportes del bar. Cada mañana a las 7:00 le llega el reporte del día anterior. " +
     "Pronto también podrá preguntarme cosas como «¿cuántas cervezas hay?».",

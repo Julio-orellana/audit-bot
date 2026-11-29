@@ -3,7 +3,7 @@
 | Pieza | Tecnología | Dónde corre |
 | --- | --- | --- |
 | Datos | Postgres de Audit App en Neon; esquema `reportes` con funciones de solo lectura | Neon |
-| Reporte diario | Python 3.12, `psycopg`, `reportlab`, API de bots de Telegram (`sendDocument`) | GitHub Actions (cron `0 13 * * *` = 7:00 a. m. en Guatemala, más ejecución manual) |
+| Reporte diario | Python 3.12, `psycopg`, `reportlab`, API de bots de Telegram (`sendDocument`) | GitHub Actions (cron `47 12 * * *` y `27 13 * * *` = 6:47 y 7:27 a. m. en Guatemala, el segundo de respaldo; más ejecución manual) |
 | Bot de preguntas | TypeScript, Cloudflare Worker, Hyperdrive con `pg`, Responses API de OpenAI por `fetch` | Cloudflare Workers (plan gratuito) |
 | Pruebas | `pytest` (reporte) y `vitest` (Worker); banco de preguntas versionado | Local y CI |
 

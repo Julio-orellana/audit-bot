@@ -21,7 +21,7 @@ Cada mañana, cada dueño recibe en su chat privado de Telegram un PDF de **una 
 
 1. **Encabezado:** «Reporte del día» y la fecha larga («Miércoles 18 de noviembre de 2026»).
 2. **Dos tarjetas:** «Ganancia del día» y «Pérdida del día». Si la ganancia es negativa, la tarjeta va en rojo con el signo menos.
-3. **Vendió en total**, con los productos vendidos y la comparación contra el mismo día de la semana anterior («Q900 más que el miércoles pasado (+12%)»). Si ese día vendió Q0, no se muestra el porcentaje.
+3. **Vendió en total**, con los productos vendidos y la comparación contra el mismo día de la semana anterior («Q900 más que el miércoles pasado (+12%)»). Si ese día vendió Q0, en su lugar dice «El miércoles pasado no hubo ventas registradas» (revisión del 29/11/2026).
 4. **Así se calculó la ganancia:** lo que vendió, menos lo que le costó, menos lo que se perdió, igual a la ganancia. Abajo, siempre: «No incluye sueldos, alquiler, luz ni otros gastos del negocio».
 5. **Lo que más se vendió:** los 5 productos con mayor importe, tal como se vendieron (un cubetazo es un cubetazo).
 6. **Lo que se perdió (Qx):** cada merma con su motivo y cada faltante confirmado («ya revisado»), al costo. Abajo: «Se cuenta a lo que le costó el producto, no al precio de venta». Si en la decisión D3 (001 `plan.md` §2) se elige la opción A, también los faltantes de días anteriores que se confirmaron ese día, aclarando que ya están sumados en su día.

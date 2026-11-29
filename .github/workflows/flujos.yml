@@ -1,0 +1,35 @@
+# 002-T12 · Revisa con actionlint la sintaxis y las expresiones de los
+# flujos de .github/workflows/ (incluye shellcheck de los `run:`). No
+# ejecuta el reporte ni usa secretos.
+name: Flujos
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/**']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/**']
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VERSION: 1.7.12
+      SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  # actionlint_1.7.12_linux_amd64.tar.gz
+    steps:
+      - uses: actions/checkout@v6.0.0
+        with:
+          persist-credentials: false
+      - name: Instalar actionlint (versión fija y suma comprobada)
+        run: |
+          archivo="actionlint_${VERSION}_linux_amd64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$archivo" "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/${archivo}"
+          echo "${SHA256}  $RUNNER_TEMP/$archivo" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$archivo" -C "$RUNNER_TEMP" actionlint
+      - name: Revisar los flujos
+        run: '"$RUNNER_TEMP/actionlint" -color'

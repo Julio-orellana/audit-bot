@@ -19,7 +19,7 @@ from reporte import datos as modulo_datos
 from reporte import generar
 from reporte.pruebas import datos_prueba as dp
 from reporte.pruebas.ayudas_texto import afirmar, afirmar_igual, paginas
-from reporte.pruebas.test_telegram import OK, Simulado
+from reporte.pruebas.telegram_simulado import OK, Simulado
 
 TOKEN = "123456:token-de-prueba-que-no-debe-salir"
 ADMIN = "111111111"

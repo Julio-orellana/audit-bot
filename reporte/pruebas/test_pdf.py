@@ -6,7 +6,6 @@ Las mismas comprobaciones se repiten con la base en
 
 from __future__ import annotations
 
-import re
 from decimal import Decimal
 
 import pytest
@@ -15,7 +14,7 @@ from reporte import pdf, textos
 from reporte.pruebas import datos_prueba as dp
 from reporte.pruebas.ayudas_texto import (
     afirmar, afirmar_contiene, afirmar_igual, afirmar_sin_prohibidas, afirmar_una_pagina_dentro_del_margen,
-    contenido_crudo, lineas_pdf, operador_color, texto_pdf,
+    contenido_crudo, cuenta_del_pdf, operador_color, texto_pdf,
 )
 
 D = dp.D
@@ -60,30 +59,6 @@ def test_ca3_sin_palabras_prohibidas(escenario):
 def test_ca4_frases_fijas(escenario):
     nombre, documento = escenario
     afirmar_contiene(texto_pdf(documento), FRASES_FIJAS)
-
-
-_CIFRA = r"(\u2212?)\s*Q([\d,]+(?:\.\d\d)?)"  # «Q575», «− Q309» (se resta) o «−Q1,245.75»
-
-
-def cuenta_del_pdf(documento: bytes) -> dict[str, Decimal]:
-    """Las 4 cifras del bloque «Así se calculó la ganancia», leídas del texto (CA-5)."""
-    renglones = {
-        "vendio": "Lo que vendió",
-        "costo": "Menos lo que le costó ese producto",
-        "perdida": "Menos lo que se perdió",
-        "ganancia": "Ganancia del día",
-    }
-    lineas = lineas_pdf(documento)
-    inicio = lineas.index("Así se calculó la ganancia")
-    cifras = {}
-    for clave, etiqueta in renglones.items():
-        linea = next(l for l in lineas[inicio:] if l.startswith(etiqueta + " "))
-        signo, numero = re.fullmatch(re.escape(etiqueta) + r"\s+" + _CIFRA, linea).groups()
-        valor = Decimal(numero.replace(",", ""))
-        if clave in ("costo", "perdida"):
-            afirmar(signo == MENOS, f"«{etiqueta}» lleva el signo menos")  # se resta
-        cifras[clave] = -valor if (signo and clave in ("vendio", "ganancia")) else valor
-    return cifras
 
 
 def test_ca5_la_cuenta_cuadra_tal_como_se_ve(escenario):

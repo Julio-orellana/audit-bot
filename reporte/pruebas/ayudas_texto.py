@@ -15,7 +15,9 @@ from __future__ import annotations
 import difflib
 import io
 import os
+import re
 from collections.abc import Mapping
+from decimal import Decimal
 
 import pytest
 from pypdf import PdfReader
@@ -128,3 +130,27 @@ def afirmar_una_pagina_dentro_del_margen(documento: bytes, que: str) -> None:
     __tracebackhide__ = True
     afirmar(paginas(documento) == 1, f"{que}: una sola página")
     afirmar(lo_mas_bajo(documento) >= pdf.M, f"{que}: nada por debajo del margen inferior")
+
+
+_CIFRA = r"(\u2212?)\s*Q([\d,]+(?:\.\d\d)?)"  # «Q575», «− Q309» (se resta) o «−Q1,245.75»
+
+
+def cuenta_del_pdf(documento: bytes) -> dict[str, Decimal]:
+    """Las 4 cifras del bloque «Así se calculó la ganancia», leídas del texto (CA-5)."""
+    renglones = {
+        "vendio": "Lo que vendió",
+        "costo": "Menos lo que le costó ese producto",
+        "perdida": "Menos lo que se perdió",
+        "ganancia": "Ganancia del día",
+    }
+    lineas = lineas_pdf(documento)
+    inicio = lineas.index("Así se calculó la ganancia")
+    cifras = {}
+    for clave, etiqueta in renglones.items():
+        linea = next(l for l in lineas[inicio:] if l.startswith(etiqueta + " "))
+        signo, numero = re.fullmatch(re.escape(etiqueta) + r"\s+" + _CIFRA, linea).groups()
+        valor = Decimal(numero.replace(",", ""))
+        if clave in ("costo", "perdida"):
+            afirmar(signo == textos.MENOS, f"«{etiqueta}» lleva el signo menos")  # se resta
+        cifras[clave] = -valor if (signo and clave in ("vendio", "ganancia")) else valor
+    return cifras

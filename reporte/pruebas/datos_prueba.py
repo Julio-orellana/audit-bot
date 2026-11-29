@@ -2,7 +2,8 @@
 
 `referencia()` copia lo que dan las consultas sobre los casos de referencia
 de 001 §6 (día D = miércoles 18 de noviembre de 2026). Las demás funciones
-arman días extremos para medir el PDF. Todo es de prueba.
+arman días extremos y los resúmenes semanal y mensual para medir el PDF.
+Todo es de prueba.
 """
 
 from __future__ import annotations
@@ -50,6 +51,33 @@ def revisar(tipo, prioridad, orden, *, dia=D, momento=None, producto=None, canti
             "orden": orden}
 
 
+def dia_resumen(fecha, vendio="0.00", ganancia="0.00", lineas=0, *, costo="0.00", perdida="0.00") -> dict:
+    """Una fila de `resumen_por_dia.sql`."""
+    return {"fecha": fecha, "con_datos": lineas > 0 or Q(perdida) != 0, "vendio": Q(vendio), "costo": Q(costo),
+            "perdida_mermas": Q(perdida), "perdida_faltantes": Q("0.00"), "perdida": Q(perdida),
+            "ganancia": Q(ganancia), "productos_vendidos": lineas, "lineas_venta": lineas}
+
+
+def semana_hasta(dia: date, ventas: dict | None = None) -> list[dict]:
+    """Los 7 días que terminan en `dia`; `ventas` = {fecha: (vendio, ganancia, lineas)}."""
+    ventas = ventas or {}
+    return [dia_resumen(dia - timedelta(6 - i), *ventas.get(dia - timedelta(6 - i), ("0.00", "0.00", 0)))
+            for i in range(7)]
+
+
+def categoria_vendida(categoria_id, categoria, importe_categoria, total, producto="Producto", importe=None) -> dict:
+    """Una fila de `ventas_por_categoria.sql` (las cifras de la categoría y el total vienen hechas)."""
+    return {"categoria_id": categoria_id, "categoria": categoria, "producto": producto,
+            "importe": Q(importe or importe_categoria), "categoria_importe": Q(importe_categoria),
+            "total_importe": Q(total)}
+
+
+def existencia(producto, existencias, conteo_fecha=None, conteo_cantidad=None) -> dict:
+    """Una fila de `existencias.sql` con `:orden` = menos."""
+    return {"producto": producto, "existencias": existencias, "ultimo_conteo_fecha": conteo_fecha,
+            "ultimo_conteo_cantidad": conteo_cantidad}
+
+
 def tardio(tipo, fecha, quien, registros, cantidad, monto, primero, ultimo) -> dict:
     return {"tipo": tipo, "fecha": fecha, "registrado_por": quien, "registros": registros,
             "cantidad": cantidad, "monto": Q(monto), "primero": primero, "ultimo": ultimo}
@@ -66,6 +94,21 @@ _REFERENCIA = {
         perdida("faltante_confirmado", "Gallo", 6, "72.00",
                 "Ajuste confirmado por revisión de la discrepancia #2 (conteo físico #2)"),
         perdida("merma", "Gallo", 4, "48.00", "quebradas"),
+    ],
+    "menos_vendido": [
+        vendido(1, "Agua pura", 0, "0.00"),
+        vendido(2, "Gallo lata", 5, "75.00"),
+        vendido(3, "Gallo", 10, "200.00"),
+    ],
+    "por_dia": semana_hasta(D, {D: ("575.00", "146.00", 3)}),
+    "categorias": [
+        categoria_vendida(2, "Cubetazos", "300.00", "575.00", "Cubetazo gallo"),
+        categoria_vendida(1, "Cervezas", "275.00", "575.00", "Gallo", "200.00"),
+        categoria_vendida(1, "Cervezas", "275.00", "575.00", "Gallo lata", "75.00"),
+    ],
+    "existencias": [
+        existencia("Gallo", 4, D, 21),
+        existencia("Agua pura", 12),
     ],
     "confirmadas": [],
     "revisar": [
@@ -103,7 +146,13 @@ def extremo(revisar_n: int = 12, perdidas_n: int = 6) -> dict:
     leido = referencia()
     leido["comparado"] = comparado("1234.50", "1500.00", "980.25", "-1245.75", vendio_ant="1300.00",
                                    vendio_pct=-5, productos=48, lineas=20)
-    leido["mas_vendido"] = [vendido(i, nombre_40(i), 10 - i, f"{300 - 40 * i}.50") for i in range(1, 6)]
+    leido["mas_vendido"] = [vendido(i, nombre_40(i), 10 - i, f"{300 - 25 * i}.50") for i in range(1, 11)]
+    leido["menos_vendido"] = [vendido(i, nombre_40(i + 3), i - 1, f"{10 * i}.00") for i in range(1, 6)]
+    leido["por_dia"] = semana_hasta(D, {D - timedelta(i): (f"{1300 - 90 * i}.50", f"{-200 + 60 * i}.25", 20 - i)
+                                        for i in range(7)})
+    leido["categorias"] = [categoria_vendida(i, f"Categoría de prueba número {i}", f"{400 - 40 * i}.50", "1234.50")
+                           for i in range(1, 11)]
+    leido["existencias"] = [existencia(nombre_40(i), i - 3, D - timedelta(i), 40 + i) for i in range(10)]
     leido["perdidas"] = [
         perdida("merma", nombre_40(i), i, f"{100 + i}.25", "se cayó la caja completa en la bodega de atrás")
         for i in range(perdidas_n)
@@ -138,6 +187,36 @@ def sin_ventas() -> dict:
     leido = referencia()
     leido["comparado"] = comparado("0.00", "0.00", "0.00", "0.00", vendio_ant="0.00", productos=0, lineas=0)
     leido["mas_vendido"] = []
+    leido["menos_vendido"] = [vendido(i, f"Producto {i}", 0, "0.00") for i in range(1, 6)]
+    leido["por_dia"] = semana_hasta(D, {D - timedelta(1): ("320.00", "95.00", 4)})
+    leido["categorias"] = []
     leido["perdidas"] = []
     leido["revisar"] = []
+    return leido
+
+
+def sin_perdidas_ni_categorias() -> dict:
+    """Un día con ventas, sin pérdidas y sin ninguna categoría con ventas."""
+    leido = referencia()
+    leido["comparado"] = comparado("575.00", "309.00", "0.00", "266.00", vendio_ant="500.00", vendio_pct=15)
+    leido["perdidas"] = []
+    leido["categorias"] = []
+    leido["existencias"] = []
+    return leido
+
+
+def resumen(tipo: str, desde: date, hasta: date) -> dict:
+    """Un semanal o mensual de prueba: un día con ventas cada tanto y uno sin ventas."""
+    leido = referencia()
+    dias = (hasta - desde).days + 1
+    leido["comparado"] = comparado("9876.50", "5400.00", "310.25", "4166.25", vendio_ant="8800.00",
+                                   vendio_pct=12, productos=640, lineas=210, dia=hasta)
+    leido["por_dia"] = [
+        dia_resumen(desde + timedelta(i), *(("0.00", "0.00", 0) if i % 6 == 2 else
+                                           (f"{300 + (i * 37) % 260}.50", f"{90 + (i * 23) % 120}.25", 5 + i % 9)))
+        for i in range(dias)
+    ]
+    leido["mas_vendido"] = [vendido(i, f"Producto de prueba {i}", 60 - 4 * i, f"{1500 - 120 * i}.00")
+                            for i in range(1, 11)]
+    leido["menos_vendido"] = [vendido(i, f"Producto lento {i}", i - 1, f"{8 * (i - 1)}.00") for i in range(1, 6)]
     return leido

@@ -1,8 +1,9 @@
 """002-T10 · `reporte/generar.py` sin base: la base es un doble que devuelve filas de prueba
 y Telegram está simulado. Con la base de verdad: `db/pruebas/test_reporte_pdf.py`.
 
-Cubre CA-7 (qué reportes tocan), R2 («ayer»), R4 (idempotencia), R5 (aviso a
-Julio, nada a medias) y CA-12 (el registro no trae secretos ni datos del negocio).
+Cubre CA-7 (qué reportes tocan, cada uno con su marca), R2 («ayer»), R4
+(idempotencia), R5 (aviso a Julio, nada a medias) y CA-12 / R7 (el registro
+no trae secretos, cifras ni nombres).
 """
 
 from __future__ import annotations
@@ -40,9 +41,9 @@ class DatosFalsos:
     """Hace las veces de `datos.Datos`: responde cada consulta con las filas de `leido`."""
 
     CONSULTAS = {
-        "resumen_comparado": "comparado", "ventas_por_producto": "mas_vendido", "perdidas": "perdidas",
-        "confirmadas_despues": "confirmadas", "para_revisar": "revisar", "registros_tardios": "tardios",
-        "corte": "corte",
+        "resumen_comparado": "comparado", "resumen_por_dia": "por_dia", "ventas_por_categoria": "categorias",
+        "existencias": "existencias", "perdidas": "perdidas", "confirmadas_despues": "confirmadas",
+        "para_revisar": "revisar", "registros_tardios": "tardios", "corte": "corte",
     }
 
     def __init__(self, leido):
@@ -51,7 +52,12 @@ class DatosFalsos:
 
     def consulta(self, nombre, **valores):
         self.pedidas.append((nombre, valores))
-        filas = self.leido[self.CONSULTAS[nombre]]
+        if nombre == "ventas_por_producto":
+            filas = self.leido["mas_vendido" if valores["orden"] == "mas" else "menos_vendido"]
+        elif nombre == "categorias":
+            filas = [{"categoria_id": i} for i in sorted({c["categoria_id"] for c in self.leido["categorias"]})]
+        else:
+            filas = self.leido[self.CONSULTAS[nombre]]
         return filas if isinstance(filas, list) else [filas]
 
     def una(self, nombre, **valores):
@@ -86,6 +92,18 @@ class Corrida:
 
     def metodos(self) -> list[str]:
         return [s.url.path.rsplit("/", 1)[1] for s in self.telegram.llamadas]
+
+    def archivos(self) -> list[str]:
+        """Los nombres de los PDF enviados, en orden."""
+        nombres = []
+        for s in self.telegram.llamadas:
+            if s.url.path.endswith("sendDocument"):
+                nombres += re.findall(r'filename="([^"]+)"', s.read().decode("latin-1"))
+        return nombres
+
+    def marcas(self) -> list[str]:
+        carpeta = self.tmp_path / "enviados"
+        return sorted(m.name for m in carpeta.iterdir()) if carpeta.exists() else []
 
     def chats(self, metodo="sendDocument") -> list[str]:
         encontrados = []
@@ -130,30 +148,101 @@ def test_r2_ayer_en_guatemala(ahora, ayer):
     afirmar_igual(generar.fecha_de_ayer(ahora), ayer, "ayer")
 
 
-def test_ca7_el_lunes_con_auto_sale_solo_el_diario_y_lo_dice(tmp_path):
+@pytest.mark.parametrize(
+    ("ahora", "archivos", "marcas"),
+    [
+        # Lunes 16 de noviembre: diario del domingo 15 y la semana del 9 al 15.
+        (datetime(2026, 11, 16, 6, 47, tzinfo=dp.GT), ["reporte-2026-11-15.pdf", "semana-2026-11-09.pdf"],
+         ["enviado-diario-2026-11-15-julio.txt", "enviado-semanal-2026-11-09-julio.txt"]),
+        # Martes 1 de diciembre: diario del 30 y noviembre.
+        (datetime(2026, 12, 1, 6, 47, tzinfo=dp.GT), ["reporte-2026-11-30.pdf", "mes-2026-11.pdf"],
+         ["enviado-diario-2026-11-30-julio.txt", "enviado-mensual-2026-11-julio.txt"]),
+        # Lunes 1 de marzo de 2027: los tres.
+        (datetime(2027, 3, 1, 6, 47, tzinfo=dp.GT),
+         ["reporte-2027-02-28.pdf", "semana-2027-02-22.pdf", "mes-2027-02.pdf"],
+         ["enviado-diario-2027-02-28-julio.txt", "enviado-mensual-2027-02-julio.txt",
+          "enviado-semanal-2027-02-22-julio.txt"]),
+        # Otro día: solo el diario.
+        (JUEVES, ["reporte-2026-11-18.pdf"], ["enviado-diario-2026-11-18-julio.txt"]),
+    ],
+)
+def test_ca7_auto_envia_lo_que_toca_cada_uno_con_su_marca(tmp_path, ahora, archivos, marcas):
+    corrida = Corrida(tmp_path)
+    afirmar(corrida(ahora=ahora) == 0, "termina bien")
+    afirmar_igual(corrida.archivos(), archivos, "los PDF que tocan, el diario primero")
+    afirmar_igual(corrida.marcas(), marcas, "una marca por reporte")
+
+
+def test_ca7_cada_tipo_tiene_su_propia_marca(tmp_path):
+    """Si el semanal no quedó marcado, la siguiente ejecución envía solo el semanal."""
     corrida = Corrida(tmp_path)
     lunes = datetime(2026, 11, 16, 6, 47, tzinfo=dp.GT)
-    afirmar(corrida(ahora=lunes) == 0, "termina bien")
-    afirmar_igual(corrida.metodos(), ["sendDocument"], "un solo documento: el diario")
-    afirmar("El resumen semanal todavía no está disponible" in corrida.registro(), "dice qué faltó")
+    afirmar(corrida(ahora=lunes) == 0 and len(corrida.archivos()) == 2, "primera: los dos")
+    afirmar(corrida(ahora=lunes) == 0 and len(corrida.archivos()) == 2, "segunda: nada")
+    (tmp_path / "enviados" / "enviado-semanal-2026-11-09-julio.txt").unlink()
+    afirmar(corrida(ahora=lunes) == 0, "tercera termina bien")
+    afirmar_igual(corrida.archivos()[2:], ["semana-2026-11-09.pdf"], "tercera: solo el semanal")
 
 
-@pytest.mark.parametrize("tipo", ["semanal", "mensual"])
-def test_semanal_y_mensual_todavia_no(tmp_path, tipo):
+def test_r5_si_falla_un_tipo_los_otros_salen_y_julio_se_entera(tmp_path, monkeypatch):
+    original = generar.pdf.dibujar
+
+    def dibujar(contenido):
+        if contenido.tipo == "semanal":
+            raise RuntimeError("falla de prueba")
+        return original(contenido)
+
+    monkeypatch.setattr(generar.pdf, "dibujar", dibujar)
     corrida = Corrida(tmp_path)
-    afirmar(corrida("--tipo", tipo) == 2, "termina con código 2")
-    afirmar("todavía no está disponible" in corrida.registro(), "mensaje claro")
+    afirmar(corrida(ahora=datetime(2026, 11, 16, 6, 47, tzinfo=dp.GT)) == 1, "termina con error")
+    afirmar_igual(corrida.metodos(), ["sendMessage", "sendDocument"],
+                  "Julio recibe el aviso (al armar los PDF) y después sale el diario")
+    aviso = parse_qs(corrida.telegram.llamadas[0].read().decode())["text"][0]
+    afirmar(aviso.startswith("No se pudo completar el reporte semanal del 2026-11-09."), "el aviso dice cuál")
+    afirmar_igual(corrida.marcas(), ["enviado-diario-2026-11-15-julio.txt"], "solo el diario queda marcado")
+
+
+@pytest.mark.parametrize(("tipo", "archivo"), [("semanal", "semana-2026-11-09.pdf"), ("mensual", "mes-2026-10.pdf"),
+                                               ("diario,mensual", "reporte-2026-11-18.pdf")])
+def test_tipo_pedido_a_mano(tmp_path, tipo, archivo):
+    corrida = Corrida(tmp_path)
+    afirmar(corrida("--tipo", tipo) == 0, "termina bien")
+    afirmar_igual(corrida.archivos()[0], archivo, "el último período completo hasta ayer")
+
+
+def test_tipo_no_valido_no_lee_ni_envia(tmp_path):
+    corrida = Corrida(tmp_path)
+    afirmar(corrida("--tipo", "anual") == 2, "termina con código 2")
     afirmar(corrida.telegram.llamadas == [] and corrida.datos.pedidas == [], "no lee ni envía nada")
 
 
-def test_lee_las_consultas_del_diario_con_sus_parametros(tmp_path):
+def test_lee_las_consultas_con_sus_parametros(tmp_path):
     corrida = Corrida(tmp_path)
     corrida("--fecha", "2026-11-18")
-    pedidas = dict(corrida.datos.pedidas)
-    afirmar_igual(sorted(pedidas), sorted(DatosFalsos.CONSULTAS), "las 7 consultas del diario")
-    afirmar_igual(pedidas["resumen_comparado"]["desde_ant"], date(2026, 11, 11), "contra el miércoles pasado")
-    afirmar_igual(pedidas["ventas_por_producto"]["limite"], 5, "los 5 más vendidos")
-    afirmar_igual(pedidas["registros_tardios"]["antes_de"], date(2026, 11, 18), "ventana de registros tardíos")
+    pedidas = corrida.datos.pedidas
+    nombres = sorted({n for n, _ in pedidas})
+    afirmar_igual(nombres, sorted([*DatosFalsos.CONSULTAS, "ventas_por_producto", "categorias"]), "las consultas")
+    por_nombre = {n: v for n, v in pedidas}
+    afirmar_igual(por_nombre["resumen_comparado"]["desde_ant"], date(2026, 11, 11), "contra el miércoles pasado")
+    afirmar_igual((por_nombre["resumen_por_dia"]["desde"], por_nombre["resumen_por_dia"]["hasta"]),
+                  (date(2026, 11, 12), date(2026, 11, 18)), "los últimos 7 días")
+    ventas = {v["orden"]: v["limite"] for n, v in pedidas if n == "ventas_por_producto"}
+    afirmar_igual(ventas, {"mas": 10, "menos": 5}, "10 más vendidos y 5 menos vendidos")
+    afirmar_igual(por_nombre["ventas_por_categoria"]["categoria_ids"], [1, 2], "todas las categorías")
+    afirmar_igual((por_nombre["existencias"]["orden"], por_nombre["existencias"]["limite"]), ("menos", 10),
+                  "lo que se está acabando")
+    afirmar_igual(por_nombre["registros_tardios"]["antes_de"], date(2026, 11, 18), "ventana de registros tardíos")
+
+
+def test_el_semanal_lee_su_semana(tmp_path):
+    corrida = Corrida(tmp_path)
+    corrida("--tipo", "semanal", "--fecha", "2026-11-22")
+    por_nombre = {n: v for n, v in corrida.datos.pedidas}
+    afirmar_igual({k: v.isoformat() for k, v in por_nombre["resumen_comparado"].items()},
+                  {"desde": "2026-11-16", "hasta": "2026-11-22", "desde_ant": "2026-11-09", "hasta_ant": "2026-11-15"},
+                  "la semana contra la anterior")
+    afirmar_igual((por_nombre["registros_tardios"]["antes_de"], por_nombre["registros_tardios"]["hasta_registro"].date()),
+                  (date(2026, 11, 16), date(2026, 11, 23)), "la ventana de tardíos cubre la semana")
 
 
 # ------------------------------------------------------------------ destino, idempotencia y --solo-pdf
@@ -195,8 +284,15 @@ def test_solo_pdf_guarda_y_no_envia(tmp_path):
     corrida = Corrida(tmp_path)
     ruta = tmp_path / "salida.pdf"
     afirmar(corrida("--solo-pdf", str(ruta), entorno={}) == 0, "no necesita Telegram")
-    afirmar(paginas(ruta.read_bytes()) == 1 and corrida.telegram.llamadas == [], "PDF guardado, nada enviado")
+    afirmar(paginas(ruta.read_bytes()) == 4 and corrida.telegram.llamadas == [], "PDF guardado, nada enviado")
     afirmar(not (tmp_path / "enviados").exists(), "sin marca de enviado")
+    carpeta = tmp_path / "pdf"
+    afirmar(corrida("--solo-pdf", str(carpeta), entorno={}, ahora=datetime(2027, 3, 1, 6, 47, tzinfo=dp.GT)) == 0,
+            "lunes 1 a una carpeta")
+    afirmar_igual(sorted(a.name for a in carpeta.iterdir()),
+                  ["mes-2027-02.pdf", "reporte-2027-02-28.pdf", "semana-2027-02-22.pdf"], "los tres PDF")
+    afirmar(corrida("--solo-pdf", str(ruta), entorno={}, ahora=datetime(2027, 3, 1, 6, 47, tzinfo=dp.GT)) == 2,
+            "con varios tipos, un solo archivo .pdf no sirve")
 
 
 def test_sin_configuracion_de_telegram_no_hace_nada(tmp_path):
@@ -250,20 +346,24 @@ def afirmar_registro_limpio(texto: str) -> None:
     __tracebackhide__ = True
     afirmar(all(s not in texto for s in PROHIBIDO_EN_REGISTRO), "sin token, URL ni chats")
     afirmar(re.search(r"Q\s*\d", texto) is None, "sin cifras en quetzales")
-    nombres = ["Gallo", "Michelada", "Ana López", "Carlos Pérez", "mesero1", "Cerveza artesanal", "Persona de"]
+    nombres = ["Gallo", "Michelada", "Ana López", "Carlos Pérez", "mesero1", "Cerveza artesanal", "Persona de",
+               "Cubetazos", "Cervezas", "Agua pura", "Categoría de prueba"]
     afirmar(all(n not in texto for n in nombres), "sin nombres de productos ni de personas")
     afirmar("Ganancia" not in texto and "Para revisar" not in texto, "sin texto del PDF")
 
 
-@pytest.mark.parametrize("caso", ["bien", "falla la base", "falla Telegram", "extremo"])
+@pytest.mark.parametrize("caso", ["bien", "falla la base", "falla Telegram", "extremo", "lunes 1: los tres"])
 def test_ca12_el_registro_no_trae_secretos_ni_datos_del_negocio(tmp_path, caplog, caso):
     caplog.set_level(logging.DEBUG)
+    ahora = JUEVES
     if caso == "falla la base":
         corrida = Corrida(tmp_path, error=RuntimeError(f"{URL} {TOKEN}"))
     elif caso == "falla Telegram":
         corrida = Corrida(tmp_path, telegram=Simulado(*((500, {"description": TOKEN}) for _ in range(9))))
     else:
         corrida = Corrida(tmp_path, leido=dp.extremo() if caso == "extremo" else None)
-    corrida("--destino", "duenos")
+        if caso.startswith("lunes 1"):
+            ahora = datetime(2027, 3, 1, 6, 47, tzinfo=dp.GT)
+    corrida("--destino", "duenos", ahora=ahora)
     afirmar(corrida.registro().strip() != "", "hay registro")
     afirmar_registro_limpio(corrida.registro() + caplog.text)

@@ -100,8 +100,8 @@ class Telegram:
                             f"Telegram pidió esperar {espera} s antes de reintentar {metodo}; es demasiado.",
                             codigo=429)
                     motivo = "429 (demasiadas solicitudes)"
-                elif codigo >= 500:
-                    motivo, espera = f"{codigo} (falla de Telegram)", ESPERA_BASE_S * 2 ** (intento - 1)
+                elif codigo >= 500 or codigo == 200:  # 200 sin «ok: true»: respuesta rara, se reintenta
+                    motivo, espera = f"{codigo} (respuesta no válida de Telegram)", ESPERA_BASE_S * 2 ** (intento - 1)
                 else:
                     raise ErrorTelegram(_motivo_4xx(metodo, codigo), codigo=codigo)
             if intento > self._reintentos:

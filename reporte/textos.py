@@ -228,6 +228,11 @@ def _a_las(momento: datetime, dia_reporte: date) -> str:
 # ------------------------------------------------------------------ frases de «Para revisar»
 
 
+def _punto(texto: str) -> str:
+    """Cierra la frase con un punto, sin duplicar el de «p. m.»."""
+    return texto if texto.endswith(".") else texto + "."
+
+
 def _quien(nombre: str | None) -> str:
     return nombre or "alguien sin usuario"
 
@@ -341,7 +346,7 @@ def frase_revisar(fila: Mapping, dia_reporte: date) -> str:
     if tipo == "venta_eliminada":
         texto = (f"Se borró una venta de {_cuantos(cantidad, producto)}{entre_parentesis}. "
                  f"La borró {quien} {_a_las(fila['momento'], dia_reporte)}")
-        return texto + (f" y escribió: {cita}." if cita else ".")
+        return f"{texto} y escribió: {cita}." if cita else _punto(texto)
 
     if tipo == "registro_eliminado":
         registro = _REGISTROS[_registro(detalle)][0]
@@ -352,7 +357,7 @@ def frase_revisar(fila: Mapping, dia_reporte: date) -> str:
         que = _cuantos(cantidad, producto) if cantidad is not None else limpiar(producto) or "un producto"
         texto = (f"Se borró {registro} de {que}{entre_parentesis}. "
                  f"Lo hizo {quien} {_a_las(fila['momento'], dia_reporte)}")
-        return texto + (f" y escribió: {cita}." if cita else ".")
+        return f"{texto} y escribió: {cita}." if cita else _punto(texto)
 
     if tipo == "registro_editado":
         registro = _REGISTROS[_registro(detalle)][0]
@@ -360,7 +365,7 @@ def frase_revisar(fila: Mapping, dia_reporte: date) -> str:
         texto = f"Se cambió {registro}{_de_producto(producto)}"
         texto += f": {cambios}." if cambios else "."
         texto += f" Lo hizo {quien} {_a_las(fila['momento'], dia_reporte)}"
-        return texto + (f": {cita}." if cita else ".")
+        return f"{texto}: {cita}." if cita else _punto(texto)
 
     if tipo == "faltante_sin_revisar":
         verbo = plural(cantidad or 0, "falta", "faltan")
@@ -374,7 +379,7 @@ def frase_revisar(fila: Mapping, dia_reporte: date) -> str:
     if tipo == "faltante_descartado":
         texto = (f"Se revisó un faltante de {_cuantos(cantidad, producto)} {del_conteo} "
                  f"y se decidió no contarlo. Lo hizo {quien}")
-        return texto + (f": {cita}." if cita else ".")
+        return f"{texto}: {cita}." if cita else _punto(texto)
 
     if tipo == "faltante_reducido":
         confirmadas = detalle.get("cantidad_confirmada")
@@ -384,7 +389,7 @@ def frase_revisar(fila: Mapping, dia_reporte: date) -> str:
             pero = f"pero solo se {plural(confirmadas, 'confirmó', 'confirmaron')} {entero(confirmadas)}"
         texto = (f"En el conteo {del_conteo} {plural(cantidad or 0, 'faltaba', 'faltaban')} "
                  f"{_cuantos(cantidad, producto)}, {pero}. Lo hizo {quien}")
-        return texto + (f": {cita}." if cita else ".")
+        return f"{texto}: {cita}." if cita else _punto(texto)
 
     if tipo == "revisar_de_nuevo":
         diferencia = detalle.get("diferencia")

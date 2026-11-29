@@ -60,6 +60,7 @@ describe("registros sin texto (CA-11)", () => {
     // Cada línea es JSON con campos permitidos únicamente.
     const permitidos = new Set([
       "evento", "chat", "funcion", "duracion_ms", "tokens_entrada", "tokens_salida", "costo_usd", "codigo_error", "http",
+      "rondas", "peticiones", "error_herramienta",
     ]);
     for (const linea of lineas) {
       for (const campo of Object.keys(JSON.parse(linea))) expect(permitidos).toContain(campo);
@@ -80,10 +81,26 @@ describe("registros sin texto (CA-11)", () => {
     expect(depurar({ evento: "texto libre" } as unknown as Registro)).toEqual({ evento: "error" });
   });
 
+  test("los campos del modelo: tokens, costo, rondas y códigos cerrados", () => {
+    expect(depurar({
+      evento: "error", funcion: "ventas", tokens_entrada: 2200, tokens_salida: 80, costo_usd: 0.00026, rondas: 2, peticiones: 3,
+      codigo_error: "modelo_http", http: 529, error_herramienta: "base_no_disponible",
+    })).toEqual({
+      evento: "error", funcion: "ventas", tokens_entrada: 2200, tokens_salida: 80, costo_usd: 0.00026, rondas: 2, peticiones: 3,
+      codigo_error: "modelo_http", http: 529, error_herramienta: "base_no_disponible",
+    });
+    expect(depurar({ evento: "cifra_sin_respaldo", funcion: "resumen" })).toEqual({ evento: "cifra_sin_respaldo", funcion: "resumen" });
+    // Un código de herramienta que no está en la lista cerrada (o un texto) no sale.
+    for (const error_herramienta of ["Q575 no aparece", "codigo_inventado", "¿cuántas cervezas hay?"]) {
+      expect(depurar({ evento: "herramienta", funcion: "ventas", error_herramienta })).toEqual({ evento: "herramienta", funcion: "ventas" });
+    }
+    expect(depurar({ evento: "error", codigo_error: "la respuesta decía Q164" as never })).toEqual({ evento: "error" });
+  });
+
   test("registrar escribe una sola línea JSON", () => {
     const lineas = capturarConsola();
-    registrar({ evento: "mensaje", chat: "0123456789abcdef", funcion: "en_preparacion", duracion_ms: 3 });
-    expect(lineas).toEqual(['{"evento":"mensaje","chat":"0123456789abcdef","funcion":"en_preparacion","duracion_ms":3}']);
+    registrar({ evento: "mensaje", chat: "0123456789abcdef", funcion: "ventas", duracion_ms: 3 });
+    expect(lineas).toEqual(['{"evento":"mensaje","chat":"0123456789abcdef","funcion":"ventas","duracion_ms":3}']);
   });
 
   test("el hash del chat es estable, de 16 caracteres y depende del secreto", async () => {

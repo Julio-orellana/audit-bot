@@ -110,3 +110,23 @@ export async function enviarMensaje(env: Env, chatId: number, texto: string): Pr
   }
   return { ok: true };
 }
+
+const TIEMPO_ACCION_MS = 3_000;
+
+/**
+ * `sendChatAction: typing` (003 plan §2, paso 6): el dueño ve «escribiendo…» mientras
+ * se consulta. Es solo cortesía: si falla no se reintenta ni se registra, y nunca lanza.
+ */
+export async function enviarEscribiendo(env: Env, chatId: number): Promise<void> {
+  try {
+    const respuesta = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendChatAction`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, action: "typing" }),
+      signal: AbortSignal.timeout(TIEMPO_ACCION_MS),
+    });
+    await respuesta.body?.cancel();
+  } catch {
+    // El mensaje del error puede traer la URL con el token: no se propaga.
+  }
+}

@@ -50,7 +50,7 @@ Dependencias fijadas en `reporte/requirements.txt`: `psycopg[binary]`, `reportla
 
 Orden: borrados y cambios → registros atrasados (por monto) → descartados y reducidos → faltantes sin revisar (por monto) → revisar de nuevo → reloj. Los registros con el reloj mal puesto se agrupan en una sola frase.
 
-Mientras el bot no exista, «y N más» remite a Audit App («véalos en Audit App, sección Correcciones»). Cuando exista: «pregúntele al bot: ¿qué hay para revisar?».
+Mientras el bot no exista, «y N más» remite a Audit App («véalos en Audit App», sin nombrar una sección: los faltantes y los registros atrasados no están en «Correcciones»; revisión del 29/11/2026). Cuando exista: «pregúntele al bot: ¿qué hay para revisar?».
 
 ## 5. Envío por Telegram
 
@@ -65,13 +65,13 @@ on:
   schedule:
     - cron: "47 12 * * *"   # 6:47 a. m. Guatemala: lejos del minuto 00, que es la hora más cargada
     - cron: "27 13 * * *"   # 7:27 a. m.: respaldo por si la primera se retrasó mucho o se perdió
-  workflow_dispatch:        # entradas: fecha, tipo, destino (julio|todos; por defecto julio), forzar
+  workflow_dispatch:        # entradas: fecha, tipo, destino (julio|duenos; por defecto julio), forzar
 concurrency: { group: reporte-diario, cancel-in-progress: false }
 permissions: { contents: read, actions: read }
 ```
 
 - **Por qué dos horarios:** GitHub advierte que los flujos programados pueden atrasarse cuando hay mucha carga, sobre todo al inicio de cada hora, y que algunos pueden no ejecutarse nunca. El segundo horario solo envía si el primero no lo hizo.
-- **Idempotencia sin base de datos:** al terminar bien se sube un artefacto `enviado-<tipo>-<fecha>` (retención 7 días) que contiene **solo** un archivo de texto con la fecha, el tipo y la hora de envío: el repositorio es público y cualquiera puede descargar los artefactos (spec R7). Antes de generar, el flujo busca ese artefacto con `gh api .../actions/artifacts?name=...`; si existe y no hay `forzar`, termina sin enviar.
+- **Idempotencia sin base de datos:** al terminar bien se sube un artefacto `enviado-<tipo>-<fecha>` (`enviado-<tipo>-<fecha>-julio` en los envíos con `destino=julio`, para que una prueba no bloquee el de los dueños; retención 7 días) que contiene **solo** un archivo de texto con la fecha, el tipo y la hora de envío: el repositorio es público y cualquiera puede descargar los artefactos (spec R7). Antes de generar, el flujo busca ese artefacto con `gh api .../actions/artifacts?name=...`; si existe y no hay `forzar`, termina sin enviar.
 - `timeout-minutes: 10`; Python 3.12; secretos solo como variables de entorno del paso que los usa.
 - **Repositorio privado:** por los datos del negocio y porque en los repositorios públicos GitHub desactiva los flujos programados tras 60 días sin actividad.
 - **Si el atraso persiste en la prueba (CA-13):** pasar a un Cron Trigger de Cloudflare (puntual) que llame a `workflow_dispatch`. Necesita un token de GitHub con permiso solo de Actions en este repositorio.

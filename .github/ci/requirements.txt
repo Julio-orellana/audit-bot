@@ -6,3 +6,5 @@ pluggy==1.6.0
 pygments==2.19.2
 psycopg[binary]==3.2.13
 typing-extensions==4.15.0
+# Para leer los flujos de .github/workflows/ en las pruebas (002-T12).
+PyYAML==6.0.4

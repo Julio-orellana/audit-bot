@@ -1,0 +1,103 @@
+# 002-T12 · Reporte diario en PDF por Telegram (plan §6).
+#
+# El repositorio es público (spec R7): ni el registro ni el artefacto
+# muestran cifras, nombres ni el PDF. El artefacto `enviado-<tipo>-<fecha>`
+# solo lleva un .txt con tipo, fecha, destino y hora, y sirve para no enviar
+# dos veces el mismo reporte (R4, CA-9).
+name: Reporte diario
+
+on:
+  schedule:
+    - cron: '47 12 * * *'  # 6:47 a. m. en Guatemala, lejos del minuto 00
+    - cron: '27 13 * * *'  # 7:27 a. m.: respaldo; solo envía si el de las 6:47 no lo hizo
+  workflow_dispatch:
+    inputs:
+      fecha:
+        description: 'Día del reporte, AAAA-MM-DD (vacío = ayer en Guatemala)'
+        required: false
+        default: ''
+        type: string
+      tipo:
+        description: 'Tipo de reporte'
+        required: true
+        default: auto
+        type: choice
+        options: [auto, diario, semanal, mensual]
+      destino:
+        description: 'julio = solo Julio; duenos = todos los chats de TELEGRAM_CHAT_IDS'
+        required: true
+        default: julio
+        type: choice
+        options: [julio, duenos]
+      forzar:
+        description: 'Enviar aunque ya conste como enviado'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read  # para buscar el artefacto `enviado-…` (subirlo no pide más permisos)
+
+concurrency:
+  group: reporte-diario
+  cancel-in-progress: false
+
+jobs:
+  reporte:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6.0.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6.0.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: reporte/requirements.txt
+
+      - name: Instalar dependencias
+        run: python -m pip install --quiet -r reporte/requirements.txt
+
+      # Los horarios automáticos no tienen entradas: tipo auto, destino
+      # duenos y sin forzar.
+      - name: Ver si ya se envió
+        id: preparar
+        env:
+          ENTRADA_FECHA: ${{ inputs.fecha }}
+          ENTRADA_TIPO: ${{ inputs.tipo || 'auto' }}
+          ENTRADA_DESTINO: ${{ inputs.destino || 'duenos' }}
+          ENTRADA_FORZAR: ${{ inputs.forzar && 'true' || 'false' }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -m reporte.idempotencia
+
+      - name: Generar y enviar
+        if: steps.preparar.outputs.enviar == 'true'
+        env:
+          FECHA: ${{ steps.preparar.outputs.fecha }}
+          TIPO: ${{ inputs.tipo || 'auto' }}
+          DESTINO: ${{ steps.preparar.outputs.destino }}
+          FORZAR: ${{ steps.preparar.outputs.forzar }}
+          REPORTES_DATABASE_URL: ${{ secrets.REPORTES_DATABASE_URL }}
+          REPORTES_ROL: ${{ vars.REPORTES_ROL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}
+          TELEGRAM_CHAT_ID_ADMIN: ${{ secrets.TELEGRAM_CHAT_ID_ADMIN }}
+        run: |
+          argumentos=(--fecha "$FECHA" --tipo "$TIPO" --destino "$DESTINO")
+          if [[ "$FORZAR" == 'true' ]]; then
+            argumentos+=(--forzar)
+          fi
+          python -m reporte.generar "${argumentos[@]}"
+
+      # Solo la marca de texto: nunca el PDF (R7).
+      - name: Guardar la marca de enviado
+        if: steps.preparar.outputs.enviar == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ steps.preparar.outputs.artefacto }}
+          path: ${{ steps.preparar.outputs.marca }}
+          if-no-files-found: error
+          retention-days: 7

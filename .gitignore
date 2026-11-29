@@ -24,3 +24,11 @@ node_modules/
 
 # No es de este proyecto (relevo de otro trabajo)
 plan-v1.1.md
+
+# Reporte (002 spec R7: repositorio público). Ningún PDF entra al
+# repositorio salvo el diseño de referencias/ y las muestras con datos de
+# prueba de reporte/muestras/. Las marcas de «ya enviado» son locales.
+*.pdf
+!referencias/*.pdf
+!reporte/muestras/*.pdf
+reporte/enviados/

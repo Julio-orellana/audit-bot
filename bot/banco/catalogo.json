@@ -1,0 +1,187 @@
+{
+  "aviso": "Catálogo SINTÉTICO del banco: nombres de banco-preguntas.md §2, ids y relaciones inventados. No es la base real.",
+  "productos": [
+    {
+      "clave": "gallo",
+      "id": 101,
+      "nombre": "gallo",
+      "categoria": "Cervezas",
+      "base": null
+    },
+    {
+      "clave": "gallo_litro",
+      "id": 102,
+      "nombre": "Gallo litro",
+      "categoria": "Cervezas",
+      "base": null
+    },
+    {
+      "clave": "cubetazo_gallo",
+      "id": 103,
+      "nombre": "cubetazo gallo",
+      "categoria": "Cubetazos",
+      "base": "gallo"
+    },
+    {
+      "clave": "michelada_gallo",
+      "id": 104,
+      "nombre": "Michelada gallo",
+      "categoria": "Preparadas",
+      "base": "gallo"
+    },
+    {
+      "clave": "picositas_gallo",
+      "id": 105,
+      "nombre": "picositas gallo",
+      "categoria": "Entradas",
+      "base": "gallo"
+    },
+    {
+      "clave": "corona",
+      "id": 106,
+      "nombre": "corona",
+      "categoria": "Cervezas",
+      "base": null
+    },
+    {
+      "clave": "corona_oferta",
+      "id": 107,
+      "nombre": "corona oferta",
+      "categoria": "promociones",
+      "base": "corona"
+    },
+    {
+      "clave": "cubetazo_corona",
+      "id": 108,
+      "nombre": "cubetazo corona",
+      "categoria": "Cubetazos",
+      "base": "corona"
+    },
+    {
+      "clave": "michelada_corona",
+      "id": 109,
+      "nombre": "michelada corona",
+      "categoria": "Preparadas",
+      "base": "corona"
+    },
+    {
+      "clave": "modelo",
+      "id": 110,
+      "nombre": "MODELO",
+      "categoria": "Cervezas",
+      "base": null
+    },
+    {
+      "clave": "jugo_preparado",
+      "id": 111,
+      "nombre": "Jugo preparado",
+      "categoria": "Naturales",
+      "base": null
+    },
+    {
+      "clave": "michelada_modelo",
+      "id": 112,
+      "nombre": "michelada modelo",
+      "categoria": "Preparadas",
+      "base": "jugo_preparado"
+    },
+    {
+      "clave": "tecate",
+      "id": 113,
+      "nombre": "tecate",
+      "categoria": "Cervezas",
+      "base": null
+    },
+    {
+      "clave": "cabro_extra",
+      "id": 114,
+      "nombre": "cabro extra",
+      "categoria": "Cervezas",
+      "base": null
+    },
+    {
+      "clave": "cabro_reserva",
+      "id": 115,
+      "nombre": "cabro reserva",
+      "categoria": "Cervezas",
+      "base": null
+    },
+    {
+      "clave": "quetzalteca",
+      "id": 116,
+      "nombre": "QUETZALTECA",
+      "categoria": "Licores",
+      "base": null
+    },
+    {
+      "clave": "volteaditas",
+      "id": 117,
+      "nombre": "VOLTEADITAS",
+      "categoria": "Tragos",
+      "base": "quetzalteca"
+    },
+    {
+      "clave": "ron_zacapa",
+      "id": 118,
+      "nombre": "Ron zacapa",
+      "categoria": "Licores",
+      "base": null
+    },
+    {
+      "clave": "ron_zacapa_edicion",
+      "id": 119,
+      "nombre": "Ron zacapà edicion",
+      "categoria": "Licores",
+      "base": null
+    },
+    {
+      "clave": "cigarro",
+      "id": 120,
+      "nombre": "Cigarro",
+      "categoria": "CIGARROS",
+      "base": null
+    },
+    {
+      "clave": "red_bull",
+      "id": 121,
+      "nombre": "RED BULL",
+      "categoria": "Preparadas",
+      "base": null
+    },
+    {
+      "clave": "costillas",
+      "id": 122,
+      "nombre": "costillas",
+      "categoria": "Carnes",
+      "base": null
+    },
+    {
+      "clave": "costillas_1",
+      "id": 123,
+      "nombre": "costillas 1",
+      "categoria": "Carnes",
+      "base": null
+    },
+    {
+      "clave": "marinero_grande",
+      "id": 124,
+      "nombre": "MARINERO GRANDE",
+      "categoria": "Gaseosas",
+      "base": null
+    },
+    {
+      "clave": "marinero_pequeno",
+      "id": 125,
+      "nombre": "MARINERO PEQUEÑO",
+      "categoria": "Gaseosas",
+      "base": null
+    },
+    {
+      "clave": "marinero_grande_promo",
+      "id": 126,
+      "nombre": "marinero grande",
+      "categoria": "promociones",
+      "base": null
+    }
+  ]
+}

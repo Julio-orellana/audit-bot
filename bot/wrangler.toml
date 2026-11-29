@@ -1,6 +1,12 @@
 # Worker del bot de preguntas (003). Todavía no se despliega: los ids son marcadores.
 #
-# Secretos (wrangler secret put, nunca aquí ni en .dev.vars del repositorio):
+# Dos entornos (decisión de Julio, 29/11/2026; cómo desplegar cada uno: README.md):
+#   - desarrollo (por defecto, `wrangler deploy`): modelo mayor y topes amplios, para probar.
+#   - produccion (`wrangler deploy --env produccion`): el modelo y los topes de los dueños.
+# Wrangler NO hereda `vars` ni bindings entre entornos: KV, Hyperdrive y todas las
+# variables se repiten en [env.produccion]. Los secretos también son por entorno.
+#
+# Secretos (wrangler secret put [--env produccion], nunca aquí ni en .dev.vars del repositorio):
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_CHAT_IDS, TELEGRAM_CHAT_ID_ADMIN,
 #   OPENAI_API_KEY o ANTHROPIC_API_KEY (según MODELO_PROVEEDOR), INTERNO_SECRETO (004).
 name = "aylupita-reportes-bot"
@@ -8,6 +14,8 @@ main = "src/index.ts"
 compatibility_date = "2026-11-20"
 # pg necesita las APIs de Node (003 plan §1).
 compatibility_flags = ["nodejs_compat"]
+
+# ------------------------------------------------------------------ desarrollo (por defecto)
 
 # Estado del bot: duplicados, topes, última consulta y, en 004, apodos y propuestas.
 [[kv_namespaces]]
@@ -21,15 +29,41 @@ id = "MARCADOR_ID_HYPERDRIVE"
 
 [vars]
 MODELO_PROVEEDOR = "openai"
-MODELO_ID = "gpt-6-luna"
+MODELO_ID = "gpt-6.2-sol"
 # Tope de gasto diario en USD; se reinicia a medianoche de Guatemala.
+PRESUPUESTO_DIARIO_USD = "10.00"
+# Precios de gpt-6.2-sol, en USD por millón de tokens.
+PRECIO_ENTRADA_USD_MTOK = "2.00"
+PRECIO_SALIDA_USD_MTOK = "10.00"
+# Mensajes por chat (003 plan §7).
+LIMITE_MENSAJES_DIA = "200"
+LIMITE_MENSAJES_MINUTO = "20"
+
+# ------------------------------------------------------------------ producción
+
+# El Worker se llama aylupita-reportes-bot-produccion y tiene su propio KV y su propio
+# Hyperdrive: el estado de las pruebas (topes, gasto, última consulta) no se mezcla con el real.
+[env.produccion]
+
+[[env.produccion.kv_namespaces]]
+binding = "ESTADO"
+id = "MARCADOR_ID_KV_ESTADO_PRODUCCION"
+
+[[env.produccion.hyperdrive]]
+binding = "HYPERDRIVE"
+id = "MARCADOR_ID_HYPERDRIVE_PRODUCCION"
+
+[env.produccion.vars]
+MODELO_PROVEEDOR = "openai"
+MODELO_ID = "gpt-6-luna"
 PRESUPUESTO_DIARIO_USD = "0.50"
 # Precios de gpt-6-luna del 16/11/2026, en USD por millón de tokens.
 PRECIO_ENTRADA_USD_MTOK = "0.10"
 PRECIO_SALIDA_USD_MTOK = "0.50"
-# Mensajes por chat (003 plan §7).
 LIMITE_MENSAJES_DIA = "40"
 LIMITE_MENSAJES_MINUTO = "6"
+
+# ------------------------------------------------------------------ build (los dos entornos)
 
 # Los .sql de ../db/consultas se incrustan como texto en el build: Workers no lee
 # archivos en tiempo de ejecución (003 plan §1). Los .md, solo para que las pruebas

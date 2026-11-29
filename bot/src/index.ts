@@ -4,17 +4,22 @@
  *   POST /telegram
  *     1. Secreto: X-Telegram-Bot-Api-Secret-Token contra TELEGRAM_WEBHOOK_SECRET, en tiempo constante → si no, 401.
  *     2. Solo chats privados y de la lista blanca (TELEGRAM_CHAT_IDS + TELEGRAM_CHAT_ID_ADMIN) → si no, 200 sin hacer nada.
- *     3. 200 inmediato; el resto corre en ctx.waitUntil:
- *        duplicado por update_id (KV `upd:<id>`, 24 h) → topes → respuesta → envío.
+ *     3. 200 inmediato; el resto corre en ctx.waitUntil (003 plan §2):
+ *        duplicado por update_id (KV `upd:<id>`, 24 h) → topes → «escribiendo…» →
+ *        modelo con herramientas → guarda de cifras → envío (partido si pasa de 4096) →
+ *        gasto y registro.
  *   Cualquier otra ruta o método → 404.
  *
- * Por ahora no llama al modelo ni a la base: contesta los textos fijos de textos.ts.
+ * Los comandos y los mensajes que no son texto reciben un texto fijo, sin modelo.
+ * Todo lo de una pregunta está en pregunta.ts.
  */
 import type { Env } from "./env";
-import { hashChat, registrar, type Evento } from "./registro";
-import { enviarMensaje, esUpdate, type Mensaje } from "./telegram";
+import { LIMITES } from "./modelo";
+import { responderPregunta, type OpcionesPregunta } from "./pregunta";
+import { hashChat, registrar, type Evento, type Registro } from "./registro";
+import { enviarEscribiendo, enviarMensaje, esUpdate, type Mensaje } from "./telegram";
 import { TEXTOS } from "./textos";
-import { contarMensaje, hayPresupuesto, leerTopes, type Topes } from "./topes";
+import { contarMensaje, hayPresupuesto, leerTopes } from "./topes";
 
 export const RUTA_WEBHOOK = "/telegram";
 export const ENCABEZADO_SECRETO = "X-Telegram-Bot-Api-Secret-Token";
@@ -54,16 +59,13 @@ async function registrarChat(evento: Evento, chatId: number, env: Env): Promise<
 
 const COMANDO = /^\/(start|ayuda|help)(?:@\w+)?(?:\s|$)/i;
 
-type Respuesta = { evento: Evento; funcion: string; texto: string };
-
-async function elegirRespuesta(env: Env, mensaje: Mensaje, ahora: Date, topes: Topes): Promise<Respuesta> {
-  if (mensaje.text === undefined) return { evento: "mensaje", funcion: "solo_texto", texto: TEXTOS.soloTexto };
+/** Lo que se contesta sin modelo: mensajes que no son texto y comandos. `null` si es una pregunta. */
+function respuestaFija(mensaje: Mensaje): { funcion: string; texto: string } | null {
+  if (mensaje.text === undefined) return { funcion: "solo_texto", texto: TEXTOS.soloTexto };
   const comando = COMANDO.exec(mensaje.text.trim())?.[1]?.toLowerCase();
-  if (comando === "start") return { evento: "mensaje", funcion: "start", texto: TEXTOS.saludo };
-  if (comando) return { evento: "mensaje", funcion: "ayuda", texto: TEXTOS.ayuda };
-  // Lo que sigue es una pregunta: aquí se llamará al modelo (003-T9), así que antes se mira el gasto.
-  if (!(await hayPresupuesto(env, ahora, topes))) return { evento: "tope_gasto", funcion: "tope", texto: TEXTOS.topeDia };
-  return { evento: "mensaje", funcion: "en_preparacion", texto: TEXTOS.enPreparacion };
+  if (comando === "start") return { funcion: "start", texto: TEXTOS.saludo };
+  if (comando) return { funcion: "ayuda", texto: TEXTOS.ayuda };
+  return null;
 }
 
 async function responder(env: Env, chatId: number, texto: string, chat: string): Promise<boolean> {
@@ -77,9 +79,15 @@ async function responder(env: Env, chatId: number, texto: string, chat: string):
   return envio.ok;
 }
 
-/** Todo lo que pasa después del 200. Nunca lanza: los errores quedan en el registro. */
-export async function procesar(env: Env, updateId: number, mensaje: Mensaje, ahora = new Date()): Promise<void> {
-  const inicio = Date.now();
+/**
+ * Todo lo que pasa después del 200. Nunca lanza: los errores quedan en el registro.
+ * `opciones` es para las pruebas (límites de tiempo cortos y reloj simulado).
+ */
+export async function procesar(
+  env: Env, updateId: number, mensaje: Mensaje, ahora = new Date(), opciones: OpcionesPregunta = {},
+): Promise<void> {
+  const reloj = opciones.reloj ?? Date.now;
+  const inicio = reloj();
   const chatId = mensaje.chat.id;
   let chat: string | undefined;
   try {
@@ -102,11 +110,32 @@ export async function procesar(env: Env, updateId: number, mensaje: Mensaje, aho
       return;
     }
 
-    const respuesta = await elegirRespuesta(env, mensaje, ahora, topes);
-    await responder(env, chatId, respuesta.texto, chat);
-    registrar({ evento: respuesta.evento, chat, funcion: respuesta.funcion, duracion_ms: Date.now() - inicio });
+    const fija = respuestaFija(mensaje);
+    if (fija !== null) {
+      await responder(env, chatId, fija.texto, chat);
+      registrar({ evento: "mensaje", chat, funcion: fija.funcion, duracion_ms: reloj() - inicio });
+      return;
+    }
+
+    // Es una pregunta: se va a llamar al modelo, así que antes se mira el gasto del día.
+    if (!(await hayPresupuesto(env, ahora, topes))) {
+      await responder(env, chatId, TEXTOS.topeDia, chat);
+      registrar({ evento: "tope_gasto", chat, funcion: "tope", duracion_ms: reloj() - inicio });
+      return;
+    }
+
+    // «escribiendo…» sale a la vez que la consulta: no la retrasa.
+    const escribiendo = enviarEscribiendo(env, chatId);
+    const limites = { ...LIMITES, ...opciones.limites };
+    const { texto, registro } = await responderPregunta(
+      env, chat, mensaje.text!, ahora, inicio + limites.totalMs, topes, opciones,
+    );
+    await responder(env, chatId, texto, chat);
+    await escribiendo;
+    const linea: Registro = { ...registro, chat, duracion_ms: reloj() - inicio };
+    registrar(linea);
   } catch {
-    registrar({ evento: "error", chat, codigo_error: "inesperado", duracion_ms: Date.now() - inicio });
+    registrar({ evento: "error", chat, codigo_error: "inesperado", duracion_ms: reloj() - inicio });
     if (chat) await responder(env, chatId, TEXTOS.falla, chat).catch(() => undefined);
   }
 }

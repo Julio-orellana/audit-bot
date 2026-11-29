@@ -14,11 +14,11 @@ Marca `[x]` al terminar. Entre paréntesis, el criterio que cubre cada tarea.
 - [x] T5. `consultas.ts`: carga de los `.sql` y traductor de parámetros, con pruebas.
 - [x] T6. Las 6 herramientas con esquemas estrictos y límite de 20 filas. Todavía no se conectan al modelo (T9 a T12).
 - [x] T7. `index.ts`: secreto, duplicados, autorización, 200 inmediato (CA-1, CA-2, CA-3).
-- [x] T8. `topes.ts` con KV: gasto diario y mensajes por chat (CA-9, CA-10). La suma del costo real se conecta en T9 (`sumarGasto`); hasta entonces el gasto queda en 0.
-- [ ] T9. `openai.ts`: Responses API, `store: false`, máximo 3 rondas, tiempos límite y presupuesto de 25 s.
-- [ ] T10. `guarda_cifras.ts` (CA-5).
-- [ ] T11. `textos.ts`: instrucciones y respuestas fijas; pedidos de escritura (CA-6).
-- [ ] T12. Seguimiento con `ultima:<chat>` (CA-15).
+- [x] T8. `topes.ts` con KV: gasto diario y mensajes por chat (CA-9, CA-10). El costo real se suma con `sumarGasto` desde T9.
+- [x] T9. `modelo/`: interfaz común y dos adaptadores por `fetch` —OpenAI (Responses API, `store: false`) y Anthropic (Messages API)—, elegidos con `MODELO_PROVEEDOR` y `MODELO_ID`. Herramientas con esquema estricto, hasta 3 rondas con llamadas en paralelo, 15 s por petición y 25 s en total, y costo con `usage` × precios. **Cambio:** `modelo/` en lugar de `openai.ts` (spec R2 pide los dos proveedores). Conectado en `index.ts` y `pregunta.ts` con `sendChatAction`, Hyperdrive, partición y registro con tokens y costo.
+- [x] T10. `guarda_cifras.ts` (CA-5): extrae y normaliza todos los números de la respuesta (también en palabras) y los busca en los resultados y en la pregunta; si falta uno, registra `cifra_sin_respaldo` y responde con `plantilla.ts`, armada solo con los resultados.
+- [x] T11. `textos.ts`: instrucciones y respuestas fijas; pedidos de escritura (CA-6). Incluye las pistas del diccionario por pregunta y la limpieza de palabras prohibidas y de markdown antes de enviar.
+- [x] T12. Seguimiento con `ultima:<chat>` (CA-15): solo función y parámetros, 15 minutos (`seguimiento.ts`).
 - [x] T13. `registro.ts` y prueba de que no hay texto en los registros (CA-11).
 - [x] T14. Partir mensajes largos (CA-14).
 
@@ -26,7 +26,7 @@ Marca `[x]` al terminar. Entre paréntesis, el criterio que cubre cada tarea.
 
 - [ ] T15. Configuración de Hyperdrive con el rol lector y la caché desactivada; namespace KV `ESTADO`; secretos.
 - [ ] T16. Desplegar en un Worker de prueba con un bot de Telegram de prueba.
-- [x] T17. `banco/preguntas.json` con ≥ 30 preguntas y lo esperado (CA-4). Son 84 casos del banco núcleo (~80 de `banco-preguntas.md`), con `esquema.json`, `catalogo.json` sintético, `sinonimos.ts` y el ejecutor `npm run banco` (por ahora con modelos falsos; el adaptador real viene después).
+- [x] T17. `banco/preguntas.json` con ≥ 30 preguntas y lo esperado (CA-4). Son 84 casos del banco núcleo (~80 de `banco-preguntas.md`), con `esquema.json`, `catalogo.json` sintético, `sinonimos.ts` y el ejecutor `npm run banco`. Con `--modelo=real` y `--modelo-id` usa el adaptador verdadero (`bot/README.md`); la CI sigue con los modelos falsos.
 - [ ] T18. Correr el banco con `gpt-6-luna` y, si hace falta, con `gpt-6.1-terra`; elegir y registrar (CA-4, CA-5, CA-12, CA-13).
 - [ ] T19. Prueba cruzada: el resumen de «ayer» contra el PDF (CA-8).
 - [ ] T20. Producción: `setWebhook` con `secret_token`, primero solo con el chat de Julio y después con los dueños.

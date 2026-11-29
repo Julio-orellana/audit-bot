@@ -5,6 +5,9 @@ import { TEXTOS } from "../src/textos";
 import { claves, momentoGuatemala } from "../src/topes";
 import { ADMIN, DUENO, EXTRANO, TOKEN, clavesKv, interceptarTelegram, llamar, solicitud, update, env } from "./utiles";
 
+/** Lo que contesta el modelo simulado cuando la prueba no le da un guion (pruebas/utiles.ts). */
+const DEL_MODELO = "Con gusto.";
+
 beforeEach(async () => {
   await reset();
 });
@@ -58,13 +61,22 @@ describe("rutas", () => {
 });
 
 describe("respuestas", () => {
-  test("una pregunta recibe el texto fijo de preparación", async () => {
-    const { enviados } = interceptarTelegram();
+  test("una pregunta pasa por el modelo: «escribiendo…» y después su respuesta", async () => {
+    const { enviados, acciones, peticiones } = interceptarTelegram();
     const respuesta = await llamar(solicitud(update({ texto: "¿cuántos Gallos se vendieron esta semana?" })));
     expect(respuesta.status).toBe(200);
+    expect(acciones).toEqual([{ chat_id: DUENO, action: "typing" }]);
+    expect(peticiones).toHaveLength(1);
     expect(enviados).toEqual([
-      { url: `https://api.telegram.org/bot${TOKEN}/sendMessage`, chat_id: DUENO, text: TEXTOS.enPreparacion },
+      { url: `https://api.telegram.org/bot${TOKEN}/sendMessage`, chat_id: DUENO, text: DEL_MODELO },
     ]);
+  });
+
+  test("los comandos y lo que no es texto no llaman al modelo ni muestran «escribiendo…»", async () => {
+    const { acciones, peticiones } = interceptarTelegram();
+    for (const texto of ["/start", "/ayuda", null]) await llamar(solicitud(update({ texto })));
+    expect(peticiones).toEqual([]);
+    expect(acciones).toEqual([]);
   });
 
   test.each([
@@ -86,7 +98,7 @@ describe("respuestas", () => {
   test("el administrador también puede preguntar", async () => {
     const { enviados } = interceptarTelegram();
     await llamar(solicitud(update({ chat: ADMIN })));
-    expect(enviados).toMatchObject([{ chat_id: ADMIN, text: TEXTOS.enPreparacion }]);
+    expect(enviados).toMatchObject([{ chat_id: ADMIN, text: DEL_MODELO }]);
   });
 
   test("updates sin mensaje o mal formados → 200 sin hacer nada", async () => {
@@ -184,7 +196,7 @@ describe("topes en el webhook (CA-9, CA-10)", () => {
     const { enviados } = interceptarTelegram();
     const entorno = { ...env, LIMITE_MENSAJES_DIA: "2", LIMITE_MENSAJES_MINUTO: "100" };
     for (let i = 0; i < 4; i++) await llamar(solicitud(update()), entorno);
-    expect(enviados.map((e) => e.text)).toEqual([TEXTOS.enPreparacion, TEXTOS.enPreparacion, TEXTOS.topeDia]);
+    expect(enviados.map((e) => e.text)).toEqual([DEL_MODELO, DEL_MODELO, TEXTOS.topeDia]);
   });
 
   test("al pasar el límite por minuto, aviso de esperar", async () => {
@@ -194,21 +206,23 @@ describe("topes en el webhook (CA-9, CA-10)", () => {
     await llamar(solicitud(update()), entorno);
     // Puede caer justo en el cambio de minuto; entonces los dos pasan.
     const textos = enviados.map((e) => e.text);
-    expect([[TEXTOS.enPreparacion, TEXTOS.topeMinuto], [TEXTOS.enPreparacion, TEXTOS.enPreparacion]]).toContainEqual(textos);
+    expect([[DEL_MODELO, TEXTOS.topeMinuto], [DEL_MODELO, DEL_MODELO]]).toContainEqual(textos);
   });
 
   test("con el gasto del día en el tope, las preguntas reciben la respuesta fija y /start no", async () => {
-    const { enviados } = interceptarTelegram();
+    const { enviados, peticiones } = interceptarTelegram();
     const entorno = { ...env, PRESUPUESTO_DIARIO_USD: "0.001" };
     await env.ESTADO.put(claves.gasto(momentoGuatemala(new Date()).dia), "1000");
     await llamar(solicitud(update()), entorno);
     await llamar(solicitud(update({ texto: "/start" })), entorno);
     expect(enviados.map((e) => e.text)).toEqual([TEXTOS.topeDia, TEXTOS.saludo]);
+    // CA-9: pasado el tope no hay ni una llamada al modelo.
+    expect(peticiones).toEqual([]);
   });
 
   test("con el gasto en 0 hay presupuesto", async () => {
     const { enviados } = interceptarTelegram();
     await llamar(solicitud(update()), { ...env, PRESUPUESTO_DIARIO_USD: "0.001" });
-    expect(enviados.map((e) => e.text)).toEqual([TEXTOS.enPreparacion]);
+    expect(enviados.map((e) => e.text)).toEqual([DEL_MODELO]);
   });
 });

@@ -68,12 +68,15 @@ export type CodigoBase =
 
 export class ErrorBase extends Error {
   override name = "ErrorBase";
-  constructor(
-    readonly codigo: CodigoBase,
-    /** SQLSTATE de Postgres (p. ej. `57014`), si lo hubo. Es un código, no un texto. */
-    readonly sqlstate?: string,
-  ) {
+  readonly codigo: CodigoBase;
+  /** SQLSTATE de Postgres (p. ej. `57014`), si lo hubo. Es un código, no un texto. */
+  readonly sqlstate: string | undefined;
+
+  // Sin propiedades de parámetro: el banco carga este archivo con Node solo (`banco/cargador.ts`).
+  constructor(codigo: CodigoBase, sqlstate?: string) {
     super(codigo);
+    this.codigo = codigo;
+    this.sqlstate = sqlstate;
   }
 }
 

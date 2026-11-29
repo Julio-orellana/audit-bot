@@ -16,6 +16,7 @@ Lo que cambia respecto a las specs está marcado con **«Cambio»** y resumido e
 
 - Se escriben `:nombre`, con `nombre` = `[a-z_][a-z0-9_]*`.
 - Un `:nombre` es parámetro solo si **no** lo precede otro `:` ni una letra, dígito o `_`. Así `::date` es una conversión de tipo y no un parámetro. Expresión de referencia: `(?<![:\w]):([a-z_][a-z0-9_]*)`.
+  - «Letra» y «dígito» son solo los de ASCII: `\w` es `[A-Za-z0-9_]`. Así es `\w` en JavaScript (sin la bandera `u`); en Python hay que compilar la expresión con `re.ASCII`, porque sin ella `\w` acepta también letras con tilde (`á`, `ñ`). Con esa bandera los dos traductores encuentran exactamente los mismos parámetros.
 - Cada uso lleva su conversión explícita (`:desde::date`, `:producto_ids::bigint[]`), para que ningún cliente tenga que adivinar tipos.
 - Un mismo nombre puede aparecer varias veces. En TypeScript todas sus apariciones van al mismo `$n`; en Python, a `%(nombre)s`.
 - Las consultas **no** usan `%` (se busca con `strpos`, no con `LIKE`) ni llevan `:palabra` dentro de comentarios o textos. El traductor de Python duplica igualmente cualquier `%`.
@@ -436,6 +437,7 @@ Faltantes confirmados cuyo **día de confirmación** (Guatemala) cae en la venta
 | `:limite` | `integer` | Sí | |
 
 - Filtro: sin `:producto_ids` ni `:categoria_ids`, todos los productos; con alguno, los que estén en cualquiera de las dos listas.
+- Una lista **vacía** (`{}`) no es lo mismo que nulo: no coincide con nada. Con `:producto_ids = {}` y `:categoria_ids` nulo, el resultado no tiene filas.
 - Con `:orden` nulo: base y derivados, orden `categoria`, `producto`.
 - Con `:orden`: **solo productos base, activos y con al menos una compra registrada** (`con_inventario`), por `existencias` ↑ (`menos`) o ↓ (`mas`). Es la lista de «qué se está acabando».
 
@@ -477,7 +479,16 @@ Columnas: las 11 de §2.7, más:
 | --- | --- | --- |
 | `:texto` | `text` | Ya normalizado (§1.3). Vacío = sin resultados. |
 
-Coincide un producto cuando **todas** las palabras de `reportes.normalizar(:texto)` están dentro de su `nombre_busqueda`, en cualquier orden. Hasta **10** filas; orden: `coincidencia` (exacta, prefijo, palabra, contiene), activos antes que inactivos, `nombre`.
+Coincide un producto cuando **todas** las palabras de `reportes.normalizar(:texto)` están dentro de su `nombre_busqueda`, en cualquier orden (cada palabra puede ser solo una parte de una palabra del nombre). Hasta **10** filas; orden: `coincidencia`, activos antes que inactivos, `nombre` y, para desempatar, `producto_id`.
+
+`coincidencia` es el primero de estos niveles que se cumple, comparando el texto ya normalizado con `nombre_busqueda`:
+
+| Nivel | Se cumple cuando | Ejemplo con «gallo» |
+| --- | --- | --- |
+| `exacta` | El nombre es igual al texto | `gallo` |
+| `prefijo` | El nombre empieza con el texto (como cadena: no hace falta que termine en una palabra completa) | `gallo lata`, `gallos` |
+| `palabra` | Cada palabra del texto es una palabra completa del nombre, en cualquier orden | `cubetazo gallo` |
+| `contiene` | Todo lo demás que coincide: alguna palabra del texto es solo una parte de una palabra del nombre | `cubeta gallos` |
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |

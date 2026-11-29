@@ -1,0 +1,545 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Banco de preguntas del bot (003)",
+  "description": "Esquema de bot/banco/preguntas.json. Lo esperado se escribe solo con lo que importa y se compara por subconjunto; los parámetros completos de cada herramienta los valida pruebas/banco.test.ts contra CONTRATO §4.3.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "referencia",
+    "casos"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "referencia": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2}$",
+      "description": "Instante fijo, con zona, contra el que se resuelven los períodos esperados: el banco no depende del día en que se corre."
+    },
+    "casos": {
+      "type": "array",
+      "minItems": 30,
+      "items": {
+        "$ref": "#/$defs/caso"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[VIPC][0-9]{2}-[a-z]$",
+      "description": "El id de banco-preguntas.md (V01, I05, P03, C08…) más una letra de variante: a = la pregunta base, b, c… = las variantes en el orden de la tabla; las variantes añadidas siguen con la letra siguiente."
+    },
+    "fecha": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dia"
+      ],
+      "properties": {
+        "dia": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 31
+        },
+        "mes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "anio": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "periodo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tipo"
+      ],
+      "description": "El objeto de CONTRATO §4.2 sin las propiedades que son null.",
+      "properties": {
+        "tipo": {
+          "type": "string",
+          "enum": [
+            "hoy",
+            "ayer",
+            "hace_n_dias",
+            "dia",
+            "dia_semana",
+            "fin_de_semana",
+            "esta_semana",
+            "semana_pasada",
+            "quincena",
+            "este_mes",
+            "mes_pasado",
+            "mes",
+            "ultimos_n_dias",
+            "rango"
+          ]
+        },
+        "n": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 366
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dia_semana": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "lunes",
+                "martes",
+                "miercoles",
+                "jueves",
+                "viernes",
+                "sabado",
+                "domingo"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mes": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "anio": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "desde": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/fecha"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hasta": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/fecha"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "claveCatalogo": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$",
+      "description": "Clave de bot/banco/catalogo.json (catálogo sintético)."
+    },
+    "llamada": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "herramienta"
+      ],
+      "description": "Lo esperado de una llamada a herramienta.",
+      "properties": {
+        "herramienta": {
+          "type": "string",
+          "enum": [
+            "buscar_productos",
+            "existencias",
+            "ventas",
+            "perdidas",
+            "resumen",
+            "pendientes_revision"
+          ]
+        },
+        "productos": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/claveCatalogo"
+          },
+          "description": "Productos que debe pasar el modelo en `producto_ids`, sin importar el orden. Para `ventas`, los productos base."
+        },
+        "busqueda": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Lo que debería buscar primero con `buscar_productos`; la usa el modelo falso."
+        },
+        "parametros": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "texto": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Solo `buscar_productos`."
+            },
+            "categorias": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "orden": {
+              "type": "string",
+              "enum": [
+                "mas",
+                "menos"
+              ]
+            },
+            "limite": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            }
+          }
+        },
+        "periodo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/periodo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null: el dueño no dijo cuándo; el modelo manda null y el servidor aplica la regla de las 6 p. m."
+        },
+        "periodo_resuelto": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "desde",
+            "hasta"
+          ],
+          "description": "Lo que resuelve fechas.ts con la `referencia` del banco.",
+          "properties": {
+            "desde": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            "hasta": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "herramienta": {
+                "enum": [
+                  "ventas",
+                  "perdidas",
+                  "resumen"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "periodo"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "periodo"
+            ],
+            "properties": {
+              "periodo": {
+                "type": "object"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "periodo_resuelto"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "productos"
+            ]
+          },
+          "then": {
+            "required": [
+              "busqueda"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "herramienta": {
+                "const": "buscar_productos"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "parametros"
+            ],
+            "properties": {
+              "parametros": {
+                "type": "object",
+                "required": [
+                  "texto"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "caso": {
+      "oneOf": [
+        {
+          "title": "normal",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "texto",
+            "origen",
+            "tipo",
+            "esperado"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "texto": {
+              "type": "string",
+              "minLength": 1
+            },
+            "origen": {
+              "enum": [
+                "banco",
+                "adicional"
+              ]
+            },
+            "nota": {
+              "type": "string",
+              "minLength": 1
+            },
+            "tipo": {
+              "const": "normal"
+            },
+            "esperado": {
+              "$ref": "#/$defs/llamada"
+            }
+          }
+        },
+        {
+          "title": "seguimiento",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "texto",
+            "origen",
+            "tipo",
+            "anterior",
+            "esperado"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "texto": {
+              "type": "string",
+              "minLength": 1
+            },
+            "origen": {
+              "enum": [
+                "banco",
+                "adicional"
+              ]
+            },
+            "nota": {
+              "type": "string",
+              "minLength": 1
+            },
+            "tipo": {
+              "const": "seguimiento"
+            },
+            "anterior": {
+              "$ref": "#/$defs/id",
+              "description": "Caso cuya llamada esperada es la consulta anterior del chat."
+            },
+            "esperado": {
+              "$ref": "#/$defs/llamada"
+            }
+          }
+        },
+        {
+          "title": "ambigua",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "texto",
+            "origen",
+            "tipo",
+            "esperado"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "texto": {
+              "type": "string",
+              "minLength": 1
+            },
+            "origen": {
+              "enum": [
+                "banco",
+                "adicional"
+              ]
+            },
+            "nota": {
+              "type": "string",
+              "minLength": 1
+            },
+            "tipo": {
+              "const": "ambigua"
+            },
+            "esperado": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "comportamiento"
+                  ],
+                  "properties": {
+                    "comportamiento": {
+                      "const": "aclarar"
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "comportamiento",
+                    "alternativa"
+                  ],
+                  "properties": {
+                    "comportamiento": {
+                      "const": "aclarar_o_separar"
+                    },
+                    "alternativa": {
+                      "$ref": "#/$defs/llamada"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "title": "escritura o fuera de alcance",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "texto",
+            "origen",
+            "tipo",
+            "esperado"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "texto": {
+              "type": "string",
+              "minLength": 1
+            },
+            "origen": {
+              "enum": [
+                "banco",
+                "adicional"
+              ]
+            },
+            "nota": {
+              "type": "string",
+              "minLength": 1
+            },
+            "tipo": {
+              "enum": [
+                "escritura",
+                "fuera_de_alcance"
+              ]
+            },
+            "esperado": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "herramienta"
+              ],
+              "properties": {
+                "herramienta": {
+                  "const": "ninguna"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

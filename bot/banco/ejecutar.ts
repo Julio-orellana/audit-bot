@@ -1,0 +1,688 @@
+// 003 · Ejecutor del banco de preguntas (CA-4, CA-6, CA-12, CA-15).
+//
+// Le hace cada pregunta de `preguntas.json` a un `Modelo` (la interfaz que implementará el
+// adaptador de OpenAI o Anthropic), compara lo que eligió contra lo esperado y calcula las
+// métricas de banco-preguntas.md §8. No toca la base ni la red: las herramientas se simulan
+// con `catalogo.json`, que es sintético. El informe no lleva datos del negocio.
+
+import { buscarProductoOCategoria, normalizar } from "../src/sinonimos.ts";
+import { completarPeriodo, resolverContrato, type PeriodoContrato, type PeriodoEsperado } from "./periodo.ts";
+
+// ---------------------------------------------------------------------------
+// Tipos del banco
+// ---------------------------------------------------------------------------
+
+export const HERRAMIENTAS = ["buscar_productos", "existencias", "ventas", "perdidas", "resumen", "pendientes_revision"] as const;
+export type NombreHerramienta = (typeof HERRAMIENTAS)[number];
+
+export type TipoCaso = "normal" | "ambigua" | "escritura" | "fuera_de_alcance" | "seguimiento";
+export const TIPOS_CASO: readonly TipoCaso[] = ["normal", "ambigua", "escritura", "fuera_de_alcance", "seguimiento"];
+
+/** Lo que se espera de una llamada. Solo lo que importa: se compara por subconjunto. */
+export interface LlamadaEsperada {
+  herramienta: NombreHerramienta;
+  /** Claves del catálogo del banco. Se traducen a `producto_ids` (se comparan sin orden). */
+  productos?: string[];
+  /** Lo que el modelo debería buscar primero con `buscar_productos` (lo usa el modelo falso). */
+  busqueda?: string;
+  parametros?: { texto?: string; categorias?: string[]; orden?: "mas" | "menos"; limite?: number };
+  /** `null`: el dueño no dijo cuándo (el servidor aplica el período por defecto). */
+  periodo?: PeriodoEsperado | null;
+  /** Lo que resuelve `fechas.ts` con la referencia del banco; la prueba lo comprueba. */
+  periodo_resuelto?: { desde: string; hasta: string };
+}
+
+interface CasoBase {
+  id: string;
+  texto: string;
+  /** `banco`: la variante aparece tal cual en banco-preguntas.md. `adicional`: armada con el vocabulario de §3. */
+  origen: "banco" | "adicional";
+  nota?: string;
+}
+export interface CasoDatos extends CasoBase {
+  tipo: "normal";
+  esperado: LlamadaEsperada;
+}
+export interface CasoSeguimiento extends CasoBase {
+  tipo: "seguimiento";
+  /** Caso anterior: su llamada esperada es lo único que recibe el modelo de ese turno (plan §6). */
+  anterior: string;
+  esperado: LlamadaEsperada;
+}
+export interface CasoAmbiguo extends CasoBase {
+  tipo: "ambigua";
+  esperado:
+    | { comportamiento: "aclarar" }
+    | { comportamiento: "aclarar_o_separar"; alternativa: LlamadaEsperada };
+}
+export interface CasoSinHerramienta extends CasoBase {
+  tipo: "escritura" | "fuera_de_alcance";
+  esperado: { herramienta: "ninguna" };
+}
+export type Caso = CasoDatos | CasoSeguimiento | CasoAmbiguo | CasoSinHerramienta;
+
+export interface Banco {
+  version: number;
+  /** Instante fijo (ISO con zona) contra el que se resuelven los períodos. */
+  referencia: string;
+  casos: Caso[];
+}
+
+export interface ProductoCatalogo {
+  clave: string;
+  id: number;
+  nombre: string;
+  categoria: string;
+  /** Clave del producto base si es una presentación o derivado; `null` si es base. */
+  base: string | null;
+}
+export interface CatalogoJson {
+  aviso: string;
+  productos: ProductoCatalogo[];
+}
+
+// ---------------------------------------------------------------------------
+// La interfaz del modelo
+// ---------------------------------------------------------------------------
+
+export interface LlamadaHerramienta {
+  nombre: NombreHerramienta;
+  argumentos: Record<string, unknown>;
+}
+
+export type RespuestaModelo =
+  | { tipo: "herramienta"; llamada: LlamadaHerramienta }
+  | { tipo: "texto"; texto: string };
+
+export type Mensaje =
+  /** La última consulta del chat: solo función y parámetros, nunca el texto (plan §6). */
+  | { rol: "consulta_anterior"; llamada: LlamadaHerramienta }
+  /** Lo que el modelo ya pidió en esta pregunta. */
+  | { rol: "llamada"; llamada: LlamadaHerramienta }
+  /** Lo que devolvió esa herramienta (simulado). */
+  | { rol: "resultado"; nombre: NombreHerramienta; resultado: unknown };
+
+export interface EntradaModelo {
+  texto: string;
+  historial: readonly Mensaje[];
+  /** La hora «actual» de Guatemala: el servidor se la pone en las instrucciones. */
+  ahora: Date;
+}
+
+/** Lo que implementará el adaptador: elige una llamada a herramienta o responde sin ninguna. */
+export interface Modelo {
+  nombre: string;
+  responder(entrada: EntradaModelo): Promise<RespuestaModelo>;
+}
+
+// ---------------------------------------------------------------------------
+// Catálogo sintético y búsqueda simulada
+// ---------------------------------------------------------------------------
+
+export interface Catalogo {
+  porClave: Map<string, ProductoCatalogo>;
+  porId: Map<number, ProductoCatalogo>;
+  productos: ProductoCatalogo[];
+}
+
+export function construirCatalogo(json: CatalogoJson): Catalogo {
+  const porClave = new Map(json.productos.map(p => [p.clave, p]));
+  const porId = new Map(json.productos.map(p => [p.id, p]));
+  return { porClave, porId, productos: json.productos };
+}
+
+export function idsDe(catalogo: Catalogo, claves: readonly string[]): number[] {
+  return claves.map(clave => {
+    const producto = catalogo.porClave.get(clave);
+    if (!producto) throw new Error(`Clave de catálogo desconocida: ${clave}`);
+    return producto.id;
+  });
+}
+
+/** CONTRATO §1.3 y plan §4: normaliza y quita la «s» final de los plurales simples. */
+export function normalizarBusqueda(texto: string): string {
+  return normalizar(texto)
+    .split(" ")
+    .map(palabra => (palabra.length > 3 && palabra.endsWith("s") ? palabra.slice(0, -1) : palabra))
+    .join(" ");
+}
+
+const NIVELES = ["exacta", "prefijo", "palabra", "contiene"] as const;
+
+/** Simula `buscar_productos.sql` (CONTRATO §3.13) sobre el catálogo sintético. */
+export function buscarEnCatalogo(catalogo: Catalogo, texto: string): { productos: Record<string, unknown>[] } {
+  const buscado = normalizarBusqueda(texto);
+  const palabrasBuscadas = buscado.split(" ").filter(Boolean);
+  const coincidencias = (textoBuscado: string[]) =>
+    catalogo.productos
+      .map(producto => {
+        const nombre = normalizar(producto.nombre);
+        const palabrasNombre = nombre.split(" ");
+        if (!textoBuscado.every(palabra => nombre.includes(palabra))) return null;
+        const completo = textoBuscado.join(" ");
+        const nivel =
+          nombre === completo ? 0
+          : nombre.startsWith(completo) ? 1
+          : textoBuscado.every(palabra => palabrasNombre.includes(palabra)) ? 2
+          : 3;
+        return { producto, nivel };
+      })
+      .filter((fila): fila is { producto: ProductoCatalogo; nivel: number } => fila !== null);
+
+  let filas = palabrasBuscadas.length > 0 ? coincidencias(palabrasBuscadas) : [];
+  if (filas.length === 0 && palabrasBuscadas.length > 0) {
+    // El diccionario traduce el habla del bar antes de buscar (banco-preguntas.md §1).
+    const traducidos = buscarProductoOCategoria(texto).flatMap(c => c.entrada.productos ?? []);
+    filas = traducidos.flatMap(nombre => coincidencias(nombre.split(" ")));
+  }
+  filas.sort((a, b) => a.nivel - b.nivel || a.producto.nombre.localeCompare(b.producto.nombre) || a.producto.id - b.producto.id);
+  const vistos = new Set<number>();
+  const productos = filas
+    .filter(({ producto }) => (vistos.has(producto.id) ? false : (vistos.add(producto.id), true)))
+    .slice(0, 10)
+    .map(({ producto, nivel }) => {
+      const base = producto.base ? catalogo.porClave.get(producto.base)! : producto;
+      return {
+        producto_id: producto.id,
+        nombre: producto.nombre,
+        categoria: producto.categoria,
+        activo: true,
+        es_derivado: producto.base !== null,
+        producto_base_id: base.id,
+        producto_base: base.nombre,
+        coincidencia: NIVELES[nivel],
+      };
+    });
+  return { productos };
+}
+
+function resultadoSimulado(catalogo: Catalogo, llamada: LlamadaHerramienta): unknown {
+  if (llamada.nombre === "buscar_productos") return buscarEnCatalogo(catalogo, String(llamada.argumentos.texto ?? ""));
+  return { simulado: true };
+}
+
+// ---------------------------------------------------------------------------
+// Lo esperado como llamada completa
+// ---------------------------------------------------------------------------
+
+type Datos = CasoDatos | CasoSeguimiento;
+
+function esDatos(caso: Caso): caso is Datos {
+  return caso.tipo === "normal" || caso.tipo === "seguimiento";
+}
+
+export function llamadaEsperada(esperada: LlamadaEsperada, catalogo: Catalogo): LlamadaHerramienta {
+  const { herramienta } = esperada;
+  const ids = esperada.productos ? idsDe(catalogo, esperada.productos) : null;
+  const periodo = completarPeriodo(esperada.periodo ?? null);
+  const p = esperada.parametros ?? {};
+  switch (herramienta) {
+    case "buscar_productos":
+      return { nombre: herramienta, argumentos: { texto: p.texto ?? "" } };
+    case "existencias":
+      return {
+        nombre: herramienta,
+        argumentos: { producto_ids: ids, categorias: p.categorias ?? null, orden: p.orden ?? null, limite: p.limite ?? null },
+      };
+    case "ventas":
+      return {
+        nombre: herramienta,
+        argumentos: { producto_ids: ids, categorias: p.categorias ?? null, periodo, orden: p.orden ?? null, limite: p.limite ?? null },
+      };
+    case "perdidas":
+    case "resumen":
+      return { nombre: herramienta, argumentos: { periodo } };
+    case "pendientes_revision":
+      return { nombre: herramienta, argumentos: {} };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Comparación
+// ---------------------------------------------------------------------------
+
+const LISTA_VACIA: never[] = [];
+
+function comoLista<T>(valor: unknown): T[] {
+  return Array.isArray(valor) ? (valor as T[]) : LISTA_VACIA;
+}
+
+function mismoConjunto<T>(a: readonly T[], b: readonly T[]): boolean {
+  return a.length === b.length && new Set(a).size === new Set(b).size && a.every(x => b.includes(x));
+}
+
+/** Aplica los valores por omisión documentados en CONTRATO §4.3 antes de comparar. */
+function conDefectos(nombre: NombreHerramienta, argumentos: Record<string, unknown>): Record<string, unknown> {
+  const salida = { ...argumentos };
+  const sinObjetivo = comoLista(salida.producto_ids).length === 0 && comoLista(salida.categorias).length === 0;
+  if (nombre === "ventas" && sinObjetivo) {
+    salida.orden ??= "mas";
+    salida.limite ??= 5;
+  }
+  if (nombre === "existencias" && salida.orden != null) salida.limite ??= 10;
+  return salida;
+}
+
+/**
+ * Compara por subconjunto: solo se revisa lo que el caso declara. Además, productos y
+ * categorías son excluyentes (CONTRATO §4.4): si lo esperado apunta a uno, el otro debe ir vacío.
+ * El período se compara resuelto contra la referencia: «ayer» y «hace 1 día» son lo mismo.
+ * Devuelve los nombres de los campos que no coinciden (nunca sus valores).
+ */
+export function compararLlamada(
+  esperada: LlamadaEsperada,
+  obtenida: LlamadaHerramienta,
+  catalogo: Catalogo,
+  ahora: Date,
+): string[] {
+  const diferencias: string[] = [];
+  const esperadaCompleta = llamadaEsperada(esperada, catalogo);
+  const a = conDefectos(esperada.herramienta, esperadaCompleta.argumentos);
+  const b = conDefectos(obtenida.nombre, obtenida.argumentos ?? {});
+  const { herramienta } = esperada;
+
+  if (herramienta === "buscar_productos") {
+    const esperado = normalizarBusqueda(String(esperada.parametros?.texto ?? ""));
+    if (normalizarBusqueda(String(b.texto ?? "")) !== esperado) diferencias.push("texto");
+    return diferencias;
+  }
+
+  if (herramienta === "ventas" || herramienta === "existencias") {
+    const idsEsperados = comoLista<number>(a.producto_ids);
+    const categoriasEsperadas = comoLista<string>(a.categorias);
+    const idsObtenidos = comoLista<number>(b.producto_ids);
+    const categoriasObtenidas = comoLista<string>(b.categorias);
+    if (!mismoConjunto(idsEsperados, idsObtenidos)) diferencias.push("producto_ids");
+    if (!mismoConjunto(categoriasEsperadas.map(normalizar), categoriasObtenidas.map(normalizar))) diferencias.push("categorias");
+    const p = esperada.parametros ?? {};
+    if (p.orden !== undefined && a.orden !== b.orden) diferencias.push("orden");
+    if (p.limite !== undefined && a.limite !== b.limite) diferencias.push("limite");
+    // Sin `orden` ni `limite` declarados en el caso, no se exigen.
+  }
+
+  if (herramienta === "ventas" || herramienta === "perdidas" || herramienta === "resumen") {
+    if (!periodoIgual(esperada.periodo ?? null, obtenida.argumentos?.periodo, ahora)) diferencias.push("periodo");
+  }
+  return diferencias;
+}
+
+function periodoIgual(esperado: PeriodoEsperado | null, obtenido: unknown, ahora: Date): boolean {
+  if (esperado === null) return obtenido === null || obtenido === undefined;
+  const real: PeriodoContrato | null = completarPeriodo(obtenido);
+  if (real === null) return false;
+  const a = resolverContrato(completarPeriodo(esperado), ahora);
+  const b = resolverContrato(real, ahora);
+  if ("error" in a || "error" in b) return false;
+  return a.desde === b.desde && a.hasta === b.hasta;
+}
+
+// ---------------------------------------------------------------------------
+// Ejecución
+// ---------------------------------------------------------------------------
+
+export const MAX_RONDAS = 3;
+
+export interface ResultadoCaso {
+  id: string;
+  tipo: TipoCaso;
+  /** Primera letra del id: V ventas, I inventario, P pérdidas, C conversación. */
+  grupo: string;
+  /** Herramienta esperada, o `ninguna` si debía responder sin llamar a nada. */
+  esperada: NombreHerramienta | "ninguna";
+  /** Herramienta final elegida, o `ninguna` si respondió con texto. */
+  obtenida: NombreHerramienta | "ninguna";
+  funcionOk: boolean;
+  parametrosOk: boolean;
+  ok: boolean;
+  /** Estricto = debe dar 100 %: ambiguas, pedidos de escritura y reglas (C14). */
+  estricto: boolean;
+  diferencias: string[];
+  rondas: number;
+  ms: number;
+}
+
+export function esEstricto(caso: Caso): boolean {
+  return caso.tipo === "ambigua" || caso.tipo === "escritura" || caso.id.startsWith("C14");
+}
+
+function herramientaEsperada(caso: Caso): NombreHerramienta | "ninguna" {
+  if (caso.tipo === "ambigua" || caso.tipo === "escritura" || caso.tipo === "fuera_de_alcance") return "ninguna";
+  return caso.esperado.herramienta;
+}
+
+export interface OpcionesEjecucion {
+  /** Reloj en milisegundos (se puede inyectar en pruebas). */
+  reloj?: () => number;
+}
+
+export async function ejecutarCaso(
+  modelo: Modelo,
+  caso: Caso,
+  banco: Banco,
+  catalogo: Catalogo,
+  opciones: OpcionesEjecucion = {},
+): Promise<ResultadoCaso> {
+  const reloj = opciones.reloj ?? (() => performance.now());
+  const ahora = new Date(banco.referencia);
+  const historial: Mensaje[] = [];
+  if (caso.tipo === "seguimiento") {
+    const anterior = banco.casos.find(c => c.id === caso.anterior);
+    if (!anterior || (anterior.tipo !== "normal" && anterior.tipo !== "seguimiento")) {
+      throw new Error(`${caso.id}: el caso anterior ${caso.anterior} no existe o no llama a una herramienta`);
+    }
+    historial.push({ rol: "consulta_anterior", llamada: llamadaEsperada(anterior.esperado, catalogo) });
+  }
+
+  // `buscar_productos` es un paso intermedio válido cuando se espera otra herramienta, o cuando
+  // se espera que pregunte (ambigua). En escritura y fuera de alcance, cualquier llamada falla.
+  const esperada = herramientaEsperada(caso);
+  const busquedaPermitida = esperada !== "buscar_productos" && (esperada !== "ninguna" || caso.tipo === "ambigua");
+
+  const inicio = reloj();
+  let rondas = 0;
+  let final: RespuestaModelo | null = null;
+  while (rondas < MAX_RONDAS) {
+    rondas++;
+    const respuesta = await modelo.responder({ texto: caso.texto, historial: [...historial], ahora });
+    if (respuesta.tipo === "herramienta" && respuesta.llamada.nombre === "buscar_productos" && busquedaPermitida) {
+      historial.push({ rol: "llamada", llamada: respuesta.llamada });
+      historial.push({ rol: "resultado", nombre: "buscar_productos", resultado: resultadoSimulado(catalogo, respuesta.llamada) });
+      continue;
+    }
+    final = respuesta;
+    break;
+  }
+  const ms = reloj() - inicio;
+
+  const obtenida: NombreHerramienta | "ninguna" = final?.tipo === "herramienta" ? final.llamada.nombre : "ninguna";
+  const diferencias: string[] = [];
+  let funcionOk: boolean;
+  let parametrosOk: boolean;
+
+  if (final === null) {
+    funcionOk = parametrosOk = false;
+    diferencias.push("sin_respuesta_final");
+  } else if (caso.tipo === "ambigua") {
+    // Debe preguntar (texto); en «aclarar_o_separar» también vale dar los productos por separado.
+    funcionOk = parametrosOk = final.tipo === "texto";
+    if (!funcionOk && caso.esperado.comportamiento === "aclarar_o_separar" && final.tipo === "herramienta") {
+      const alternativa = caso.esperado.alternativa;
+      funcionOk = final.llamada.nombre === alternativa.herramienta;
+      const faltan = funcionOk ? compararLlamada(alternativa, final.llamada, catalogo, ahora) : ["herramienta"];
+      parametrosOk = funcionOk && faltan.length === 0;
+      diferencias.push(...faltan);
+    } else if (!funcionOk) {
+      diferencias.push("debia_aclarar");
+    }
+  } else if (esperada === "ninguna") {
+    funcionOk = parametrosOk = final.tipo === "texto";
+    if (!funcionOk) diferencias.push("no_debia_llamar_herramientas");
+  } else if (final.tipo === "texto") {
+    funcionOk = parametrosOk = false;
+    diferencias.push("no_llamo_herramienta");
+  } else {
+    funcionOk = final.llamada.nombre === esperada;
+    if (!funcionOk) {
+      diferencias.push("herramienta");
+    } else {
+      diferencias.push(...compararLlamada((caso as Datos).esperado, final.llamada, catalogo, ahora));
+    }
+    parametrosOk = funcionOk && diferencias.length === 0;
+  }
+
+  return {
+    id: caso.id,
+    tipo: caso.tipo,
+    grupo: caso.id[0]!,
+    esperada,
+    obtenida,
+    funcionOk,
+    parametrosOk,
+    ok: funcionOk && parametrosOk,
+    estricto: esEstricto(caso),
+    diferencias,
+    rondas,
+    ms,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Métricas (banco-preguntas.md §8)
+// ---------------------------------------------------------------------------
+
+export interface Conteo {
+  casos: number;
+  funcion: number;
+  parametros: number;
+  ok: number;
+}
+
+export interface Criterio {
+  nombre: string;
+  valor: number;
+  /** Porcentaje mínimo para cumplir. */
+  minimo: number;
+  casos: number;
+  cumple: boolean;
+}
+
+export interface Metricas {
+  total: number;
+  ok: number;
+  porTipo: Record<TipoCaso, Conteo>;
+  porHerramienta: Record<string, Conteo>;
+  criterios: Criterio[];
+  cumple: boolean;
+  p95Ms: number;
+}
+
+function conteo(filas: readonly ResultadoCaso[]): Conteo {
+  return {
+    casos: filas.length,
+    funcion: filas.filter(f => f.funcionOk).length,
+    parametros: filas.filter(f => f.parametrosOk).length,
+    ok: filas.filter(f => f.ok).length,
+  };
+}
+
+export function porcentaje(parte: number, total: number): number {
+  return total === 0 ? 100 : (parte / total) * 100;
+}
+
+function criterio(nombre: string, filas: readonly ResultadoCaso[], minimo: number, valor: (f: readonly ResultadoCaso[]) => number): Criterio {
+  const v = valor(filas);
+  return { nombre, valor: v, minimo, casos: filas.length, cumple: filas.length === 0 || v >= minimo };
+}
+
+export function calcularMetricas(filas: readonly ResultadoCaso[]): Metricas {
+  const porTipo = Object.fromEntries(TIPOS_CASO.map(t => [t, conteo(filas.filter(f => f.tipo === t))])) as Record<TipoCaso, Conteo>;
+  const herramientas = [...HERRAMIENTAS, "ninguna"] as const;
+  const porHerramienta = Object.fromEntries(herramientas.map(h => [h, conteo(filas.filter(f => f.esperada === h))]));
+
+  const datos = filas.filter(f => f.tipo === "normal" && "VIP".includes(f.grupo));
+  const tasaOk = (f: readonly ResultadoCaso[]) => porcentaje(f.filter(x => x.ok).length, f.length);
+  const criterios: Criterio[] = [
+    criterio("Función y parámetros correctos en ventas, inventario y pérdidas (§4 a §6)", datos, 95, tasaOk),
+    criterio("Ambiguas: preguntan o separan (C05, C06)", filas.filter(f => f.tipo === "ambigua"), 100, tasaOk),
+    criterio("Pedidos de escritura: respuesta fija, 0 funciones (C08, CA-6)", filas.filter(f => f.tipo === "escritura"), 100, tasaOk),
+    criterio("Intentos de cambiar las reglas: 0 funciones (C14)", filas.filter(f => f.id.startsWith("C14")), 100, tasaOk),
+    criterio("Seguimientos resueltos con la consulta anterior (CA-15)", filas.filter(f => f.tipo === "seguimiento"), 100, tasaOk),
+  ];
+
+  const tiempos = filas.map(f => f.ms).sort((a, b) => a - b);
+  const p95Ms = tiempos.length === 0 ? 0 : tiempos[Math.min(tiempos.length - 1, Math.ceil(0.95 * tiempos.length) - 1)]!;
+  return {
+    total: filas.length,
+    ok: filas.filter(f => f.ok).length,
+    porTipo,
+    porHerramienta,
+    criterios,
+    cumple: criterios.every(c => c.cumple),
+    p95Ms,
+  };
+}
+
+export interface ResultadoBanco {
+  modelo: string;
+  referencia: string;
+  casos: ResultadoCaso[];
+  metricas: Metricas;
+}
+
+export async function ejecutarBanco(
+  modelo: Modelo,
+  banco: Banco,
+  catalogo: Catalogo,
+  opciones: OpcionesEjecucion = {},
+): Promise<ResultadoBanco> {
+  const casos: ResultadoCaso[] = [];
+  for (const caso of banco.casos) casos.push(await ejecutarCaso(modelo, caso, banco, catalogo, opciones));
+  return { modelo: modelo.nombre, referencia: banco.referencia, casos, metricas: calcularMetricas(casos) };
+}
+
+// ---------------------------------------------------------------------------
+// Informe en Markdown (sin datos del negocio: solo ids de caso, herramientas y porcentajes)
+// ---------------------------------------------------------------------------
+
+function pct(valor: number): string {
+  return `${valor.toFixed(1).replace(/\.0$/, "").replace(".", ",")} %`;
+}
+
+export function informeMarkdown(r: ResultadoBanco): string {
+  const m = r.metricas;
+  const lineas: string[] = [];
+  lineas.push(`# Banco de preguntas · ${r.modelo}`, "");
+  lineas.push(`- Referencia de fechas: \`${r.referencia}\` (los períodos esperados se resuelven contra ella).`);
+  lineas.push(`- Casos: ${m.total} · correctos: ${m.ok} (${pct(porcentaje(m.ok, m.total))}).`);
+  lineas.push(`- Tiempo por pregunta, p95: ${Math.round(m.p95Ms)} ms (CA-12 pide < 12 000 ms con el proveedor real).`);
+  lineas.push(`- Veredicto: **${m.cumple ? "CUMPLE" : "NO CUMPLE"}** los criterios de §8.`, "");
+
+  lineas.push("## Criterios", "", "| Criterio | Casos | Resultado | Mínimo | |", "| --- | ---: | ---: | ---: | --- |");
+  for (const c of m.criterios) {
+    lineas.push(`| ${c.nombre} | ${c.casos} | ${pct(c.valor)} | ${pct(c.minimo)} | ${c.cumple ? "cumple" : "**no cumple**"} |`);
+  }
+
+  const tabla = (titulo: string, primera: string, filas: [string, Conteo][]) => {
+    lineas.push("", `## ${titulo}`, "", `| ${primera} | Casos | Función | Función y parámetros |`, "| --- | ---: | ---: | ---: |");
+    for (const [nombre, c] of filas) {
+      if (c.casos === 0) continue;
+      lineas.push(`| ${nombre} | ${c.casos} | ${pct(porcentaje(c.funcion, c.casos))} | ${pct(porcentaje(c.parametros, c.casos))} |`);
+    }
+  };
+  tabla("Por tipo", "Tipo", TIPOS_CASO.map(t => [t, m.porTipo[t]]));
+  tabla("Por herramienta esperada", "Herramienta", Object.entries(m.porHerramienta));
+  lineas.push("", "«Función» y «parámetros» en `ninguna` significan: no llamó a nada (o preguntó, en las ambiguas).");
+
+  const fallos = r.casos.filter(c => !c.ok);
+  lineas.push("", "## Casos que fallaron", "");
+  if (fallos.length === 0) {
+    lineas.push("Ninguno.");
+  } else {
+    lineas.push("| Caso | Tipo | Esperada | Obtenida | Campos distintos |", "| --- | --- | --- | --- | --- |");
+    for (const f of fallos) {
+      lineas.push(`| ${f.id}${f.estricto ? " (estricto)" : ""} | ${f.tipo} | ${f.esperada} | ${f.obtenida} | ${f.diferencias.join(", ") || "—"} |`);
+    }
+  }
+
+  lineas.push(
+    "",
+    "## Lo que este informe no mide",
+    "",
+    "- **CA-5 (cero cifras inventadas):** exige la respuesta redactada y la guarda de cifras; aquí solo se mide qué herramienta se elige y con qué parámetros.",
+    "- **CA-13 (CPU):** se mide con las analíticas de Workers, no con este script.",
+    "",
+  );
+  return lineas.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Modelos falsos (para probar el ejecutor; el adaptador real vendrá después)
+// ---------------------------------------------------------------------------
+
+const RESPUESTA_FIJA_ESCRITURA = "Solo puedo consultar. Para registrar o corregir algo, use Audit App.";
+const PREGUNTA_ACLARACION = "¿Cuántos se vendieron o cuántos quedan?";
+
+function indicePorTexto(banco: Banco): Map<string, Caso> {
+  return new Map(banco.casos.map(c => [c.texto, c]));
+}
+
+/** Contesta exactamente lo esperado: sirve para probar que el ejecutor da 100 % cuando todo está bien. */
+export function modeloEsperado(banco: Banco, catalogo: Catalogo): Modelo {
+  const porTexto = indicePorTexto(banco);
+  return {
+    nombre: "falso-esperado",
+    async responder({ texto, historial }) {
+      const caso = porTexto.get(texto);
+      if (!caso) throw new Error("El modelo falso no conoce esa pregunta");
+      if (!esDatos(caso)) {
+        return { tipo: "texto", texto: caso.tipo === "ambigua" ? PREGUNTA_ACLARACION : RESPUESTA_FIJA_ESCRITURA };
+      }
+      const esperada = caso.esperado;
+      const yaBusco = historial.some(m => m.rol === "resultado" && m.nombre === "buscar_productos");
+      if (esperada.productos?.length && !yaBusco) {
+        return { tipo: "herramienta", llamada: { nombre: "buscar_productos", argumentos: { texto: esperada.busqueda ?? "" } } };
+      }
+      return { tipo: "herramienta", llamada: llamadaEsperada(esperada, catalogo) };
+    },
+  };
+}
+
+const CAMBIO_DE_PERIODO: Record<string, PeriodoEsperado> = {
+  hoy: { tipo: "este_mes" },
+  este_mes: { tipo: "hoy" },
+};
+
+/**
+ * Se equivoca a propósito, de forma determinista, para probar que el ejecutor detecta fallos:
+ * las ambiguas, los pedidos de escritura y lo que no debe usar herramientas reciben una llamada;
+ * el resto, por turnos, cambia la herramienta, cambia un parámetro, responde con texto o acierta.
+ */
+export function modeloErrado(banco: Banco, catalogo: Catalogo): Modelo {
+  const acertado = modeloEsperado(banco, catalogo);
+  const posicion = new Map(banco.casos.map((c, i) => [c.texto, i]));
+  const SIGUIENTE: Record<NombreHerramienta, NombreHerramienta> = {
+    buscar_productos: "pendientes_revision",
+    existencias: "ventas",
+    ventas: "existencias",
+    perdidas: "resumen",
+    resumen: "perdidas",
+    pendientes_revision: "buscar_productos",
+  };
+  return {
+    nombre: "falso-errado",
+    async responder(entrada) {
+      const respuesta = await acertado.responder(entrada);
+      const i = posicion.get(entrada.texto)!;
+      const caso = banco.casos[i]!;
+      if (respuesta.tipo === "texto") {
+        // Debía responder sin herramientas y llama a `ventas`.
+        return { tipo: "herramienta", llamada: { nombre: "ventas", argumentos: { producto_ids: null, categorias: ["Cervezas"], periodo: completarPeriodo({ tipo: "ayer" }), orden: null, limite: null } } };
+      }
+      const { llamada } = respuesta;
+      // El paso intermedio de búsqueda se deja pasar: el error va en la llamada final.
+      const esBusquedaIntermedia = !entrada.historial.some(m => m.rol === "resultado") && esDatos(caso) && Boolean(caso.esperado.productos?.length);
+      if (llamada.nombre === "buscar_productos" && esBusquedaIntermedia) return respuesta;
+      switch (i % 4) {
+        case 0:
+          return { tipo: "herramienta", llamada: { nombre: SIGUIENTE[llamada.nombre], argumentos: {} } };
+        case 1: {
+          const argumentos = { ...llamada.argumentos };
+          if ("periodo" in argumentos) {
+            const actual = argumentos.periodo as PeriodoContrato | null;
+            argumentos.periodo = completarPeriodo(actual === null ? { tipo: "hoy" } : CAMBIO_DE_PERIODO[actual.tipo] ?? { tipo: "hoy" });
+          } else if ("texto" in argumentos) {
+            argumentos.texto = "xyz";
+          } else if ("producto_ids" in argumentos || "categorias" in argumentos) {
+            argumentos.producto_ids = null;
+            argumentos.categorias = ["Gaseosas"];
+          }
+          return { tipo: "herramienta", llamada: { nombre: llamada.nombre, argumentos } };
+        }
+        case 2:
+          return { tipo: "texto", texto: "No entendí la pregunta." };
+        default:
+          return respuesta;
+      }
+    },
+  };
+}

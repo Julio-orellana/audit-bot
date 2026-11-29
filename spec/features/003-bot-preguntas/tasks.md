@@ -26,7 +26,7 @@ Marca `[x]` al terminar. Entre paréntesis, el criterio que cubre cada tarea.
 
 - [ ] T15. Configuración de Hyperdrive con el rol lector y la caché desactivada; namespace KV `ESTADO`; secretos.
 - [ ] T16. Desplegar en un Worker de prueba con un bot de Telegram de prueba.
-- [ ] T17. `banco/preguntas.json` con ≥ 30 preguntas y lo esperado (CA-4).
+- [x] T17. `banco/preguntas.json` con ≥ 30 preguntas y lo esperado (CA-4). Son 84 casos del banco núcleo (~80 de `banco-preguntas.md`), con `esquema.json`, `catalogo.json` sintético, `sinonimos.ts` y el ejecutor `npm run banco` (por ahora con modelos falsos; el adaptador real viene después).
 - [ ] T18. Correr el banco con `gpt-6-luna` y, si hace falta, con `gpt-6.1-terra`; elegir y registrar (CA-4, CA-5, CA-12, CA-13).
 - [ ] T19. Prueba cruzada: el resumen de «ayer» contra el PDF (CA-8).
 - [ ] T20. Producción: `setWebhook` con `secret_token`, primero solo con el chat de Julio y después con los dueños.

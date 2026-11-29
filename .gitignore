@@ -19,6 +19,9 @@ venv/
 node_modules/
 .wrangler/
 
+# Banco de preguntas del bot: los informes de los modelos falsos son de prueba, no se guardan
+bot/banco/resultados-falso-*.md
+
 # Sistema
 .DS_Store
 

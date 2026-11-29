@@ -1,0 +1,405 @@
+// 003 · Diccionario de sinónimos (banco-preguntas.md §2 y §3).
+//
+// Solo datos y una función de búsqueda; todavía no se conecta a nada. Traduce el habla
+// del bar («chelas», «cubetazo», «antier») a categorías, productos, intenciones y
+// períodos ANTES de buscar en la base. Es determinista: no depende del modelo.
+//
+// Todas las frases quedan normalizadas como CONTRATO §1.3 (minúsculas, sin tildes y con
+// espacios simples). Los destinos de producto son `nombre_busqueda` (lo que se le pasa a
+// `buscar_productos`); los de categoría, el nombre tal como está en el catálogo.
+
+const ORIGEN = "ÁÀÄÂÃÉÈËÊÍÌÏÎÓÒÖÔÕÚÙÜÛÑÇáàäâãéèëêíìïîóòöôõúùüûñç";
+const DESTINO = "AAAAAEEEEIIIIOOOOOUUUUNCaaaaaeeeeiiiiooooouuuunc";
+
+/** CONTRATO §1.3: misma función que `reportes.normalizar()` en SQL. */
+export function normalizar(texto: string): string {
+  let salida = "";
+  for (const caracter of texto) {
+    const posicion = ORIGEN.indexOf(caracter);
+    const cambiado = posicion >= 0 ? DESTINO[posicion] : caracter;
+    // Solo A-Z pasan a minúscula: no se usa la conversión del idioma.
+    salida += cambiado >= "A" && cambiado <= "Z" ? cambiado.toLowerCase() : cambiado;
+  }
+  return salida.replace(/[ \t\n\r]+/g, " ").trim();
+}
+
+export type Clase = "producto" | "intencion" | "periodo";
+
+export interface EntradaProducto {
+  /** Frases normalizadas con las que lo dicen. */
+  readonly frases: readonly string[];
+  /** Nombres de categoría tal como están en el catálogo. */
+  readonly categorias?: readonly string[];
+  /** Si preguntan por ventas, las categorías que se usan en lugar de `categorias`. */
+  readonly categoriasVentas?: readonly string[];
+  /** `nombre_busqueda` de los productos (se le pasan a `buscar_productos`). */
+  readonly productos?: readonly string[];
+  /** Hay varios productos distintos: se dan por separado o se pregunta cuál; nunca se suman. */
+  readonly ambiguo?: boolean;
+  readonly nota?: string;
+}
+
+export type FuncionBot = "buscar_productos" | "existencias" | "ventas" | "perdidas" | "resumen" | "pendientes_revision";
+
+export interface EntradaIntencion {
+  readonly frases: readonly string[];
+  readonly significado: string;
+  readonly funcion: FuncionBot;
+  readonly orden?: "mas" | "menos";
+  readonly nota?: string;
+}
+
+/** Período en la forma de CONTRATO §4.2, solo con los campos que el diccionario fija. */
+export interface PeriodoSinonimo {
+  readonly tipo:
+    | "hoy" | "ayer" | "hace_n_dias" | "dia_semana" | "fin_de_semana" | "esta_semana"
+    | "semana_pasada" | "quincena" | "este_mes" | "mes_pasado" | "mes" | "ultimos_n_dias" | "futuro";
+  readonly n?: number;
+  readonly dia_semana?: "lunes" | "martes" | "miercoles" | "jueves" | "viernes" | "sabado" | "domingo";
+  readonly mes?: number;
+}
+
+export interface EntradaPeriodo {
+  readonly frases: readonly string[];
+  readonly periodo: PeriodoSinonimo;
+  readonly nota?: string;
+}
+
+const n = normalizar;
+// Sin repetidas: «Jäger» y «jager» son la misma frase ya normalizada.
+const normalizadas = (...frases: string[]): readonly string[] => [...new Set(frases.map(n))];
+
+// ---------------------------------------------------------------------------
+// §2 · Productos y categorías
+// ---------------------------------------------------------------------------
+
+export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
+  {
+    frases: normalizadas("chela", "chelas", "chelita", "birra", "fría", "frías", "helada", "cerveza"),
+    categorias: ["Cervezas"],
+    categoriasVentas: ["Cervezas", "Cubetazos"],
+    nota: "Si preguntan por ventas se agregan los Cubetazos. BACARDY está mal clasificado en Cervezas (§9.1).",
+  },
+  {
+    frases: normalizadas("gallo", "gallito", "gallitos", "la gallo"),
+    productos: [n("gallo")],
+    nota: "Producto base. En ventas incluye cubetazo gallo (×8), Michelada gallo y picositas gallo (×3).",
+  },
+  {
+    frases: normalizadas("gallo de litro", "litro de gallo", "gallo grande", "litro"),
+    productos: [n("Gallo litro")],
+    nota: "Es otro producto: nunca se suma a «gallo».",
+  },
+  {
+    frases: normalizadas("corona", "coronita", "coronitas"),
+    productos: [n("corona")],
+    nota: "Incluye corona oferta (×2), cubetazos corona (×6) y michelada corona.",
+  },
+  {
+    frases: normalizadas("modelo", "modelita"),
+    productos: [n("MODELO")],
+    nota: "«michelada modelo» no descuenta Modelo (§9.3).",
+  },
+  { frases: normalizadas("tecate"), productos: [n("tecate")] },
+  { frases: normalizadas("dorada"), productos: [n("dorada")] },
+  {
+    frases: normalizadas("cabro"),
+    productos: [n("cabro extra"), n("cabro reserva")],
+    ambiguo: true,
+    nota: "«cabro» a secas: preguntar si Extra o Reserva.",
+  },
+  { frases: normalizadas("cabro extra"), productos: [n("cabro extra")] },
+  { frases: normalizadas("cabro reserva"), productos: [n("cabro reserva")] },
+  { frases: normalizadas("michelob"), productos: [n("michelob")] },
+  { frases: normalizadas("montecarlo"), productos: [n("montecarlo")] },
+  { frases: normalizadas("karma"), productos: [n("karma")] },
+  { frases: normalizadas("vudú"), productos: [n("vudu")] },
+  { frases: normalizadas("cubeta", "cubetazo", "cubetazos", "balde"), categorias: ["Cubetazos"] },
+  {
+    frases: normalizadas("michelada", "micheladas", "chelada"),
+    productos: [n("michelada")],
+    ambiguo: true,
+    nota: "Productos «michelada …» y «Michelada gallo». Si no dice de qué cerveza, se dan todas por separado.",
+  },
+  {
+    frases: normalizadas("picosita", "picositas"),
+    productos: [n("picosita")],
+    ambiguo: true,
+    nota: "Productos «picosita …» y «PICOSITAS». Ídem.",
+  },
+  {
+    frases: normalizadas("guaro", "trago", "tragos", "shot", "shots", "copa"),
+    categorias: ["Licores", "Tragos"],
+  },
+  {
+    frases: normalizadas("la Quetza", "Quetzalteca", "octavo", "volteadita", "volteaditas"),
+    productos: [n("QUETZALTECA")],
+    nota: "Incluye VOLTEADITAS.",
+  },
+  {
+    frases: normalizadas("Zacapa", "ron Zacapa"),
+    productos: [n("Ron zacapa"), n("Ron zacapà edicion")],
+    ambiguo: true,
+    nota: "Son dos productos: se dan por separado.",
+  },
+  { frases: normalizadas("Buchanan's", "Buchanas", "buchanan"), productos: [n("Buchanas")] },
+  { frases: normalizadas("Old Parr", "olpar"), productos: [n("Old parr litro")] },
+  { frases: normalizadas("Jäger", "jager", "jagger"), productos: [n("jagger litro")] },
+  { frases: normalizadas("Venado", "venado light"), productos: [n("Venado ligh")], nota: "Incluye peceras." },
+  { frases: normalizadas("pecera", "peceras"), productos: [n("peceras")] },
+  {
+    frases: normalizadas("agua", "aguas", "agüita", "refresco", "gaseosa", "soda"),
+    categorias: ["Gaseosas"],
+    nota: "En Guatemala «agua» suele ser gaseosa. Incluye «gaseosa personaL» (Gaseosa trabajador).",
+  },
+  {
+    frases: normalizadas("marinero"),
+    productos: [n("MARINERO GRANDE"), n("MARINERO PEQUEÑO")],
+    ambiguo: true,
+    nota: "También la promoción «marinero grande» (§9.2): hay dos con ese nombre.",
+  },
+  { frases: normalizadas("Red Bull", "energizante"), productos: [n("RED BULL")] },
+  { frases: normalizadas("limonada"), productos: [n("LIMONADA")] },
+  {
+    frases: normalizadas("cigarro", "cigarros", "puro", "cajetilla", "caja de cigarros", "Marlboro"),
+    productos: [n("Cigarro")],
+    nota: "Incluye cajas ×20.",
+  },
+  {
+    frases: normalizadas("comida", "cocina", "platos"),
+    categorias: ["Carnes", "Ceviches", "Entradas", "Tacos", "MARISCOS"],
+    nota: "Se responde por categoría.",
+  },
+  {
+    frases: normalizadas("bebida", "bebidas", "tomadera"),
+    categorias: ["Cervezas", "Cubetazos", "Licores", "Tragos", "Preparadas", "Gaseosas", "Naturales"],
+  },
+  { frases: normalizadas("boquitas", "entradas"), categorias: ["Entradas"] },
+  {
+    frases: normalizadas("ceviche", "ceviches", "cevichito"),
+    categorias: ["Ceviches"],
+    nota: "«ceviche» a secas: todos los tamaños por separado.",
+  },
+  { frases: normalizadas("taco", "tacos"), categorias: ["Tacos"] },
+  {
+    frases: normalizadas("mariscos", "camarones", "pulpo"),
+    categorias: ["MARISCOS"],
+    nota: "O el producto que nombren; «camarones» coincide con varios: se listan.",
+  },
+  { frases: normalizadas("hamburguesa", "burger"), productos: [n("HAMBURGUESA ESPECIAL"), n("HAMBURGUESA TRADICIONAL")], ambiguo: true },
+  {
+    frases: normalizadas("costilla", "costillas"),
+    productos: [n("costillas"), n("costillas 1")],
+    ambiguo: true,
+    nota: "Ver §9.2.",
+  },
+  {
+    frases: normalizadas("papas", "papitas", "salchipapa"),
+    productos: [n("SALCHIPAPAS"), n("PORCION DE PAPAS")],
+    ambiguo: true,
+  },
+];
+
+// ---------------------------------------------------------------------------
+// §3 · Intenciones
+// ---------------------------------------------------------------------------
+
+export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
+  {
+    frases: normalizadas("pisto", "cuánto se hizo", "cuánto entró", "cuánto cayó", "la venta", "la caja", "cuánto se vendió"),
+    significado: "Lo que vendió y también la ganancia (la palabra es ambigua; se dan las dos)",
+    funcion: "resumen",
+  },
+  {
+    frases: normalizadas("cuánto se ganó", "cuánto quedó", "lo que queda limpio", "utilidad", "ganancia"),
+    significado: "Ganancia del día",
+    funcion: "resumen",
+  },
+  {
+    frases: normalizadas("cómo nos fue", "cómo estuvo", "cómo amaneció", "qué tal la noche"),
+    significado: "Resumen completo",
+    funcion: "resumen",
+  },
+  {
+    frases: normalizadas("se quebró", "se rompió", "se perdió", "se botó", "mermas", "pérdida"),
+    significado: "Lo que se perdió",
+    funcion: "perdidas",
+  },
+  {
+    frases: normalizadas("clavo", "clavos", "algo raro", "algo chueco", "movidas", "qué hay que revisar", "borraron"),
+    significado: "Para revisar",
+    funcion: "pendientes_revision",
+  },
+  {
+    frases: normalizadas("hay", "quedan", "tenemos", "en bodega", "cuánto queda"),
+    significado: "Existencias",
+    funcion: "existencias",
+  },
+  {
+    frases: normalizadas("se está acabando", "qué hay que pedir", "qué hay que comprar", "qué falta comprar"),
+    significado: "Existencias más bajas",
+    funcion: "existencias",
+    orden: "menos",
+  },
+  {
+    frases: normalizadas("lo más vendido", "lo que más sale", "qué jala más"),
+    significado: "Ranking",
+    funcion: "ventas",
+    orden: "mas",
+    nota: "Sin producto ni categoría.",
+  },
+  {
+    frases: normalizadas("lo que menos sale", "lo que no se vende"),
+    significado: "Ranking inverso",
+    funcion: "ventas",
+    orden: "menos",
+    nota: "Sin producto ni categoría.",
+  },
+  {
+    frases: normalizadas("a cuánto lo vendemos", "qué precio tiene"),
+    significado: "Precio actual",
+    funcion: "buscar_productos",
+    nota: "`buscar_productos` devuelve el precio.",
+  },
+];
+
+// ---------------------------------------------------------------------------
+// §3 · Tiempo
+// ---------------------------------------------------------------------------
+
+const DIAS_SEMANA = ["lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo"] as const;
+const MESES = [
+  "enero", "febrero", "marzo", "abril", "mayo", "junio",
+  "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+] as const;
+
+const PERIODOS_FIJOS: readonly EntradaPeriodo[] = [
+  { frases: normalizadas("hoy", "en lo que va del día"), periodo: { tipo: "hoy" } },
+  {
+    frases: normalizadas("anoche", "ayer"),
+    periodo: { tipo: "ayer" },
+    nota: "«anoche» es el día calendario de ayer (D1 = A); se aclara si hubo ventas después de medianoche.",
+  },
+  { frases: normalizadas("antier", "anteayer"), periodo: { tipo: "hace_n_dias", n: 2 } },
+  { frases: normalizadas("el finde", "el fin de semana"), periodo: { tipo: "fin_de_semana" } },
+  { frases: normalizadas("esta semana", "en lo que va de la semana"), periodo: { tipo: "esta_semana" } },
+  { frases: normalizadas("la semana pasada"), periodo: { tipo: "semana_pasada" } },
+  { frases: normalizadas("este mes", "en lo que va del mes"), periodo: { tipo: "este_mes" } },
+  { frases: normalizadas("el mes pasado"), periodo: { tipo: "mes_pasado" } },
+  { frases: normalizadas("la quincena"), periodo: { tipo: "quincena" } },
+  {
+    frases: normalizadas("los últimos 7 días", "la última semana"),
+    periodo: { tipo: "ultimos_n_dias", n: 7 },
+  },
+  {
+    frases: normalizadas("la otra semana"),
+    periodo: { tipo: "futuro" },
+    nota: "En Guatemala es la próxima. Solo hay datos hasta hoy: no se consulta ni se hacen pronósticos.",
+  },
+];
+
+/** «el viernes», «el sábado pasado» → `dia_semana` (el más reciente ya pasado). */
+const PERIODOS_DIA_SEMANA: readonly EntradaPeriodo[] = DIAS_SEMANA.map(dia => ({
+  frases: [n(`el ${dia}`), n(`el ${dia} pasado`)],
+  periodo: { tipo: "dia_semana", dia_semana: dia },
+}));
+
+/** «en octubre» → `mes` con su número (CONTRATO §4.2: 1 = enero … 12 = diciembre). */
+const PERIODOS_MES: readonly EntradaPeriodo[] = MESES.map((mes, indice) => ({
+  frases: [n(`en ${mes}`)],
+  periodo: { tipo: "mes", mes: indice + 1 },
+}));
+
+export const SINONIMOS_PERIODOS: readonly EntradaPeriodo[] = [...PERIODOS_FIJOS, ...PERIODOS_DIA_SEMANA, ...PERIODOS_MES];
+
+/**
+ * Preguntas sin fecha: antes de esta hora (Guatemala) → `ayer`; desde esta hora → `hoy`.
+ * La aplica el servidor, no el modelo; la respuesta dice qué período usó.
+ */
+export const PERIODO_POR_DEFECTO = { hora_corte: 18, antes: "ayer", desde: "hoy" } as const;
+
+// ---------------------------------------------------------------------------
+// Búsqueda
+// ---------------------------------------------------------------------------
+
+export type Coincidencia =
+  | { clase: "producto"; frase: string; entrada: EntradaProducto; inicio: number; fin: number }
+  | { clase: "intencion"; frase: string; entrada: EntradaIntencion; inicio: number; fin: number }
+  | { clase: "periodo"; frase: string; entrada: EntradaPeriodo; inicio: number; fin: number };
+
+/** Palabras de un texto ya normalizado, sin signos de puntuación. */
+function palabras(texto: string): string[] {
+  return normalizar(texto).replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+}
+
+/** Plural simple: «gallos» → «gallo». Las palabras cortas («mes», «las») no se tocan. */
+function singular(palabra: string): string {
+  return palabra.length > 3 && palabra.endsWith("s") ? palabra.slice(0, -1) : palabra;
+}
+
+interface Candidata {
+  clase: Clase;
+  frase: string;
+  palabras: string[];
+  entrada: EntradaProducto | EntradaIntencion | EntradaPeriodo;
+}
+
+function candidatas(clases: readonly Clase[]): Candidata[] {
+  const lista: Candidata[] = [];
+  const agregar = (clase: Clase, entradas: readonly { frases: readonly string[] }[]) => {
+    if (!clases.includes(clase)) return;
+    for (const entrada of entradas) {
+      for (const frase of entrada.frases) {
+        lista.push({ clase, frase, palabras: palabras(frase).map(singular), entrada: entrada as Candidata["entrada"] });
+      }
+    }
+  };
+  agregar("producto", SINONIMOS_PRODUCTOS);
+  agregar("intencion", SINONIMOS_INTENCIONES);
+  agregar("periodo", SINONIMOS_PERIODOS);
+  // La frase más larga gana: «gallo de litro» antes que «gallo».
+  return lista.sort((a, b) => b.palabras.length - a.palabras.length || b.frase.length - a.frase.length);
+}
+
+const TODAS: readonly Clase[] = ["producto", "intencion", "periodo"];
+const CANDIDATAS_POR_CLASE = new Map<string, Candidata[]>();
+
+/**
+ * Busca en `texto` las frases del diccionario. Ignora mayúsculas, tildes, signos y plurales
+ * simples. Cada palabra del texto cuenta en una sola coincidencia y gana la frase más larga.
+ * Devuelve las coincidencias en el orden en que aparecen. No consulta nada.
+ */
+export function buscarSinonimos(texto: string, clases: readonly Clase[] = TODAS): Coincidencia[] {
+  const clave = [...clases].sort().join(",");
+  let lista = CANDIDATAS_POR_CLASE.get(clave);
+  if (!lista) {
+    lista = candidatas(clases);
+    CANDIDATAS_POR_CLASE.set(clave, lista);
+  }
+  const palabrasTexto = palabras(texto);
+  const base = palabrasTexto.map(singular);
+  const usadas = new Array<boolean>(base.length).fill(false);
+  const encontradas: Coincidencia[] = [];
+  for (const candidata of lista) {
+    const largo = candidata.palabras.length;
+    for (let inicio = 0; inicio + largo <= base.length; inicio++) {
+      if (usadas.slice(inicio, inicio + largo).some(Boolean)) continue;
+      if (candidata.palabras.every((palabra, i) => base[inicio + i] === palabra)) {
+        for (let i = inicio; i < inicio + largo; i++) usadas[i] = true;
+        encontradas.push({
+          clase: candidata.clase,
+          frase: candidata.frase,
+          entrada: candidata.entrada,
+          inicio,
+          fin: inicio + largo,
+        } as Coincidencia);
+      }
+    }
+  }
+  return encontradas.sort((a, b) => a.inicio - b.inicio);
+}
+
+/** Atajo: solo las coincidencias de producto o categoría. */
+export function buscarProductoOCategoria(texto: string): Extract<Coincidencia, { clase: "producto" }>[] {
+  return buscarSinonimos(texto, ["producto"]) as Extract<Coincidencia, { clase: "producto" }>[];
+}

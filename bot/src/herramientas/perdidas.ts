@@ -1,5 +1,5 @@
-import { columnas, type Contexto, type Definicion } from "./comun";
-import { ESQUEMA_PERIODO, resolver, type PeriodoModelo } from "./periodo";
+import { columnas, conAjustes, type Contexto, type Definicion } from "./comun";
+import { ajustesDePeriodo, ESQUEMA_PERIODO, resolver, type PeriodoModelo } from "./periodo";
 
 export const definicion = {
   name: "perdidas",
@@ -29,13 +29,14 @@ const COLUMNAS = [
 
 export async function ejecutar({ periodo }: Argumentos, contexto: Contexto) {
   const periodo_resuelto = resolver(periodo, contexto.ahora);
+  const ajustes = ajustesDePeriodo(periodo);
   const [filas, datos_hasta] = await Promise.all([
     contexto.consultor.consulta("perdidas", { desde: periodo_resuelto.desde, hasta: periodo_resuelto.hasta }),
     contexto.datosHasta(),
   ]);
   const primera = filas[0];
   // Sin filas no hubo pérdidas (§3.9): los totales son cero, no se calculan aquí.
-  return {
+  return conAjustes({
     periodo_resuelto,
     total_perdida: primera?.total_perdida ?? "0.00",
     total_mermas: primera?.total_mermas ?? "0.00",
@@ -44,5 +45,5 @@ export async function ejecutar({ periodo }: Argumentos, contexto: Contexto) {
     detalle: filas.slice(0, MAX_DETALLE).map((f) => columnas(f, COLUMNAS)),
     recortado: filas.length > MAX_DETALLE,
     datos_hasta,
-  };
+  }, ajustes);
 }

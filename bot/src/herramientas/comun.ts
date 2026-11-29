@@ -1,8 +1,11 @@
 /**
  * Piezas comunes de las herramientas del modelo (CONTRATO §4).
  */
-import { ErrorBase, type CodigoBase, type Consultor, type Fila, type NombreConsulta, type Valores } from "../consultas";
+import { ErrorBase, type Consultor, type Fila, type NombreConsulta, type Valores } from "../consultas";
 import { normalizar, sinPlural } from "../normalizar";
+import { ErrorHerramienta, type CodigoError, type DetalleError } from "./errores";
+
+export { CODIGOS_ERROR, ErrorHerramienta, type CodigoError, type DetalleError } from "./errores";
 
 /** El subconjunto de JSON Schema que admiten los dos proveedores en modo estricto (§4.1). */
 export interface Esquema {
@@ -24,31 +27,26 @@ export interface Definicion {
   parameters: Esquema;
 }
 
-/** Códigos cerrados de error. El modelo los lee; nunca llevan el mensaje de la base. */
-export const CODIGOS_ERROR = [
-  "herramienta_desconocida",
-  "argumentos_invalidos",
-  // fechas.ts
-  "periodo_invalido", "fecha_invalida", "rango_invertido", "fecha_futura", "periodo_demasiado_largo",
-  // validación del servidor (§4.4)
-  "texto_muy_corto", "texto_muy_largo",
-  "ids_invalidos", "demasiados_productos", "demasiadas_categorias", "categoria_desconocida",
-  "productos_y_categorias", "orden_no_aplica", "limite_no_aplica", "limite_fuera_de_rango",
-  // consultas.ts
-  "base_no_disponible", "base_rol_incorrecto", "base_version_incompatible", "base_tiempo_agotado", "base_error",
-  "error_interno",
-] as const satisfies readonly (string | CodigoBase)[];
+/**
+ * Un parámetro que no aplicaba a la llamada: se ignoró y se informa en `ajustes`, en vez
+ * de dar error, para no gastar una de las 3 rondas del modelo. Nunca lleva el valor
+ * ignorado, para que no parezca un dato de la base.
+ */
+export interface Ajuste {
+  parametro: string;
+  motivo: MotivoAjuste;
+}
 
-export type CodigoError = (typeof CODIGOS_ERROR)[number];
+export type MotivoAjuste =
+  | "no_aplica_con_producto_ids"
+  | "no_aplica_con_categorias"
+  | "no_aplica_sin_orden"
+  | "no_aplica_al_tipo_de_periodo"
+  | "parametro_desconocido";
 
-/** Datos seguros que acompañan a un error: límites, nombres del catálogo, el campo. */
-export type DetalleError = Record<string, string | number | readonly string[]>;
-
-export class ErrorHerramienta extends Error {
-  override name = "ErrorHerramienta";
-  constructor(readonly codigo: CodigoError, readonly detalle: DetalleError = {}) {
-    super(codigo);
-  }
+/** Agrega `ajustes` a una respuesta solo cuando se ignoró algo. */
+export function conAjustes<T extends object>(respuesta: T, ajustes: readonly Ajuste[]): T & { ajustes?: readonly Ajuste[] } {
+  return ajustes.length ? { ...respuesta, ajustes } : respuesta;
 }
 
 export interface ResultadoError {

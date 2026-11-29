@@ -1,27 +1,15 @@
 // 003 · Diccionario de sinónimos (banco-preguntas.md §2 y §3).
 //
-// Solo datos y una función de búsqueda; todavía no se conecta a nada. Traduce el habla
-// del bar («chelas», «cubetazo», «antier») a categorías, productos, intenciones y
-// períodos ANTES de buscar en la base. Es determinista: no depende del modelo.
+// Solo datos y una función de búsqueda. Traduce el habla del bar («chelas», «cubetazo»,
+// «antier») a categorías, productos, intenciones y períodos. Es determinista: no depende
+// del modelo. `buscar_productos` lo aplica cuando no hay coincidencia directa
+// (`herramientas/busqueda.ts`). Lo carga también el banco con Node: rutas con `.ts`.
 //
-// Todas las frases quedan normalizadas como CONTRATO §1.3 (minúsculas, sin tildes y con
-// espacios simples). Los destinos de producto son `nombre_busqueda` (lo que se le pasa a
-// `buscar_productos`); los de categoría, el nombre tal como está en el catálogo.
+// Todas las frases quedan normalizadas con `normalizar.ts` (CONTRATO §1.3: minúsculas,
+// sin tildes y con espacios simples). Los destinos de producto son `nombre_busqueda` (lo
+// que se le pasa a `buscar_productos`); los de categoría, el nombre del catálogo.
 
-const ORIGEN = "ÁÀÄÂÃÉÈËÊÍÌÏÎÓÒÖÔÕÚÙÜÛÑÇáàäâãéèëêíìïîóòöôõúùüûñç";
-const DESTINO = "AAAAAEEEEIIIIOOOOOUUUUNCaaaaaeeeeiiiiooooouuuunc";
-
-/** CONTRATO §1.3: misma función que `reportes.normalizar()` en SQL. */
-export function normalizar(texto: string): string {
-  let salida = "";
-  for (const caracter of texto) {
-    const posicion = ORIGEN.indexOf(caracter);
-    const cambiado = posicion >= 0 ? DESTINO[posicion] : caracter;
-    // Solo A-Z pasan a minúscula: no se usa la conversión del idioma.
-    salida += cambiado >= "A" && cambiado <= "Z" ? cambiado.toLowerCase() : cambiado;
-  }
-  return salida.replace(/[ \t\n\r]+/g, " ").trim();
-}
+import { normalizar, sinPlural } from "./normalizar.ts";
 
 export type Clase = "producto" | "intencion" | "periodo";
 
@@ -332,11 +320,6 @@ function palabras(texto: string): string[] {
   return normalizar(texto).replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
 }
 
-/** Plural simple: «gallos» → «gallo». Las palabras cortas («mes», «las») no se tocan. */
-function singular(palabra: string): string {
-  return palabra.length > 3 && palabra.endsWith("s") ? palabra.slice(0, -1) : palabra;
-}
-
 interface Candidata {
   clase: Clase;
   frase: string;
@@ -350,7 +333,7 @@ function candidatas(clases: readonly Clase[]): Candidata[] {
     if (!clases.includes(clase)) return;
     for (const entrada of entradas) {
       for (const frase of entrada.frases) {
-        lista.push({ clase, frase, palabras: palabras(frase).map(singular), entrada: entrada as Candidata["entrada"] });
+        lista.push({ clase, frase, palabras: palabras(frase).map(sinPlural), entrada: entrada as Candidata["entrada"] });
       }
     }
   };
@@ -377,7 +360,7 @@ export function buscarSinonimos(texto: string, clases: readonly Clase[] = TODAS)
     CANDIDATAS_POR_CLASE.set(clave, lista);
   }
   const palabrasTexto = palabras(texto);
-  const base = palabrasTexto.map(singular);
+  const base = palabrasTexto.map(sinPlural);
   const usadas = new Array<boolean>(base.length).fill(false);
   const encontradas: Coincidencia[] = [];
   for (const candidata of lista) {

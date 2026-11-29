@@ -349,6 +349,18 @@ describe.skipIf(!CON_BASE)("contra Postgres", () => {
       expect(await herramienta("buscar_productos", { texto: "whisky" })).toMatchObject({ productos: [] });
     });
 
+    test("buscar con el habla del bar: sin coincidencia directa usa el sinónimo y lo dice", async () => {
+      const resultado = await herramienta("buscar_productos", { texto: "gallitos" }) as Record<string, any>;
+      expect(resultado.productos.map((p: any) => p.nombre)).toEqual(["Gallo", "Gallo lata", "Cubetazo gallo"]);
+      expect(resultado.sinonimos).toEqual([{ frase: "gallitos", busquedas: ["gallo"] }]);
+    });
+
+    test("«chelas» no es un producto: dice qué categorías son", async () => {
+      expect(await herramienta("buscar_productos", { texto: "chelas" })).toMatchObject({
+        productos: [], sinonimos: [{ categorias: ["Cervezas"], categorias_ventas: ["Cervezas", "Cubetazos"] }],
+      });
+    });
+
     test("una categoría que no existe devuelve los nombres válidos", async () => {
       expect(await herramienta("ventas", {
         producto_ids: null, categorias: ["licores"], periodo: null, orden: null, limite: null,

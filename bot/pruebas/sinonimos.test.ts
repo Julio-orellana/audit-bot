@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
+import { normalizar } from "../src/normalizar";
 import {
-  buscarProductoOCategoria, buscarSinonimos, normalizar, PERIODO_POR_DEFECTO,
+  buscarProductoOCategoria, buscarSinonimos, PERIODO_POR_DEFECTO,
   SINONIMOS_INTENCIONES, SINONIMOS_PERIODOS, SINONIMOS_PRODUCTOS,
 } from "../src/sinonimos";
 

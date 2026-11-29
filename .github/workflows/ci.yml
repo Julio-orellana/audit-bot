@@ -86,3 +86,6 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run typecheck
           npm test
+          # Con Node solo, sin banderas que transformen TypeScript: falla si algo que carga
+          # el banco las necesita o si el modelo falso no cumple.
+          npm run banco -- --salida="$RUNNER_TEMP/resultados-banco.md"

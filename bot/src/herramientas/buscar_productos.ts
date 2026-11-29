@@ -1,4 +1,5 @@
-import { normalizar, sinPlural } from "../normalizar";
+import { normalizar } from "../normalizar";
+import { esCoincidenciaDirecta, intercalar, sinonimosPara, textoDeBusqueda } from "./busqueda";
 import { columnas, ErrorHerramienta, type Contexto, type Definicion } from "./comun";
 
 export const definicion = {
@@ -35,18 +36,27 @@ export function textoBuscado(texto: string): string {
   const normalizado = normalizar(texto);
   if (normalizado.length < 2) throw new ErrorHerramienta("texto_muy_corto", { minimo: 2 });
   if (normalizado.length > 60) throw new ErrorHerramienta("texto_muy_largo", { maximo: 60 });
-  return sinPlural(normalizado);
+  return textoDeBusqueda(texto);
 }
 
+/**
+ * Busca por nombre. Solo si no hay ninguna coincidencia directa aplica los sinónimos del
+ * habla del bar, y dice cuáles usó en `sinonimos`; los productos son entonces los de esas
+ * búsquedas. Si ningún sinónimo aplica, quedan las filas que haya dado la base.
+ */
 export async function ejecutar({ texto }: Argumentos, contexto: Contexto) {
   const buscado = textoBuscado(texto);
-  const [filas, datos_hasta] = await Promise.all([
-    contexto.consultor.consulta("buscar_productos", { texto: buscado }),
-    contexto.datosHasta(),
-  ]);
+  const buscar = (valor: string) => contexto.consultor.consulta("buscar_productos", { texto: valor });
+  const [encontradas, datos_hasta] = await Promise.all([buscar(buscado), contexto.datosHasta()]);
+  const directa = encontradas.some((f) => esCoincidenciaDirecta(buscado, String(f.nombre)));
+  const sinonimos = directa ? [] : sinonimosPara(texto, buscado);
+  const filas = sinonimos.length
+    ? intercalar(await Promise.all(sinonimos.flatMap((s) => s.busquedas).map(buscar)), (f) => f.producto_id)
+    : encontradas;
   return {
     texto_buscado: buscado,
     productos: filas.map((f) => columnas(f, COLUMNAS)),
+    ...(sinonimos.length ? { sinonimos } : {}),
     datos_hasta,
   };
 }

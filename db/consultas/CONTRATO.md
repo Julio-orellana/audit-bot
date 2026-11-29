@@ -703,12 +703,14 @@ En `ventas`, `perdidas` y `resumen`, `"periodo": { … §4.2 … }` significa el
       },
       "limite": {
         "anyOf": [{ "type": "integer" }, { "type": "null" }],
-        "description": "Cuántos productos devolver. null = 5."
+        "description": "Cuántos productos devolver. null = 20 con `categorias` y 5 sin productos ni categorías."
       }
     }
   }
 }
 ```
+
+**`limite` en `ventas`:** `null` vale **20** con `categorias` (todas las filas que caben en una respuesta, §4.1) y **5** sin productos ni categorías (lo más o lo menos vendido). Los totales por categoría son de todas sus filas, aunque `limite` recorte el detalle.
 
 #### `perdidas`
 

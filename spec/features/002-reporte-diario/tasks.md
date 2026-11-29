@@ -12,7 +12,7 @@ Marca `[x]` al terminar. Entre paréntesis, el criterio que cubre cada tarea.
 
 - [ ] T4. `fechas.py` y `pruebas/fechas.json`, compartido con el bot (CA-7).
 - [ ] T5. `textos.py`: formato de dinero, fechas, horas y frases de «Para revisar» (CA-3, CA-5).
-- [ ] T6. `datos.py` y `consultas.py`, con las verificaciones de rol, solo lectura y versión (CA-10).
+- [x] T6. `datos.py` y `consultas.py`, con las verificaciones de rol, solo lectura y versión (CA-10). **Hecho (28/11):** además, la ventana de `registros_tardios` para el reporte del día D (`plan.md` §2) y su prueba de CA-14 en la parte de datos. El aviso a Julio de CA-10 queda para T9 y T10.
 - [ ] T7. `pdf.py` a partir de `generar_muestra.py`, con recorte por prioridad (CA-1, CA-2, CA-4).
 - [ ] T8. Diseño de los resúmenes semanal y mensual siguiendo el estilo de la muestra; Julio lo aprueba.
 - [ ] T9. `telegram.py` con reintentos y aviso a Julio (CA-8, CA-10).

@@ -1,6 +1,6 @@
 # Pruebas de `db/` (feature 001)
 
-Prueban `db/reportes.sql`, `db/rol-solo-lectura.sql`, `db/fixtures/casos_referencia.sql` y `db/verificacion/` contra un **Postgres 18 local**. Nunca se conectan a Neon: se niegan a correr si el servidor no es `127.0.0.1`, `localhost` o un socket local.
+Prueban `db/reportes.sql`, `db/rol-solo-lectura.sql`, `db/fixtures/casos_referencia.sql`, `db/verificacion/` y las consultas de `db/consultas/` (leídas con `reporte/consultas.py` y `reporte/datos.py`) contra un **Postgres 18 local**. Nunca se conectan a Neon: se niegan a correr si el servidor no es `127.0.0.1`, `localhost` o un socket local.
 
 ## Cómo correrlas
 
@@ -44,6 +44,13 @@ La base se arma como en Neon: el dueño de las tablas (`audit_app_dueno`) **no e
 | `test_reportes_ca11_migraciones.py` | CA-11: cambiar el tipo de una columna usada pasa sin error |
 | `test_reportes_reglas.py` | Reglas del contrato: negativos, redondeo, cada tipo de `para_revisar`, D1 y D3 |
 | `test_reportes_paridad_audit_app.py` | Ensayo local de CA-3 y CA-4 contra las fórmulas de Audit App transcritas |
+| `test_consultas_contrato.py` | 001-T9: columnas y tipos de las 15 consultas según `db/consultas/CONTRATO.md` §3, y dinero con 2 decimales |
+| `test_consultas_referencia.py` | 001-T9: cada consulta da los valores de §6 sobre los casos de referencia, leída como `reportes_lector` |
+| `test_consultas_reglas.py` | 001-T9: porcentajes, inactivos, desempates, «qué se está acabando», orden de «para revisar» y búsqueda |
+| `test_consultas_datos.py` | 002-T6: las tres comprobaciones de `reporte/datos.py` (rol, solo lectura y versión) y la conexión |
+| `test_consultas_registros_tardios.py` | 002 CA-14: ventana de `registros_tardios` y que no cambia las cifras del día |
+
+El traductor de parámetros y la ventana de registros tardíos, que no necesitan base, se prueban en `reporte/pruebas/test_consultas.py`.
 
 `reportes_base.py` tiene las rutas y los nombres comunes, `reportes_ayudas.py` inserta filas de prueba y `reportes_referencia.py` es la transcripción a Python de `MotorStockCosto` y `resumen_general()` de Audit App (commit `29762c2`).
 

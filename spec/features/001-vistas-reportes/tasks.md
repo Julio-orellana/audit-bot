@@ -16,7 +16,7 @@ Marca `[x]` al terminar. Entre paréntesis, el criterio de aceptación que cubre
 - [x] T6. `db/fixtures/casos_referencia.sql` con los 9 casos de `spec.md` §6.
 - [x] T7. `db/reportes.sql` versión 1.0.0 (vistas o funciones, según D2) con el contrato de `plan.md` §3.
 - [x] T8. `pruebas/test_vistas.py`: idempotencia, casos de referencia, cuadre diario y columnas prohibidas (CA-1, CA-5, CA-6, CA-7). **Cambio:** están en `db/pruebas/test_reportes_*.py` (la carpeta `pruebas/` es de Codex) y cubren además CA-2, CA-8, CA-11 y el ensayo local de CA-3, CA-4 y la reversión.
-- [ ] T9. `db/consultas/*.sql` y el traductor de parámetros de Python, con pruebas. **Avance:** el contrato de cada consulta está en `db/consultas/CONTRATO.md`; faltan los `.sql` y el traductor (día 2).
+- [x] T9. `db/consultas/*.sql` y el traductor de parámetros de Python, con pruebas. **Hecho (28/11):** las 15 consultas de `CONTRATO.md` §3 y el traductor en `reporte/consultas.py`. Pruebas en `reporte/pruebas/test_consultas.py` (sin base) y `db/pruebas/test_consultas_*.py` (columnas y tipos del contrato, casos de referencia y reglas). **Pendiente:** `con_inventario` de `existencias.sql` se reconstruye porque ninguna función expone las compras (duda en el PR); el `EXPLAIN (ANALYZE)` de las consultas nuevas en la rama (CA-9).
 - [x] T10. `db/verificacion/huella.sql` (CA-2) y `db/verificacion/comparar_con_audit_app.py` (CA-3, CA-4), con la comprobación de rama esperada y la sesión de solo lectura. **Cambio:** se agrega `db/verificacion/permisos_fuera_de_reportes.sql`.
 
 ## En Neon

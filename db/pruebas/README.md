@@ -49,8 +49,11 @@ La base se arma como en Neon: el dueño de las tablas (`audit_app_dueno`) **no e
 | `test_consultas_reglas.py` | 001-T9: porcentajes, inactivos, desempates, «qué se está acabando», orden de «para revisar» y búsqueda |
 | `test_consultas_datos.py` | 002-T6: las tres comprobaciones de `reporte/datos.py` (rol, solo lectura y versión) y la conexión |
 | `test_consultas_registros_tardios.py` | 002 CA-14: ventana de `registros_tardios` y que no cambia las cifras del día |
+| `test_reporte_pdf.py` | 002 CA-1 a CA-5, CA-8, CA-10, CA-12 y CA-14: el PDF diario de punta a punta, con Telegram simulado. Con `GUARDAR_MUESTRAS=1` guarda las 3 muestras de `reporte/muestras/` |
 
-El traductor de parámetros y la ventana de registros tardíos, que no necesitan base, se prueban en `reporte/pruebas/test_consultas.py`.
+El traductor de parámetros y la ventana de registros tardíos, que no necesitan base, se prueban en `reporte/pruebas/test_consultas.py`; los textos, el PDF, Telegram y `generar.py`, en el resto de `reporte/pruebas/`.
+
+El repositorio es público (002 spec R7): las pruebas del PDF comparan con `reporte/pruebas/ayudas_texto.py`, que al fallar no imprime el texto del PDF, cifras ni nombres. `PRUEBAS_MOSTRAR_TEXTO=1` lo muestra en el equipo propio.
 
 `reportes_base.py` tiene las rutas y los nombres comunes, `reportes_ayudas.py` inserta filas de prueba y `reportes_referencia.py` es la transcripción a Python de `MotorStockCosto` y `resumen_general()` de Audit App (commit `29762c2`).
 

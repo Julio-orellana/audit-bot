@@ -54,6 +54,7 @@ Cada mañana, cada dueño recibe en su chat privado de Telegram un PDF de **una 
 - **R4. Idempotencia.** Un reporte de una fecha y un tipo se envía una sola vez, salvo que se pida `forzar`.
 - **R5. Fallas.** Si no se puede generar o enviar, los dueños no reciben nada a medias. Julio recibe un mensaje de texto con el error, sin datos sensibles, y el flujo termina con error.
 - **R6. Registros técnicos.** Nunca muestran el token, la URL de la base ni los chats.
+- **R7. Repositorio público** (decisión del 29/11/2026). Cualquiera puede leer los registros de GitHub Actions y descargar sus artefactos. Por eso los registros tampoco muestran cifras del negocio, nombres de productos ni de personas, ni texto del PDF; solo pasos, la fecha, el tipo y si salió bien. El PDF nunca se sube como artefacto ni se guarda en el repositorio (salvo las muestras con datos inventados de `reporte/muestras/`).
 
 ## 7. Criterios de aceptación
 
@@ -70,6 +71,6 @@ Cada mañana, cada dueño recibe en su chat privado de Telegram un PDF de **una 
 | CA-9 | Una segunda ejecución para la misma fecha y tipo no vuelve a enviar, salvo con `forzar` | Prueba en Actions: dos ejecuciones manuales seguidas |
 | CA-10 | Con la base caída, la versión equivocada o un rol que no es el lector: los dueños no reciben nada, Julio recibe el aviso y el flujo termina con error | `pytest` y una prueba en Actions con un secreto de prueba |
 | CA-11 | El trabajo completo dura menos de 3 minutos y el PDF pesa menos de 200 KB | Duración del flujo y tamaño del archivo |
-| CA-12 | El registro del flujo no contiene el token, la URL de la base ni los chats | Búsqueda en el registro de una ejecución: 0 coincidencias |
+| CA-12 | El registro del flujo no contiene el token, la URL de la base, los chats, cifras en quetzales, nombres de productos ni de personas; el artefacto no contiene el PDF | Búsqueda en el registro de una ejecución: 0 coincidencias; lista de archivos del artefacto |
 | CA-13 | En las dos semanas de prueba, al menos 13 de 14 reportes llegan antes de las 7:30 a. m. | Hora del mensaje en Telegram |
 | CA-14 | Una venta con fecha del día D−1 registrada el día D a las 11:00 a. m. aparece en «Para revisar» del reporte del día D (con persona, monto y hora) y no en el de ningún otro día; no se suma a las cifras del día D | `pytest` con fecha y horas inyectadas |

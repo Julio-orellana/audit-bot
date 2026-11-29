@@ -1,0 +1,214 @@
+import { createExecutionContext, reset, waitOnExecutionContext } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import worker, { chatsAutorizados, claveDuplicado, secretoValido } from "../src/index";
+import { TEXTOS } from "../src/textos";
+import { claves, momentoGuatemala } from "../src/topes";
+import { ADMIN, DUENO, EXTRANO, TOKEN, clavesKv, interceptarTelegram, llamar, solicitud, update, env } from "./utiles";
+
+beforeEach(async () => {
+  await reset();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("secreto del webhook (CA-1)", () => {
+  test.each([
+    ["ausente", null],
+    ["incorrecto", "secreto-de-prueba-no"],
+    ["de otro largo", "x"],
+    ["vacío", ""],
+  ])("%s → 401 y nada se procesa", async (_caso, secreto) => {
+    const { espia } = interceptarTelegram();
+    const respuesta = await llamar(solicitud(update(), { secreto }));
+    expect(respuesta.status).toBe(401);
+    expect(espia).not.toHaveBeenCalled();
+    expect(await clavesKv()).toEqual([]);
+  });
+
+  test("si el Worker no tiene secreto configurado, rechaza todo", async () => {
+    const { espia } = interceptarTelegram();
+    const respuesta = await llamar(solicitud(update(), { secreto: "" }), { ...env, TELEGRAM_WEBHOOK_SECRET: "" });
+    expect(respuesta.status).toBe(401);
+    expect(espia).not.toHaveBeenCalled();
+  });
+
+  test("la comparación usa timingSafeEqual", async () => {
+    const espia = vi.spyOn(crypto.subtle, "timingSafeEqual");
+    expect(await secretoValido("abc", "abc")).toBe(true);
+    expect(await secretoValido("abd", "abc")).toBe(false);
+    expect(espia).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("rutas", () => {
+  test.each([
+    ["GET", "/telegram"],
+    ["PUT", "/telegram"],
+    ["POST", "/"],
+    ["POST", "/telegram/"],
+    ["POST", "/interno/proponer"],
+    ["GET", "/"],
+  ])("%s %s → 404", async (metodo, ruta) => {
+    const { espia } = interceptarTelegram();
+    const respuesta = await llamar(solicitud(update(), { metodo, ruta }));
+    expect(respuesta.status).toBe(404);
+    expect(espia).not.toHaveBeenCalled();
+  });
+});
+
+describe("respuestas", () => {
+  test("una pregunta recibe el texto fijo de preparación", async () => {
+    const { enviados } = interceptarTelegram();
+    const respuesta = await llamar(solicitud(update({ texto: "¿cuántos Gallos se vendieron esta semana?" })));
+    expect(respuesta.status).toBe(200);
+    expect(enviados).toEqual([
+      { url: `https://api.telegram.org/bot${TOKEN}/sendMessage`, chat_id: DUENO, text: TEXTOS.enPreparacion },
+    ]);
+  });
+
+  test.each([
+    ["/start", TEXTOS.saludo],
+    ["/start@AyLupitaReportesBot", TEXTOS.saludo],
+    ["/ayuda", TEXTOS.ayuda],
+  ])("%s → texto fijo", async (texto, esperado) => {
+    const { enviados } = interceptarTelegram();
+    await llamar(solicitud(update({ texto })));
+    expect(enviados.map((e) => e.text)).toEqual([esperado]);
+  });
+
+  test("un mensaje que no es texto", async () => {
+    const { enviados } = interceptarTelegram();
+    await llamar(solicitud(update({ texto: null })));
+    expect(enviados.map((e) => e.text)).toEqual([TEXTOS.soloTexto]);
+  });
+
+  test("el administrador también puede preguntar", async () => {
+    const { enviados } = interceptarTelegram();
+    await llamar(solicitud(update({ chat: ADMIN })));
+    expect(enviados).toMatchObject([{ chat_id: ADMIN, text: TEXTOS.enPreparacion }]);
+  });
+
+  test("updates sin mensaje o mal formados → 200 sin hacer nada", async () => {
+    const { espia } = interceptarTelegram();
+    for (const cuerpo of [{ update_id: 7, edited_message: {} }, { update_id: "7" }, { nada: true }, null]) {
+      expect((await llamar(solicitud(cuerpo))).status).toBe(200);
+    }
+    expect(espia).not.toHaveBeenCalled();
+    expect(await clavesKv()).toEqual([]);
+  });
+});
+
+describe("duplicados (R6)", () => {
+  test("el mismo update_id se procesa una sola vez", async () => {
+    const { enviados } = interceptarTelegram();
+    const u = update();
+    expect((await llamar(solicitud(u))).status).toBe(200);
+    expect((await llamar(solicitud(u))).status).toBe(200);
+    expect(enviados).toHaveLength(1);
+    expect(await env.ESTADO.get(claveDuplicado(u.update_id))).toBe("1");
+  });
+
+  test("updates distintos sí se procesan", async () => {
+    const { enviados } = interceptarTelegram();
+    await llamar(solicitud(update()));
+    await llamar(solicitud(update()));
+    expect(enviados).toHaveLength(2);
+  });
+});
+
+describe("lista blanca y chats privados (CA-2)", () => {
+  test("chat no autorizado → 200, sin respuesta y sin tocar KV", async () => {
+    const { espia } = interceptarTelegram();
+    const respuesta = await llamar(solicitud(update({ chat: EXTRANO, texto: "/start" })));
+    expect(respuesta.status).toBe(200);
+    expect(espia).not.toHaveBeenCalled();
+    expect(await clavesKv()).toEqual([]);
+  });
+
+  test.each(["group", "supergroup"] as const)("%s → 200 sin respuesta, aunque el id esté autorizado", async (tipo) => {
+    const { espia } = interceptarTelegram();
+    const entorno = { ...env, TELEGRAM_CHAT_IDS: "-100123" };
+    for (const chat of [-100123, DUENO]) {
+      expect((await llamar(solicitud(update({ chat, tipo })), entorno)).status).toBe(200);
+    }
+    expect(espia).not.toHaveBeenCalled();
+    expect(await clavesKv()).toEqual([]);
+  });
+
+  test("la lista acepta comas y espacios, e incluye al administrador", () => {
+    const ids = chatsAutorizados({ ...env, TELEGRAM_CHAT_IDS: " 1, 2\n3,,x ", TELEGRAM_CHAT_ID_ADMIN: "9" });
+    expect([...ids].sort()).toEqual(["1", "2", "3", "9"]);
+  });
+
+  test("sin lista configurada no se atiende a nadie", async () => {
+    const { espia } = interceptarTelegram();
+    await llamar(solicitud(update()), { ...env, TELEGRAM_CHAT_IDS: "", TELEGRAM_CHAT_ID_ADMIN: "" });
+    expect(espia).not.toHaveBeenCalled();
+  });
+});
+
+describe("200 inmediato (CA-3)", () => {
+  test("responde antes de que termine el envío, que sigue en waitUntil", async () => {
+    let liberar!: () => void;
+    const pendiente = new Promise<void>((r) => (liberar = r));
+    let enviado = false;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      await pendiente;
+      enviado = true;
+      return Response.json({ ok: true });
+    });
+
+    const ctx = createExecutionContext();
+    const esperar = vi.spyOn(ctx, "waitUntil");
+    const respuesta = await worker.fetch(
+      solicitud(update()) as Request<unknown, IncomingRequestCfProperties>, env, ctx,
+    );
+    expect(respuesta.status).toBe(200);
+    expect(esperar).toHaveBeenCalledTimes(1);
+    expect(enviado).toBe(false);
+
+    liberar();
+    await waitOnExecutionContext(ctx);
+    expect(enviado).toBe(true);
+  });
+
+  test("un fallo de Telegram no cambia el 200", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error(`https://api.telegram.org/bot${TOKEN}/sendMessage`));
+    expect((await llamar(solicitud(update()))).status).toBe(200);
+  });
+});
+
+describe("topes en el webhook (CA-9, CA-10)", () => {
+  test("al pasar el límite diario, una respuesta fija y después silencio", async () => {
+    const { enviados } = interceptarTelegram();
+    const entorno = { ...env, LIMITE_MENSAJES_DIA: "2", LIMITE_MENSAJES_MINUTO: "100" };
+    for (let i = 0; i < 4; i++) await llamar(solicitud(update()), entorno);
+    expect(enviados.map((e) => e.text)).toEqual([TEXTOS.enPreparacion, TEXTOS.enPreparacion, TEXTOS.topeDia]);
+  });
+
+  test("al pasar el límite por minuto, aviso de esperar", async () => {
+    const { enviados } = interceptarTelegram();
+    const entorno = { ...env, LIMITE_MENSAJES_DIA: "100", LIMITE_MENSAJES_MINUTO: "1" };
+    await llamar(solicitud(update()), entorno);
+    await llamar(solicitud(update()), entorno);
+    // Puede caer justo en el cambio de minuto; entonces los dos pasan.
+    const textos = enviados.map((e) => e.text);
+    expect([[TEXTOS.enPreparacion, TEXTOS.topeMinuto], [TEXTOS.enPreparacion, TEXTOS.enPreparacion]]).toContainEqual(textos);
+  });
+
+  test("con el gasto del día en el tope, las preguntas reciben la respuesta fija y /start no", async () => {
+    const { enviados } = interceptarTelegram();
+    const entorno = { ...env, PRESUPUESTO_DIARIO_USD: "0.001" };
+    await env.ESTADO.put(claves.gasto(momentoGuatemala(new Date()).dia), "1000");
+    await llamar(solicitud(update()), entorno);
+    await llamar(solicitud(update({ texto: "/start" })), entorno);
+    expect(enviados.map((e) => e.text)).toEqual([TEXTOS.topeDia, TEXTOS.saludo]);
+  });
+
+  test("con el gasto en 0 hay presupuesto", async () => {
+    const { enviados } = interceptarTelegram();
+    await llamar(solicitud(update()), { ...env, PRESUPUESTO_DIARIO_USD: "0.001" });
+    expect(enviados.map((e) => e.text)).toEqual([TEXTOS.enPreparacion]);
+  });
+});

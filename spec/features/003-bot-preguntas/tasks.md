@@ -13,14 +13,14 @@ Marca `[x]` al terminar. Entre paréntesis, el criterio que cubre cada tarea.
 - [ ] T4. `fechas.ts` con los vectores compartidos `pruebas/fechas.json` (CA-7).
 - [ ] T5. `consultas.ts`: carga de los `.sql` y traductor de parámetros, con pruebas.
 - [ ] T6. Las 6 herramientas con esquemas estrictos y límite de 20 filas.
-- [ ] T7. `index.ts`: secreto, duplicados, autorización, 200 inmediato (CA-1, CA-2, CA-3).
-- [ ] T8. `topes.ts` con KV: gasto diario y mensajes por chat (CA-9, CA-10).
+- [x] T7. `index.ts`: secreto, duplicados, autorización, 200 inmediato (CA-1, CA-2, CA-3).
+- [x] T8. `topes.ts` con KV: gasto diario y mensajes por chat (CA-9, CA-10). La suma del costo real se conecta en T9 (`sumarGasto`); hasta entonces el gasto queda en 0.
 - [ ] T9. `openai.ts`: Responses API, `store: false`, máximo 3 rondas, tiempos límite y presupuesto de 25 s.
 - [ ] T10. `guarda_cifras.ts` (CA-5).
 - [ ] T11. `textos.ts`: instrucciones y respuestas fijas; pedidos de escritura (CA-6).
 - [ ] T12. Seguimiento con `ultima:<chat>` (CA-15).
-- [ ] T13. `registro.ts` y prueba de que no hay texto en los registros (CA-11).
-- [ ] T14. Partir mensajes largos (CA-14).
+- [x] T13. `registro.ts` y prueba de que no hay texto en los registros (CA-11).
+- [x] T14. Partir mensajes largos (CA-14).
 
 ## Configuración y prueba
 

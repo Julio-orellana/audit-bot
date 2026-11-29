@@ -36,8 +36,10 @@ PALABRAS_PROHIBIDAS = (
     "snapshot", "sku", "teorico", "derivado", "factor",
 )
 
-# Mientras no exista el bot, «y N más» remite a Audit App (plan §4).
-DONDE_VER_MAS = "véalos en Audit App, sección Correcciones"
+# Mientras no exista el bot, «y N más» remite a Audit App (plan §4). Sin
+# nombrar una sección: los faltantes y los registros atrasados no están en
+# «Correcciones» (revisión de Julio a las muestras, 29/11/2026).
+DONDE_VER_MAS = "véalos en Audit App"
 
 GASTOS_NO_INCLUIDOS = "No incluye sueldos, alquiler, luz ni otros gastos del negocio."
 AL_COSTO = "Se cuenta a lo que le costó el producto, no al precio de venta."
@@ -507,13 +509,16 @@ def _comparacion(comparado: Mapping, dia: date) -> tuple[str, str]:
     productos = comparado["productos_vendidos"]
     texto = f"{entero(productos)} {plural(productos, 'producto', 'productos')}"
     pasado = f"el {DIAS[dia.weekday()]} pasado"
+    if comparado["vendio_ant"] == 0:
+        # «Q575 más que…» contra Q0 no dice nada (revisión de Julio, 29/11/2026).
+        return f"{texto} · {pasado[0].upper()}{pasado[1:]} no hubo ventas registradas", "gris"
     dif = comparado["vendio_dif"]
     centavos = con_centavos(comparado["vendio"], dif)
     if dif == 0:
         return f"{texto} · igual que {pasado}", "gris"
     cuanto = dinero(abs(dif), centavos)
     texto += f" · {cuanto} {'más' if dif > 0 else 'menos'} que {pasado}"
-    if comparado["vendio_pct"] is not None:  # nulo si ese día vendió Q0 (spec §3.3)
+    if comparado["vendio_pct"] is not None:  # nulo solo si ese día vendió Q0, que ya salió arriba
         texto += f" ({porcentaje(comparado['vendio_pct'])})"
     return texto, ("verde" if dif > 0 else "rojo")
 

@@ -258,8 +258,9 @@ def test_armar_el_dia_de_referencia():
     afirmar_igual((k.ganancia, k.perdida, k.vendio), ("Q146", "Q120", "Q575"), "cifras de las tarjetas")
     afirmar_igual([r.valor for r in k.calculo], ["Q575", f"{MENOS} Q309", f"{MENOS} Q120"], "cuenta")
     afirmar_igual(k.ganancia_renglon.valor, "Q146", "ganancia de la cuenta")
-    afirmar_igual(k.productos_y_comparacion, "17 productos · Q575 más que el miércoles pasado",
-                  "comparación sin porcentaje: la semana pasada vendió Q0")
+    afirmar_igual(k.productos_y_comparacion, "17 productos · El miércoles pasado no hubo ventas registradas",
+                  "la semana pasada vendió Q0: sin «QX más que…» ni porcentaje")
+    afirmar_igual(k.tono_comparacion, "gris", "sin ventas la semana pasada no es ni bueno ni malo")
     afirmar_igual(k.leyenda, "Miércoles 18: ganancia Q146 · pérdida Q120 · 4 cosas para revisar", "leyenda")
     afirmar(k.sin_ventas is None and not k.ganancia_negativa, "día normal")
     afirmar_igual(textos.nombre_archivo(D), "reporte-2026-11-18.pdf", "nombre del archivo")
@@ -268,7 +269,8 @@ def test_armar_el_dia_de_referencia():
 def test_no_recalcula_nada_aunque_las_cifras_no_cuadren():
     """R1: si SQL dijera una ganancia que no cuadra, el PDF la muestra tal cual."""
     leido = dp.referencia()
-    leido["comparado"] = dp.comparado("100.00", "10.00", "10.00", "5.00", vendio_dif="7.00", vendio_pct=3)
+    leido["comparado"] = dp.comparado("100.00", "10.00", "10.00", "5.00", vendio_ant="50.00", vendio_dif="7.00",
+                                     vendio_pct=3)
     k = textos.armar_diario(leido, D)
     afirmar_igual((k.ganancia, k.vendio), ("Q5", "Q100"), "cifras tal como llegan")
     afirmar(" Q7 más " in k.productos_y_comparacion and "(+3%)" in k.productos_y_comparacion,

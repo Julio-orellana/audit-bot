@@ -85,8 +85,10 @@ def test_para_revisar_muestra_5_y_dice_cuantos_faltan():
     afirmar(d.revisar == 5, "«Para revisar» muestra 5")
     afirmar_contiene(texto_pdf(pdf.dibujar(k)), {
         "título con el total": "Para revisar (12)",
-        "y N más": f"Y 7 más: {textos.DONDE_VER_MAS}.",
+        "y N más": "Y 7 más: véalos en Audit App.",
     })
+    afirmar("Correcciones" not in texto_pdf(pdf.dibujar(k)),
+            "no remite a «Correcciones»: los faltantes y los registros atrasados no están ahí")
 
 
 def test_se_recorta_primero_lo_mas_vendido_y_al_final_para_revisar():

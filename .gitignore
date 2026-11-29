@@ -35,3 +35,7 @@ plan-v1.1.md
 !referencias/*.pdf
 !reporte/muestras/*.pdf
 reporte/enviados/
+
+# Plantilla de Canva que eligió Julio para el diseño del PDF (002, 29/11/2026):
+# solo referencia de estilo local; no se publica ni se copian sus recursos.
+referencias/plantilla-canva.png

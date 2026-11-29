@@ -9,7 +9,9 @@ reporte/
   datos.py          # abre la conexión, hace las verificaciones de R3 y ejecuta db/consultas/*.sql
   consultas.py      # traductor de parámetros :nombre → %(nombre)s
   textos.py         # todas las frases, nombres de días y meses, formato de dinero y horas
-  pdf.py            # dibujo con reportlab, basado en referencias/generar_muestra.py
+  periodos.py       # qué reportes tocan y el período de cada tipo (diario, semanal, mensual)
+  pdf.py            # dibujo con reportlab: A4, 4 páginas (diseño del 29/11/2026)
+  fuentes/          # Montserrat Light, Regular y SemiBold, con su licencia OFL
   telegram.py       # sendDocument y sendMessage, con reintentos
   pruebas/
 .github/workflows/reporte-diario.yml
@@ -21,17 +23,29 @@ Dependencias fijadas en `reporte/requirements.txt`: `psycopg[binary]`, `reportla
 
 - Una conexión por ejecución: `SET TRANSACTION READ ONLY`, `statement_timeout = 15s`. Hasta 3 intentos de conexión con espera creciente, porque el cómputo de Neon puede estar dormido.
 - Verificaciones antes de leer (R3): `current_user = $REPORTES_ROL`, `current_setting('transaction_read_only') = 'on'` y versión mayor de `reportes.info`.
-- Consultas por tipo de reporte:
-  - **Diario:** `resumen_comparado` (el día contra el mismo día de la semana anterior), `ventas_por_producto` (límite 5), `perdidas`, `confirmadas_despues` (si D3 = A), `para_revisar`, `registros_tardios`, `corte`.
+- Consultas por tipo de reporte (las mismas para los tres; cambia el período):
+  - `resumen_comparado`: el día contra el mismo día de la semana anterior; la semana contra la anterior; el mes contra el anterior.
+  - `resumen_por_dia`: los últimos 7 días (diario) o los días del período (semanal y mensual), para el gráfico y para el mejor y el peor día.
+  - `ventas_por_producto`: `:orden` = `mas` con límite 10 y `menos` con límite 5.
+  - `categorias` y luego `ventas_por_categoria` con todas sus categorías y sin límite, para la dona (se toma `categoria_importe` de cada una).
+  - `existencias`: `:orden` = `menos`, límite 10, sin filtros.
+  - `perdidas`, `confirmadas_despues` (D3 = A, con el período como ventana de confirmación), `para_revisar`, `registros_tardios` y `corte`.
   - **Ventana de `registros_tardios`** para el reporte del día D: `:antes_de` = D, `:desde_registro` = D a las 6:45 a. m. y `:hasta_registro` = D+1 a las 6:45 a. m. (Guatemala). Las ventanas de días seguidos no se traslapan, así que cada registro atrasado sale en un solo reporte. Las 6:45 es un poco antes del primer horario de envío (6:47); si ese envío falla y sale el de las 7:27, un registro hecho entre las 6:45 y las 7:27 puede aparecer en los dos reportes. Se acepta.
-  - **Semanal y mensual:** `resumen_comparado` contra el período anterior, más `resumen_por_dia` para el mejor y el peor día.
+  - **Semanal y mensual:** la misma ventana, con `:antes_de` = primer día del período y `:hasta_registro` = el día siguiente al último, a las 6:45 a. m.
+- **Período de cada tipo** (`periodos.py`): `--fecha` es el último día que entra. Semanal: la última semana lunes–domingo **completa** hasta esa fecha (con el domingo, esa misma semana). Mensual: el último mes completo (con el último día del mes, ese mismo mes). El mejor y el peor día los elige Python entre las filas de `resumen_por_dia` (el de más y el de menos `vendio`; el peor, entre los días con ventas): elige una fila, no calcula cifras.
 - La diferencia y el porcentaje llegan calculados desde SQL; Python solo les da formato.
 
 ## 3. PDF
 
-- Se parte de `referencias/generar_muestra.py`: tamaño 400 × 832 pt, mismos colores, márgenes y bloques. Las fuentes estándar (Helvetica) bastan. Se comprobó que en la muestra el «−» sale bien porque reportlab lo toma de la fuente Symbol.
-- Cada bloque recibe la `y` actual y devuelve la nueva. Si la siguiente sección no cabe sobre el margen inferior, se recorta («y N más») en lugar de salirse de la página (CA-2).
-- Prioridad cuando falta espacio: tarjetas → cálculo → Para revisar → lo que se perdió → lo más vendido. «Para revisar» es lo último que se recorta, porque es lo que más pesa en la venta.
+- **Diseño del 29/11/2026** (spec §3): A4 vertical (`reportlab.lib.pagesizes.A4`), márgenes de 40 pt, 4 páginas, Montserrat incrustada como subconjunto (reportlab lo hace solo con `TTFont`). El «−» (U+2212), las tildes, la «ñ» y las comillas «» están en las tres variantes de Montserrat; lo comprueba una prueba.
+- **Dibujo propio con el `canvas`**, no platypus: cada página tiene un lugar fijo y no se pasa contenido de una a otra, así que basta medir antes de dibujar. Cada bloque recibe la `y` y devuelve la nueva. Un `_Lienzo` sin canvas mide sin pintar y anota la caja de todo lo dibujado por página.
+- **Qué cabe:**
+  - Página 1: tarjetas, franja de la cuenta, «Lo más importante» y pie van primero; el gráfico toma el alto que queda (como mínimo 110 pt).
+  - Página 2: 10 + 5 filas y la dona caben siempre; un nombre largo se parte en dos líneas y, si aun así no cabe, se corta con «…».
+  - Página 3: «Se está acabando» (10 filas) y después todas las pérdidas que quepan, con «Y N más: véalos en Audit App».
+  - Página 4: hasta 25 frases, las que quepan; el resto se cuenta en «Y N más: véalos en Audit App».
+- Las líneas onduladas son curvas de Bézier calculadas en `pdf.py` (sin imágenes) y quedan fuera de la zona de texto.
+- `pdf.dibujar(contenido)` devuelve los bytes del PDF: mismo contenido → mismos bytes (`invariant=1`).
 
 ## 4. Frases de «Para revisar» (`textos.py`)
 
@@ -71,7 +85,7 @@ permissions: { contents: read, actions: read }
 ```
 
 - **Por qué dos horarios:** GitHub advierte que los flujos programados pueden atrasarse cuando hay mucha carga, sobre todo al inicio de cada hora, y que algunos pueden no ejecutarse nunca. El segundo horario solo envía si el primero no lo hizo.
-- **Idempotencia sin base de datos:** al terminar bien se sube un artefacto `enviado-<tipo>-<fecha>` (`enviado-<tipo>-<fecha>-julio` en los envíos con `destino=julio`, para que una prueba no bloquee el de los dueños; retención 7 días) que contiene **solo** un archivo de texto con la fecha, el tipo y la hora de envío: el repositorio es público y cualquiera puede descargar los artefactos (spec R7). Antes de generar, el flujo busca ese artefacto con `gh api .../actions/artifacts?name=...`; si existe y no hay `forzar`, termina sin enviar.
+- **Idempotencia sin base de datos:** al terminar bien se sube un artefacto `enviado-<tipo>-<clave>` por cada reporte enviado (clave: la fecha del diario, la del lunes del semanal o `AAAA-MM` del mensual) (`enviado-<tipo>-<fecha>-julio` en los envíos con `destino=julio`, para que una prueba no bloquee el de los dueños; retención 7 días) que contiene **solo** un archivo de texto con la fecha, el tipo y la hora de envío: el repositorio es público y cualquiera puede descargar los artefactos (spec R7). Antes de generar, el flujo busca el artefacto de cada tipo que toca con la API de GitHub (`reporte/idempotencia.py`) y solo genera los que faltan; si están todos y no hay `forzar`, termina sin enviar. Un lunes en que salió el diario y falló el semanal, se guarda la marca del diario y el horario de las 7:27 envía solo el semanal.
 - `timeout-minutes: 10`; Python 3.12; secretos solo como variables de entorno del paso que los usa.
 - **Repositorio público** (desde el 29/11/2026, spec R7). En los repositorios públicos GitHub desactiva los flujos programados tras 60 días sin actividad: se acepta por ahora, y en el sprint 3 un Cron Trigger de Cloudflare lanzará el flujo (decisión del 29/11/2026).
 - **Si el atraso persiste en la prueba (CA-13):** pasar a un Cron Trigger de Cloudflare (puntual) que llame a `workflow_dispatch`. Necesita un token de GitHub con permiso solo de Actions en este repositorio.

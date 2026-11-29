@@ -1,7 +1,8 @@
 import {
-  columnas, ErrorHerramienta, ids, idsDeCategorias, limite, MAX_FILAS, type Contexto, type Definicion, type Fila,
+  columnas, conAjustes, ids, idsDeCategorias, limite, MAX_FILAS,
+  type Ajuste, type Contexto, type Definicion, type Fila,
 } from "./comun";
-import { ESQUEMA_PERIODO, resolver, type PeriodoModelo, type PeriodoResuelto } from "./periodo";
+import { ajustesDePeriodo, ESQUEMA_PERIODO, resolver, type PeriodoModelo, type PeriodoResuelto } from "./periodo";
 
 export const definicion = {
   name: "ventas",
@@ -32,7 +33,7 @@ export const definicion = {
       },
       limite: {
         anyOf: [{ type: "integer" }, { type: "null" }],
-        description: "Cuántos productos devolver. null = 5.",
+        description: "Cuántos productos devolver. null = 20 con `categorias` y 5 sin productos ni categorías.",
       },
     },
   },
@@ -132,25 +133,44 @@ async function ranking(orden: "mas" | "menos", cuantos: number, periodo: Periodo
   };
 }
 
-export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
+/**
+ * Deja en `null` lo que no aplica al modo de la llamada y lo anota. Con `producto_ids`
+ * (lo más preciso) no aplican `categorias`, `orden` ni `limite`; con `categorias` no
+ * aplica `orden`. Lo ignorado no se valida.
+ */
+function ajustar(argumentos: Argumentos) {
   const producto_ids = ids(argumentos.producto_ids, 20);
-  const conCategorias = argumentos.categorias !== null && argumentos.categorias.length > 0;
-  if (producto_ids && conCategorias) throw new ErrorHerramienta("productos_y_categorias");
-  if ((producto_ids || conCategorias) && argumentos.orden !== null) {
-    throw new ErrorHerramienta("orden_no_aplica", { campo: "orden" });
+  let categorias = argumentos.categorias?.length ? argumentos.categorias : null;
+  let { orden, limite: cuantos } = argumentos;
+  const ajustes: Ajuste[] = [];
+  const ignorar = (parametro: string, motivo: Ajuste["motivo"]) => ajustes.push({ parametro, motivo });
+  if (producto_ids) {
+    if (categorias !== null) ignorar("categorias", "no_aplica_con_producto_ids");
+    if (orden !== null) ignorar("orden", "no_aplica_con_producto_ids");
+    if (cuantos !== null) ignorar("limite", "no_aplica_con_producto_ids");
+    categorias = orden = cuantos = null;
+  } else if (categorias !== null && orden !== null) {
+    ignorar("orden", "no_aplica_con_categorias");
+    orden = null;
   }
-  if (producto_ids && argumentos.limite !== null) throw new ErrorHerramienta("limite_no_aplica", { campo: "limite" });
-  const cuantos = limite(argumentos.limite, conCategorias ? MAX_FILAS : 5);
+  ajustes.push(...ajustesDePeriodo(argumentos.periodo));
+  return { producto_ids, categorias, orden, limite: cuantos, ajustes };
+}
+
+export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
+  const { producto_ids, ajustes, ...resto } = ajustar(argumentos);
+  // Por categoría, `null` son las 20 filas; en el ranking, 5 (CONTRATO §4.3).
+  const cuantos = limite(resto.limite, resto.categorias ? MAX_FILAS : 5);
   const periodo_resuelto = resolver(argumentos.periodo, contexto.ahora);
 
-  const categorias = conCategorias ? await idsDeCategorias(argumentos.categorias, contexto) : null;
+  const categorias = await idsDeCategorias(resto.categorias, contexto);
   const [detalle, datos_hasta] = await Promise.all([
     producto_ids
       ? porProductoBase(producto_ids, periodo_resuelto, contexto)
       : categorias
         ? porCategoria(categorias, cuantos, periodo_resuelto, contexto)
-        : ranking(argumentos.orden ?? "mas", cuantos, periodo_resuelto, contexto),
+        : ranking(resto.orden ?? "mas", cuantos, periodo_resuelto, contexto),
     contexto.datosHasta(),
   ]);
-  return { periodo_resuelto, ...detalle, datos_hasta };
+  return conAjustes({ periodo_resuelto, ...detalle, datos_hasta }, ajustes);
 }

@@ -5,8 +5,61 @@
 // métricas de banco-preguntas.md §8. No toca la base ni la red: las herramientas se simulan
 // con `catalogo.json`, que es sintético. El informe no lleva datos del negocio.
 
-import { buscarProductoOCategoria, normalizar } from "../src/sinonimos.ts";
-import { completarPeriodo, resolverContrato, type PeriodoContrato, type PeriodoEsperado } from "./periodo.ts";
+import {
+  esCoincidenciaDirecta, intercalar, sinonimosPara, textoDeBusqueda, type SinonimoUsado,
+} from "../src/herramientas/busqueda.ts";
+import { ErrorHerramienta } from "../src/herramientas/errores.ts";
+import { resolver, type PeriodoModelo } from "../src/herramientas/periodo.ts";
+import type { ResultadoPeriodo } from "../src/fechas.ts";
+import { normalizar } from "../src/normalizar.ts";
+
+// ---------------------------------------------------------------------------
+// `periodo` (CONTRATO §4.2): la traducción a fechas es la de las herramientas
+// ---------------------------------------------------------------------------
+
+/** El objeto completo de CONTRATO §4.2: todas las propiedades, con `null` donde no aplican. */
+export type PeriodoContrato = NonNullable<PeriodoModelo>;
+type FechaContrato = NonNullable<PeriodoContrato["desde"]>;
+
+/** Lo que se escribe en el banco: solo lo que importa; el resto es `null`. */
+export type PeriodoEsperado = { tipo: PeriodoContrato["tipo"] } & Partial<Omit<PeriodoContrato, "tipo">>;
+
+function esObjeto(valor: unknown): valor is Record<string, unknown> {
+  return typeof valor === "object" && valor !== null && !Array.isArray(valor);
+}
+
+function fecha(valor: unknown): FechaContrato | null {
+  if (!esObjeto(valor)) return null;
+  return {
+    dia: valor.dia as number,
+    mes: (valor.mes as number | null | undefined) ?? null,
+    anio: (valor.anio as number | null | undefined) ?? null,
+  };
+}
+
+/** Completa con `null` lo que falta, como exige el modo estricto. `null` queda `null`. */
+export function completarPeriodo(periodo: unknown): PeriodoContrato | null {
+  if (!esObjeto(periodo)) return null;
+  return {
+    tipo: periodo.tipo as PeriodoContrato["tipo"],
+    n: (periodo.n as number | null | undefined) ?? null,
+    dia_semana: (periodo.dia_semana as PeriodoContrato["dia_semana"] | undefined) ?? null,
+    mes: (periodo.mes as number | null | undefined) ?? null,
+    anio: (periodo.anio as number | null | undefined) ?? null,
+    desde: fecha(periodo.desde),
+    hasta: fecha(periodo.hasta),
+  };
+}
+
+/** Resuelve como las herramientas; un error sale como `{ error }` en vez de excepción. */
+export function resolverContrato(periodo: PeriodoContrato | null, ahora: Date): ResultadoPeriodo | { error: string } {
+  try {
+    return resolver(periodo, ahora);
+  } catch (error) {
+    if (error instanceof ErrorHerramienta) return { error: error.codigo };
+    throw error;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Tipos del banco
@@ -139,61 +192,55 @@ export function idsDe(catalogo: Catalogo, claves: readonly string[]): number[] {
   });
 }
 
-/** CONTRATO §1.3 y plan §4: normaliza y quita la «s» final de los plurales simples. */
-export function normalizarBusqueda(texto: string): string {
-  return normalizar(texto)
-    .split(" ")
-    .map(palabra => (palabra.length > 3 && palabra.endsWith("s") ? palabra.slice(0, -1) : palabra))
-    .join(" ");
-}
-
 const NIVELES = ["exacta", "prefijo", "palabra", "contiene"] as const;
 
-/** Simula `buscar_productos.sql` (CONTRATO §3.13) sobre el catálogo sintético. */
-export function buscarEnCatalogo(catalogo: Catalogo, texto: string): { productos: Record<string, unknown>[] } {
-  const buscado = normalizarBusqueda(texto);
-  const palabrasBuscadas = buscado.split(" ").filter(Boolean);
-  const coincidencias = (textoBuscado: string[]) =>
-    catalogo.productos
+/**
+ * Simula `buscar_productos` sobre el catálogo sintético: la búsqueda imita a
+ * `buscar_productos.sql` (CONTRATO §3.13), y cuándo y cómo se aplican los sinónimos lo
+ * deciden las mismas funciones que usa la herramienta.
+ */
+export function buscarEnCatalogo(
+  catalogo: Catalogo,
+  texto: string,
+): { productos: Record<string, unknown>[]; sinonimos?: SinonimoUsado[] } {
+  const coincidencias = (buscado: string) => {
+    const palabrasBuscadas = buscado.split(" ").filter(Boolean);
+    if (palabrasBuscadas.length === 0) return [];
+    return catalogo.productos
       .map(producto => {
         const nombre = normalizar(producto.nombre);
         const palabrasNombre = nombre.split(" ");
-        if (!textoBuscado.every(palabra => nombre.includes(palabra))) return null;
-        const completo = textoBuscado.join(" ");
+        if (!palabrasBuscadas.every(palabra => nombre.includes(palabra))) return null;
         const nivel =
-          nombre === completo ? 0
-          : nombre.startsWith(completo) ? 1
-          : textoBuscado.every(palabra => palabrasNombre.includes(palabra)) ? 2
+          nombre === buscado ? 0
+          : nombre.startsWith(buscado) ? 1
+          : palabrasBuscadas.every(palabra => palabrasNombre.includes(palabra)) ? 2
           : 3;
         return { producto, nivel };
       })
-      .filter((fila): fila is { producto: ProductoCatalogo; nivel: number } => fila !== null);
+      .filter((fila): fila is { producto: ProductoCatalogo; nivel: number } => fila !== null)
+      .sort((a, b) => a.nivel - b.nivel || a.producto.nombre.localeCompare(b.producto.nombre) || a.producto.id - b.producto.id);
+  };
 
-  let filas = palabrasBuscadas.length > 0 ? coincidencias(palabrasBuscadas) : [];
-  if (filas.length === 0 && palabrasBuscadas.length > 0) {
-    // El diccionario traduce el habla del bar antes de buscar (banco-preguntas.md §1).
-    const traducidos = buscarProductoOCategoria(texto).flatMap(c => c.entrada.productos ?? []);
-    filas = traducidos.flatMap(nombre => coincidencias(nombre.split(" ")));
-  }
-  filas.sort((a, b) => a.nivel - b.nivel || a.producto.nombre.localeCompare(b.producto.nombre) || a.producto.id - b.producto.id);
-  const vistos = new Set<number>();
-  const productos = filas
-    .filter(({ producto }) => (vistos.has(producto.id) ? false : (vistos.add(producto.id), true)))
-    .slice(0, 10)
-    .map(({ producto, nivel }) => {
-      const base = producto.base ? catalogo.porClave.get(producto.base)! : producto;
-      return {
-        producto_id: producto.id,
-        nombre: producto.nombre,
-        categoria: producto.categoria,
-        activo: true,
-        es_derivado: producto.base !== null,
-        producto_base_id: base.id,
-        producto_base: base.nombre,
-        coincidencia: NIVELES[nivel],
-      };
-    });
-  return { productos };
+  const buscado = textoDeBusqueda(texto);
+  const encontradas = coincidencias(buscado);
+  const directa = encontradas.some(f => esCoincidenciaDirecta(buscado, f.producto.nombre));
+  const sinonimos = directa ? [] : sinonimosPara(texto, buscado);
+  const listas = sinonimos.length ? sinonimos.flatMap(s => s.busquedas).map(coincidencias) : [encontradas];
+  const productos = intercalar(listas, fila => fila.producto.id).map(({ producto, nivel }) => {
+    const base = producto.base ? catalogo.porClave.get(producto.base)! : producto;
+    return {
+      producto_id: producto.id,
+      nombre: producto.nombre,
+      categoria: producto.categoria,
+      activo: true,
+      es_derivado: producto.base !== null,
+      producto_base_id: base.id,
+      producto_base: base.nombre,
+      coincidencia: NIVELES[nivel],
+    };
+  });
+  return { productos, ...(sinonimos.length ? { sinonimos } : {}) };
 }
 
 function resultadoSimulado(catalogo: Catalogo, llamada: LlamadaHerramienta): unknown {
@@ -254,11 +301,13 @@ function mismoConjunto<T>(a: readonly T[], b: readonly T[]): boolean {
 /** Aplica los valores por omisión documentados en CONTRATO §4.3 antes de comparar. */
 function conDefectos(nombre: NombreHerramienta, argumentos: Record<string, unknown>): Record<string, unknown> {
   const salida = { ...argumentos };
-  const sinObjetivo = comoLista(salida.producto_ids).length === 0 && comoLista(salida.categorias).length === 0;
-  if (nombre === "ventas" && sinObjetivo) {
+  const sinProductos = comoLista(salida.producto_ids).length === 0;
+  const sinCategorias = comoLista(salida.categorias).length === 0;
+  if (nombre === "ventas" && sinProductos && sinCategorias) {
     salida.orden ??= "mas";
     salida.limite ??= 5;
   }
+  if (nombre === "ventas" && sinProductos && !sinCategorias) salida.limite ??= 20;
   if (nombre === "existencias" && salida.orden != null) salida.limite ??= 10;
   return salida;
 }
@@ -282,8 +331,8 @@ export function compararLlamada(
   const { herramienta } = esperada;
 
   if (herramienta === "buscar_productos") {
-    const esperado = normalizarBusqueda(String(esperada.parametros?.texto ?? ""));
-    if (normalizarBusqueda(String(b.texto ?? "")) !== esperado) diferencias.push("texto");
+    const esperado = textoDeBusqueda(String(esperada.parametros?.texto ?? ""));
+    if (textoDeBusqueda(String(b.texto ?? "")) !== esperado) diferencias.push("texto");
     return diferencias;
   }
 

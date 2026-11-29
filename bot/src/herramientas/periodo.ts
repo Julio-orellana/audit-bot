@@ -1,8 +1,12 @@
 /**
  * La pieza `periodo` (CONTRATO §4.2): el esquema, y su paso a `fechas.ts`.
+ *
+ * La usan las herramientas y el banco (`bot/banco/`). El banco la carga con Node: por eso
+ * las rutas llevan `.ts` y de `comun` solo se importan tipos.
  */
-import { periodoAnterior, resolverPeriodo, type FormaAnterior, type Periodo } from "../fechas";
-import { ErrorHerramienta, type Esquema } from "./comun";
+import { periodoAnterior, resolverPeriodo, type FormaAnterior, type Periodo } from "../fechas.ts";
+import type { Ajuste, Esquema } from "./comun";
+import { ErrorHerramienta } from "./errores.ts";
 
 const FECHA: Esquema = {
   type: "object",
@@ -109,6 +113,28 @@ function nValido(n: number | null): number {
   if (!Number.isSafeInteger(valor) || valor < 1) throw new ErrorHerramienta("periodo_invalido");
   if (valor > N_MAXIMO) throw new ErrorHerramienta("periodo_demasiado_largo", { maximo: N_MAXIMO });
   return valor;
+}
+
+type CampoPeriodo = Exclude<keyof NonNullable<PeriodoModelo>, "tipo">;
+
+const CAMPOS: readonly CampoPeriodo[] = ["n", "dia_semana", "mes", "anio", "desde", "hasta"];
+
+/** Los campos que usa cada tipo. Los tipos que no están aquí no usan ninguno. */
+const CAMPOS_POR_TIPO: Partial<Record<(typeof TIPOS_PERIODO)[number], readonly CampoPeriodo[]>> = {
+  hace_n_dias: ["n"],
+  ultimos_n_dias: ["n"],
+  dia_semana: ["dia_semana"],
+  mes: ["mes", "anio"],
+  dia: ["desde"],
+  rango: ["desde", "hasta"],
+};
+
+/** Los campos con valor que el tipo no usa: se ignoran y se informan en `ajustes`. */
+export function ajustesDePeriodo(periodo: PeriodoModelo): Ajuste[] {
+  if (periodo === null) return [];
+  const usados = CAMPOS_POR_TIPO[periodo.tipo] ?? [];
+  return CAMPOS.filter((campo) => periodo[campo] !== null && !usados.includes(campo))
+    .map((campo) => ({ parametro: `periodo.${campo}`, motivo: "no_aplica_al_tipo_de_periodo" }));
 }
 
 /**

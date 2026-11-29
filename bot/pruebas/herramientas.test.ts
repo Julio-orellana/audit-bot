@@ -10,6 +10,7 @@ import { periodoAnterior, resolverPeriodo } from "../src/fechas";
 import {
   CODIGOS_ERROR, crearContexto, ejecutarHerramienta, HERRAMIENTAS,
 } from "../src/herramientas";
+import { esCoincidenciaDirecta } from "../src/herramientas/busqueda";
 import { errorDeEsquema, horaGuatemala } from "../src/herramientas/comun";
 import { ESQUEMA_PERIODO, type PeriodoModelo } from "../src/herramientas/periodo";
 import { normalizar, sinPlural } from "../src/normalizar";
@@ -228,13 +229,8 @@ describe("validación del servidor (§4.4)", () => {
       { codigo: "demasiadas_categorias", maximo: 10 }],
     ["existencias", { ...EXISTENCIAS, orden: "menos", limite: 0 }, { codigo: "limite_fuera_de_rango", minimo: 1, maximo: 20 }],
     ["existencias", { ...EXISTENCIAS, orden: "menos", limite: 21 }, { codigo: "limite_fuera_de_rango", minimo: 1, maximo: 20 }],
-    ["existencias", { ...EXISTENCIAS, limite: 5 }, { codigo: "limite_no_aplica", campo: "limite" }],
     ["existencias", { ...EXISTENCIAS, categorias: ["Licores", "cervezas"] },
       { codigo: "categoria_desconocida", desconocidas: ["licores"], validas: ["Cervezas", "Cubetazos"] }],
-    ["ventas", { ...VENTAS, producto_ids: [1], categorias: ["Cervezas"] }, { codigo: "productos_y_categorias" }],
-    ["ventas", { ...VENTAS, producto_ids: [1], orden: "mas" }, { codigo: "orden_no_aplica", campo: "orden" }],
-    ["ventas", { ...VENTAS, categorias: ["Cervezas"], orden: "menos" }, { codigo: "orden_no_aplica", campo: "orden" }],
-    ["ventas", { ...VENTAS, producto_ids: [1], limite: 5 }, { codigo: "limite_no_aplica", campo: "limite" }],
     ["ventas", { ...VENTAS, limite: 25 }, { codigo: "limite_fuera_de_rango", minimo: 1, maximo: 20 }],
     ["ventas", { ...VENTAS, producto_ids: Array.from({ length: 21 }, (_, i) => i + 1) },
       { codigo: "demasiados_productos", maximo: 20 }],
@@ -254,7 +250,8 @@ describe("validación del servidor (§4.4)", () => {
       { codigo: "periodo_demasiado_largo" }],
     ["resumen", { periodo: periodo("rango", { desde: { dia: 1, mes: null, anio: null } }) }, { codigo: "periodo_invalido" }],
     ["resumen", { periodo: { tipo: "hoy" } }, { codigo: "argumentos_invalidos", campo: "$.periodo" }],
-    ["pendientes_revision", { dias: 30 }, { codigo: "argumentos_invalidos", campo: "$.dias" }],
+    ["buscar_productos", { consulta: "gallo" }, { codigo: "argumentos_invalidos", campo: "$.texto" }],
+    ["ventas", { ...VENTAS, periodo: { ...periodo("ayer"), hora: 3 } }, { codigo: "argumentos_invalidos", campo: "$.periodo" }],
     ["borrar_venta", {}, { codigo: "herramienta_desconocida" }],
   ] as const)("%s %j → %j", async (nombre, argumentos, error) => {
     const { llamadas, contexto } = baseFalsa();
@@ -329,6 +326,281 @@ describe("validación del servidor (§4.4)", () => {
     const resultado = await ejecutarHerramienta("pendientes_revision", {}, contexto) as Record<string, unknown>;
     expect(resultado.elementos).toHaveLength(20);
     expect(resultado).toMatchObject({ total_filas: 30, recortado: true });
+  });
+});
+
+// ------------------------------------------------------------------ lo que no aplica se ignora
+
+describe("un parámetro que no aplica se ignora y se informa en `ajustes`", () => {
+  const ejecutar = async (nombre: string, argumentos: unknown, respuestas: Parameters<typeof baseFalsa>[0] = {}) => {
+    const { llamadas, contexto } = baseFalsa(respuestas);
+    const resultado = await ejecutarHerramienta(nombre, argumentos, contexto) as Record<string, unknown>;
+    expect(resultado).not.toHaveProperty("error");
+    const valores = (consulta: NombreConsulta) => llamadas.find((l) => l.nombre === consulta)?.valores;
+    return { resultado, llamadas, valores };
+  };
+
+  const MINIMOS: Record<string, Record<string, unknown>> = {
+    buscar_productos: { texto: "gallo" },
+    existencias: EXISTENCIAS,
+    ventas: VENTAS,
+    perdidas: { periodo: null },
+    resumen: { periodo: null },
+    pendientes_revision: {},
+  };
+
+  test.each(HERRAMIENTAS.map((h) => h.name))("%s: sin nada que ignorar no hay `ajustes`", async (nombre) => {
+    const { resultado } = await ejecutar(nombre, MINIMOS[nombre]);
+    expect(resultado).not.toHaveProperty("ajustes");
+  });
+
+  test.each(HERRAMIENTAS.map((h) => h.name))("%s: ignora un parámetro que no tiene", async (nombre) => {
+    const limpio = await ejecutar(nombre, MINIMOS[nombre]);
+    const conSobra = await ejecutar(nombre, { ...MINIMOS[nombre], dias: 30 });
+    expect(conSobra.resultado).toEqual({
+      ...limpio.resultado, ajustes: [{ parametro: "dias", motivo: "parametro_desconocido" }],
+    });
+    expect(conSobra.llamadas).toEqual(limpio.llamadas);
+  });
+
+  test("un nombre desconocido con cifras o muy largo no se repite, y se nombran 5 como máximo", async () => {
+    const { resultado } = await ejecutar("pendientes_revision", JSON.parse(
+      `{"total_9999": 1, "otro 2": 1, "${"x".repeat(41)}": 1, "__proto__": 1, "a": 1, "b": 1, "c": 1, "d": 1, "e": 1}`,
+    ));
+    const nombres = (resultado.ajustes as { parametro: string }[]).map((a) => a.parametro);
+    expect(nombres).toEqual(["(otro)", "__proto__", "a", "b", "c"]);
+  });
+
+  test("ventas con producto_ids: ignora categorias, orden y limite sin validarlos", async () => {
+    const { resultado, llamadas, valores } = await ejecutar(
+      "ventas", { ...VENTAS, producto_ids: [1], categorias: ["no existe"], orden: "menos", limite: 999 },
+    );
+    expect(resultado.modo).toBe("por_producto_base");
+    expect(resultado.ajustes).toEqual([
+      { parametro: "categorias", motivo: "no_aplica_con_producto_ids" },
+      { parametro: "orden", motivo: "no_aplica_con_producto_ids" },
+      { parametro: "limite", motivo: "no_aplica_con_producto_ids" },
+    ]);
+    expect(valores("ventas_unidades_base")).toEqual({ desde: "2026-11-18", hasta: "2026-11-18", producto_base_ids: [1] });
+    expect(llamadas.map((l) => l.nombre).sort()).toEqual(["corte", "ventas_unidades_base"]);
+    // El valor ignorado no vuelve: no debe parecer un dato de la base.
+    expect(JSON.stringify(resultado)).not.toContain("999");
+    expect(JSON.stringify(resultado)).not.toContain("no existe");
+  });
+
+  test("ventas con categorías: ignora orden y respeta limite", async () => {
+    const { resultado, valores } = await ejecutar("ventas", { ...VENTAS, categorias: ["Cervezas"], orden: "menos", limite: 3 });
+    expect(resultado.modo).toBe("por_categoria");
+    expect(resultado.ajustes).toEqual([{ parametro: "orden", motivo: "no_aplica_con_categorias" }]);
+    expect(valores("ventas_por_categoria")).toMatchObject({ categoria_ids: [1] });
+    expect(valores("ventas_por_producto")).toBeUndefined();
+  });
+
+  test("las listas vacías cuentan como null: no son un ajuste ni anulan el ranking", async () => {
+    const { resultado, valores } = await ejecutar(
+      "ventas", { ...VENTAS, producto_ids: [], categorias: [], orden: "menos", limite: 3 },
+    );
+    expect(resultado).not.toHaveProperty("ajustes");
+    expect(valores("ventas_por_producto")).toMatchObject({ orden: "menos", limite: 3 });
+    const conIds = await ejecutar("ventas", { ...VENTAS, producto_ids: [1], categorias: [] });
+    expect(conIds.resultado).not.toHaveProperty("ajustes");
+  });
+
+  test("existencias sin orden: ignora limite sin validarlo", async () => {
+    for (const limite of [5, 0, 999]) {
+      const { resultado, valores } = await ejecutar("existencias", { ...EXISTENCIAS, limite });
+      expect(resultado.ajustes).toEqual([{ parametro: "limite", motivo: "no_aplica_sin_orden" }]);
+      expect(valores("existencias")).toMatchObject({ orden: null, limite: 20 });
+    }
+  });
+
+  const LLENO = {
+    n: 3, dia_semana: "lunes", mes: 10, anio: 2026,
+    desde: { dia: 1, mes: 11, anio: 2026 }, hasta: { dia: 15, mes: 11, anio: 2026 },
+  } as const;
+
+  test.each([
+    ["hoy", []], ["ayer", []], ["esta_semana", []], ["semana_pasada", []], ["fin_de_semana", []],
+    ["quincena", []], ["este_mes", []], ["mes_pasado", []],
+    ["hace_n_dias", ["n"]], ["ultimos_n_dias", ["n"]], ["dia_semana", ["dia_semana"]],
+    ["mes", ["mes", "anio"]], ["dia", ["desde"]], ["rango", ["desde", "hasta"]],
+  ] as const)("periodo %s solo usa %j; lo demás se informa y no cambia las fechas", async (tipo, usados) => {
+    const propios = Object.fromEntries(usados.map((campo) => [campo, LLENO[campo]]));
+    const limpio = await ejecutar("perdidas", { periodo: periodo(tipo, propios) });
+    const lleno = await ejecutar("perdidas", { periodo: periodo(tipo, LLENO) });
+    expect(limpio.resultado).not.toHaveProperty("ajustes");
+    expect(lleno.resultado.periodo_resuelto).toEqual(limpio.resultado.periodo_resuelto);
+    expect(lleno.resultado.ajustes).toEqual(
+      Object.keys(LLENO).filter((campo) => !(usados as readonly string[]).includes(campo))
+        .map((campo) => ({ parametro: `periodo.${campo}`, motivo: "no_aplica_al_tipo_de_periodo" })),
+    );
+  });
+
+  test.each(["ventas", "perdidas", "resumen"])("%s informa los campos de periodo que no usa", async (nombre) => {
+    const { resultado } = await ejecutar(nombre, { ...MINIMOS[nombre], periodo: periodo("ayer", { n: 7 }) });
+    expect(resultado.ajustes).toEqual([{ parametro: "periodo.n", motivo: "no_aplica_al_tipo_de_periodo" }]);
+    expect(resultado.periodo_resuelto).toMatchObject({ desde: "2026-11-18", hasta: "2026-11-18" });
+  });
+
+  test("se juntan los ajustes de varias clases en una sola lista", async () => {
+    const { resultado } = await ejecutar(
+      "ventas", { ...VENTAS, producto_ids: [1], limite: 5, periodo: periodo("hoy", { mes: 3 }), formato: "tabla" },
+    );
+    expect((resultado.ajustes as { parametro: string }[]).map((a) => a.parametro))
+      .toEqual(["formato", "limite", "periodo.mes"]);
+  });
+});
+
+// ------------------------------------------------------------------ limite por categoría
+
+describe("ventas por categoría: `limite` nulo = 20", () => {
+  const filas = Array.from({ length: 30 }, (_, i) => ({
+    categoria_id: 1, categoria: "Cervezas", producto_id: i + 1, producto: `p${i + 1}`,
+    total_productos: 30, total_cantidad: 300, total_unidades_base: 300, total_importe: "900.00",
+  }));
+
+  test.each([[null, 20], [20, 20], [7, 7]])("limite %j → %i productos, con los totales completos", async (limite, cuantos) => {
+    const { contexto } = baseFalsa({ ventas_por_categoria: filas });
+    const resultado = await ejecutarHerramienta(
+      "ventas", { ...VENTAS, categorias: ["Cervezas"], limite }, contexto,
+    ) as Record<string, unknown>;
+    expect(resultado.productos).toHaveLength(cuantos);
+    expect(resultado).toMatchObject({ total_productos: 30, total_importe: "900.00", recortado: true });
+    expect(resultado).not.toHaveProperty("ajustes");
+  });
+
+  test("CONTRATO.md §4.3 lo dice", () => {
+    const seccion = contrato.slice(contrato.indexOf("### 4.3"), contrato.indexOf("### 4.4"));
+    expect(seccion).toContain("`null` vale **20** con `categorias`");
+    expect(seccion).toContain("null = 20 con `categorias` y 5 sin productos ni categorías.");
+  });
+});
+
+// ------------------------------------------------------------------ sinónimos en buscar_productos
+
+describe("buscar_productos y los sinónimos", () => {
+  const fila = (producto_id: number, nombre: string) => ({ producto_id, nombre }) as Fila;
+
+  test.each([
+    ["gallo", "cubetazo gallo", true],
+    ["gall", "Gallo litro", true],
+    ["gallo li", "Gallo litro", true],
+    ["litro gallo", "Gallo litro", true],
+    ["zacapa", "Ron zacapà edicion", true],
+    ["chela", "Michelada gallo", false],
+    ["chelada", "michelada corona", false],
+    ["allo", "gallo", false],
+    ["gallo ada", "Michelada gallo", false],
+  ])("%j en %j: ¿directa? %s", (buscado, nombre, directa) => {
+    expect(esCoincidenciaDirecta(buscado, nombre)).toBe(directa);
+  });
+
+  test("«chela» dentro de «michelada» no es directa: gana el sinónimo", async () => {
+    const { resultado, nombres } = await buscar("chelas", { chela: [fila(4, "Michelada gallo")] });
+    expect(nombres).toEqual([]);
+    expect(resultado.sinonimos).toMatchObject([{ categorias: ["Cervezas"] }]);
+  });
+
+  test("«cheladas» llega a las micheladas por su sinónimo y lo dice", async () => {
+    const { resultado, nombres } = await buscar("cheladas", {
+      chelada: [fila(4, "Michelada gallo")], michelada: [fila(4, "Michelada gallo"), fila(8, "michelada corona")],
+    });
+    expect(nombres).toEqual(["Michelada gallo", "michelada corona"]);
+    expect(resultado.sinonimos).toEqual([{ frase: "chelada", busquedas: ["michelada"], ambiguo: true }]);
+  });
+
+  test("a media palabra y sin sinónimo, quedan las filas de la base", async () => {
+    const { resultado, nombres, buscados } = await buscar("chelad", { chelad: [fila(4, "Michelada gallo")] });
+    expect(nombres).toEqual(["Michelada gallo"]);
+    expect(buscados).toEqual(["chelad"]);
+    expect(resultado).not.toHaveProperty("sinonimos");
+  });
+
+  /** Una base que encuentra solo lo que esté en `encuentra`. */
+  async function buscar(texto: string, encuentra: Record<string, Fila[] | Error> = {}) {
+    const buscados: string[] = [];
+    const consultor: Consultor = {
+      async consulta<F extends Fila>(nombre: NombreConsulta, valores?: Valores) {
+        if (nombre === "corte") return [{ ultimo_en_servidor: null }] as unknown as F[];
+        expect(nombre).toBe("buscar_productos");
+        const pedido = String((valores as { texto: string }).texto);
+        buscados.push(pedido);
+        const respuesta = encuentra[pedido] ?? [];
+        if (respuesta instanceof Error) throw respuesta;
+        return respuesta as F[];
+      },
+    };
+    const resultado = await ejecutarHerramienta("buscar_productos", { texto }, crearContexto(consultor, AHORA)) as
+      Record<string, any>;
+    return { resultado, buscados, nombres: (resultado.productos ?? []).map((p: any) => p.nombre) };
+  }
+
+  test("con coincidencia directa no usa sinónimos, aunque el texto sea uno", async () => {
+    const { resultado, buscados, nombres } = await buscar("Gallitos", {
+      gallito: [fila(9, "gallito especial")], gallo: [fila(1, "gallo")],
+    });
+    expect(nombres).toEqual(["gallito especial"]);
+    expect(buscados).toEqual(["gallito"]);
+    expect(resultado).not.toHaveProperty("sinonimos");
+  });
+
+  test("sin coincidencia directa busca el destino y dice qué sinónimo usó", async () => {
+    const { resultado, buscados, nombres } = await buscar("¿La Quetza?", { quetzalteca: [fila(5, "QUETZALTECA")] });
+    expect(buscados).toEqual(["¿la quetza?", "quetzalteca"]);
+    expect(nombres).toEqual(["QUETZALTECA"]);
+    expect(resultado.sinonimos).toEqual([{ frase: "la quetza", busquedas: ["quetzalteca"] }]);
+    expect(resultado.texto_buscado).toBe("¿la quetza?");
+  });
+
+  test("una frase que es categoría la nombra, también la de ventas, sin buscar de nuevo", async () => {
+    const { resultado, buscados } = await buscar("chelas");
+    expect(buscados).toEqual(["chela"]);
+    expect(resultado.productos).toEqual([]);
+    expect(resultado.sinonimos).toEqual([
+      { frase: "chelas", busquedas: [], categorias: ["Cervezas"], categorias_ventas: ["Cervezas", "Cubetazos"] },
+    ]);
+  });
+
+  test("un sinónimo ambiguo da los productos por turnos y lo marca", async () => {
+    const { resultado, nombres } = await buscar("burger", {
+      "hamburguesa especial": [fila(1, "H especial"), fila(2, "H especial doble")],
+      "hamburguesa tradicional": [fila(3, "H tradicional"), fila(1, "H especial")],
+    });
+    expect(nombres).toEqual(["H especial", "H tradicional", "H especial doble"]);
+    expect(resultado.sinonimos).toEqual([
+      { frase: "burger", busquedas: ["hamburguesa especial", "hamburguesa tradicional"], ambiguo: true },
+    ]);
+  });
+
+  test("varios sinónimos: 10 productos como máximo y ninguno acapara", async () => {
+    const muchos = (desde: number) => Array.from({ length: 10 }, (_, i) => fila(desde + i, `p${desde + i}`));
+    const { resultado } = await buscar("birritas gallito coronita", { gallo: muchos(100), corona: muchos(200) });
+    expect(resultado.productos.map((p: any) => p.producto_id))
+      .toEqual([100, 200, 101, 201, 102, 202, 103, 203, 104, 204]);
+    expect(resultado.sinonimos.map((s: any) => s.frase)).toEqual(["gallitos", "coronitas"]);
+  });
+
+  test("no hace más de 6 búsquedas adicionales", async () => {
+    const { buscados } = await buscar("burger papas cabro marinero gallito");
+    expect(buscados).toHaveLength(1 + 6);
+  });
+
+  test("no repite la misma búsqueda ni anuncia un sinónimo que no aporta nada", async () => {
+    const { resultado, buscados } = await buscar("gallo");
+    expect(buscados).toEqual(["gallo"]);
+    expect(resultado).not.toHaveProperty("sinonimos");
+  });
+
+  test("lo que no está en el diccionario no da nada", async () => {
+    const { resultado, buscados } = await buscar("pilsener");
+    expect(buscados).toEqual(["pilsener"]);
+    expect(resultado).toMatchObject({ productos: [] });
+    expect(resultado).not.toHaveProperty("sinonimos");
+  });
+
+  test("si falla la búsqueda del sinónimo, sale solo el código", async () => {
+    const { resultado } = await buscar("gallitos", { gallo: new ErrorBase("base_tiempo_agotado", "57014") });
+    expect(resultado).toEqual({ error: { codigo: "base_tiempo_agotado" } });
   });
 });
 

@@ -187,6 +187,12 @@ describe("compararLlamada (por subconjunto)", () => {
     expect(compararLlamada(faltan, obtenida, catalogo, ahora)).toEqual([]);
   });
 
+  test("por categoría, `limite` nulo es 20 (CONTRATO §4.3)", () => {
+    const esperada: LlamadaEsperada = { herramienta: "ventas", parametros: { categorias: ["Cervezas"], limite: 20 }, periodo: { tipo: "ayer" } };
+    expect(diferencias({ producto_ids: null, categorias: ["Cervezas"], limite: null }, esperada)).toEqual([]);
+    expect(diferencias({ producto_ids: null, categorias: ["Cervezas"], limite: 5 }, esperada)).toEqual(["limite"]);
+  });
+
   test("buscar_productos compara el texto sin mayúsculas, tildes ni plural", () => {
     const esperada: LlamadaEsperada = { herramienta: "buscar_productos", parametros: { texto: "michelada" } };
     const con = (texto: string) => compararLlamada(esperada, { nombre: "buscar_productos", argumentos: { texto } }, catalogo, ahora);
@@ -215,6 +221,16 @@ describe("la búsqueda simulada (CONTRATO §3.13)", () => {
   test("el habla del bar pasa por el diccionario de sinónimos", () => {
     expect(nombres("gallitos")).toContain("gallo");
     expect(nombres("la Quetza")).toContain("QUETZALTECA");
+  });
+
+  test("dice qué sinónimo usó, como la herramienta; con coincidencia directa no usa ninguno", () => {
+    expect(buscarEnCatalogo(catalogo, "gallitos").sinonimos).toEqual([{ frase: "gallitos", busquedas: ["gallo"] }]);
+    expect(buscarEnCatalogo(catalogo, "chelas")).toEqual({
+      productos: [],
+      sinonimos: [{ frase: "chelas", busquedas: [], categorias: ["Cervezas"], categorias_ventas: ["Cervezas", "Cubetazos"] }],
+    });
+    expect(buscarEnCatalogo(catalogo, "gallo")).not.toHaveProperty("sinonimos");
+    expect(buscarEnCatalogo(catalogo, "cheladas").sinonimos).toMatchObject([{ busquedas: ["michelada"] }]);
   });
 
   test("un producto que no existe no devuelve nada", () => {

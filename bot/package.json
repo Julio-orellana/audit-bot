@@ -5,7 +5,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "banco": "node --experimental-transform-types --disable-warning=ExperimentalWarning banco/correr.ts"
+    "banco": "node --disable-warning=ExperimentalWarning banco/correr.ts"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.10.0",

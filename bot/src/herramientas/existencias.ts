@@ -1,4 +1,6 @@
-import { columnas, ErrorHerramienta, ids, idsDeCategorias, limite, MAX_FILAS, type Contexto, type Definicion } from "./comun";
+import {
+  columnas, conAjustes, ids, idsDeCategorias, limite, MAX_FILAS, type Ajuste, type Contexto, type Definicion,
+} from "./comun";
 
 export const definicion = {
   name: "existencias",
@@ -47,9 +49,10 @@ const COLUMNAS = [
 
 export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
   const producto_ids = ids(argumentos.producto_ids, 20);
-  if (argumentos.orden === null && argumentos.limite !== null) {
-    throw new ErrorHerramienta("limite_no_aplica", { campo: "limite" });
-  }
+  // Sin `orden` no hay lista corta que recortar: `limite` no aplica y no se valida.
+  const ajustes: Ajuste[] = argumentos.orden === null && argumentos.limite !== null
+    ? [{ parametro: "limite", motivo: "no_aplica_sin_orden" }]
+    : [];
   const filasPedidas = argumentos.orden === null ? MAX_FILAS : limite(argumentos.limite, 10);
   const categorias = await idsDeCategorias(argumentos.categorias, contexto);
   const [filas, datos_hasta] = await Promise.all([
@@ -63,7 +66,7 @@ export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
   ]);
   const encontrados = new Set(filas.map((f) => f.producto_id));
   const total_filas = (filas[0]?.total_filas as number | undefined) ?? 0;
-  return {
+  return conAjustes({
     productos: filas.map((f) => columnas(f, COLUMNAS)),
     total_filas,
     // Σ existencias de los productos base del resultado, antes del límite (§3.11).
@@ -75,5 +78,5 @@ export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
       ? { ids_no_encontrados: producto_ids.filter((id) => !encontrados.has(id)) }
       : {}),
     datos_hasta,
-  };
+  }, ajustes);
 }

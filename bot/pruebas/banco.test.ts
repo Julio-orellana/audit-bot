@@ -5,11 +5,11 @@ import catalogoJson from "../banco/catalogo.json";
 import contrato from "../../db/consultas/CONTRATO.md?raw";
 import bancoMd from "../../spec/features/003-bot-preguntas/banco-preguntas.md?raw";
 import {
-  construirCatalogo, HERRAMIENTAS, llamadaEsperada, TIPOS_CASO,
+  completarPeriodo, construirCatalogo, HERRAMIENTAS, llamadaEsperada, resolverContrato, TIPOS_CASO,
   type Banco, type Caso, type CatalogoJson, type LlamadaEsperada,
 } from "../banco/ejecutar";
-import { TIPOS_PERIODO, completarPeriodo, resolverContrato } from "../banco/periodo";
-import { normalizar } from "../src/sinonimos";
+import { TIPOS_PERIODO } from "../src/herramientas/periodo";
+import { normalizar } from "../src/normalizar";
 import { validarEsquema } from "./validar_esquema";
 
 const banco = preguntas as unknown as Banco;

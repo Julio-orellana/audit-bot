@@ -1,5 +1,5 @@
-import { type Contexto, type Definicion } from "./comun";
-import { anterior, ESQUEMA_PERIODO, resolver, type PeriodoModelo } from "./periodo";
+import { conAjustes, type Contexto, type Definicion } from "./comun";
+import { ajustesDePeriodo, anterior, ESQUEMA_PERIODO, resolver, type PeriodoModelo } from "./periodo";
 
 export const definicion = {
   name: "resumen",
@@ -24,6 +24,7 @@ const MEDIDAS = ["vendio", "productos_vendidos", "costo", "perdida", "ganancia"]
 
 export async function ejecutar({ periodo }: Argumentos, contexto: Contexto) {
   const periodo_resuelto = resolver(periodo, contexto.ahora);
+  const ajustes = ajustesDePeriodo(periodo);
   const periodo_anterior = anterior(periodo, periodo_resuelto);
   const [fila, datos_hasta] = await Promise.all([
     contexto.consultor.consulta("resumen_comparado", {
@@ -37,7 +38,7 @@ export async function ejecutar({ periodo }: Argumentos, contexto: Contexto) {
   const medida = (m: (typeof MEDIDAS)[number]) => ({
     actual: fila[m], anterior: fila[`${m}_ant`], diferencia: fila[`${m}_dif`], porcentaje: fila[`${m}_pct`],
   });
-  return {
+  return conAjustes({
     periodo_resuelto,
     periodo_anterior,
     vendio: medida("vendio"),
@@ -51,5 +52,5 @@ export async function ejecutar({ periodo }: Argumentos, contexto: Contexto) {
     dias_con_datos: fila.dias_con_datos,
     dias_con_datos_anterior: fila.dias_con_datos_ant,
     datos_hasta,
-  };
+  }, ajustes);
 }

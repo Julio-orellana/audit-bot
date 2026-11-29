@@ -22,8 +22,11 @@ type CodigoError = "periodo_invalido" | "fecha_invalida" | "rango_invertido" | "
 export type ResultadoPeriodo = { desde: string; hasta: string; etiqueta: string } | { error: CodigoError };
 
 class ErrorPeriodo extends Error {
-  constructor(readonly codigo: CodigoError) {
+  readonly codigo: CodigoError;
+
+  constructor(codigo: CodigoError) {
     super(codigo);
+    this.codigo = codigo;
   }
 }
 

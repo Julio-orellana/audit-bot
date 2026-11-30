@@ -1,12 +1,14 @@
 /**
  * Registros técnicos (003 R5). Solo llevan: el evento, el hash del chat, la función,
- * la duración, los tokens, el costo y un código de error.
+ * la duración, los tokens, el costo, las rondas y un código de error.
  *
  * Nunca el texto de la pregunta ni de la respuesta, ni tokens o secretos. Por eso
  * no hay ningún campo de texto libre: `evento` y `codigo_error` son listas
  * cerradas y los mensajes de las excepciones no se registran (un fallo de `fetch`
  * puede traer la URL de Telegram, que lleva el token del bot).
  */
+import { CODIGOS_ERROR } from "./herramientas";
+import { CODIGOS_MODELO, type CodigoConversacion } from "./modelo";
 
 export type Evento =
   | "secreto_invalido"
@@ -20,6 +22,10 @@ export type Evento =
   | "tope_mensajes_minuto"
   | "tope_gasto"
   | "envio_fallido"
+  /** Una herramienta que pidió el modelo (una línea por llamada). */
+  | "herramienta"
+  /** La guarda de cifras bloqueó la respuesta del modelo y se envió la plantilla (003 R1). */
+  | "cifra_sin_respaldo"
   | "error";
 
 export type CodigoError =
@@ -27,7 +33,9 @@ export type CodigoError =
   | "kv"
   | "telegram_http"
   | "telegram_red"
-  | "inesperado";
+  | "inesperado"
+  /** Fallas de la conversación con el modelo (`modelo/tipos.ts` y `modelo/conversar.ts`). */
+  | CodigoConversacion;
 
 export interface Registro {
   evento: Evento;
@@ -39,15 +47,27 @@ export interface Registro {
   tokens_salida?: number;
   costo_usd?: number;
   codigo_error?: CodigoError;
-  /** Código HTTP de una respuesta de Telegram que falló. */
+  /** Código HTTP de una respuesta de Telegram o del proveedor del modelo que falló. */
   http?: number;
+  /** Rondas de herramientas de la pregunta. */
+  rondas?: number;
+  /** Peticiones al proveedor del modelo en la pregunta. */
+  peticiones?: number;
+  /** Código cerrado del error que devolvió una herramienta (`CODIGOS_ERROR`). */
+  error_herramienta?: string;
 }
 
 const EVENTOS = new Set<string>([
   "secreto_invalido", "update_invalido", "update_ignorado", "duplicado", "no_autorizado",
-  "no_privado", "mensaje", "tope_mensajes_dia", "tope_mensajes_minuto", "tope_gasto", "envio_fallido", "error",
+  "no_privado", "mensaje", "tope_mensajes_dia", "tope_mensajes_minuto", "tope_gasto", "envio_fallido",
+  "herramienta", "cifra_sin_respaldo", "error",
 ]);
-const CODIGOS = new Set<string>(["config_invalida", "kv", "telegram_http", "telegram_red", "inesperado"]);
+const CODIGOS = new Set<string>([
+  "config_invalida", "kv", "telegram_http", "telegram_red", "inesperado",
+  ...CODIGOS_MODELO, "tiempo_total", "herramienta",
+]);
+/** Lo único que puede salir en `error_herramienta`: los códigos cerrados de las herramientas. */
+const CODIGOS_HERRAMIENTA = new Set<string>([...CODIGOS_ERROR, "demasiadas_llamadas"]);
 const HASH = /^[0-9a-f]{16}$/;
 const FUNCION = /^[a-z_]{1,40}$/;
 
@@ -65,19 +85,22 @@ export function depurar(entrada: Registro): Record<string, string | number> {
   };
   if (typeof entrada.chat === "string" && HASH.test(entrada.chat)) salida.chat = entrada.chat;
   if (typeof entrada.funcion === "string" && FUNCION.test(entrada.funcion)) salida.funcion = entrada.funcion;
-  for (const campo of ["duracion_ms", "tokens_entrada", "tokens_salida", "costo_usd", "http"] as const) {
+  for (const campo of ["duracion_ms", "tokens_entrada", "tokens_salida", "costo_usd", "http", "rondas", "peticiones"] as const) {
     const valor = numero(entrada[campo]);
     if (valor !== undefined) salida[campo] = valor;
   }
   if (typeof entrada.codigo_error === "string" && CODIGOS.has(entrada.codigo_error)) {
     salida.codigo_error = entrada.codigo_error;
   }
+  if (typeof entrada.error_herramienta === "string" && CODIGOS_HERRAMIENTA.has(entrada.error_herramienta)) {
+    salida.error_herramienta = entrada.error_herramienta;
+  }
   return salida;
 }
 
 export function registrar(entrada: Registro): void {
   const linea = JSON.stringify(depurar(entrada));
-  if (entrada.codigo_error) console.error(linea);
+  if (entrada.codigo_error || entrada.error_herramienta) console.error(linea);
   else console.log(linea);
 }
 

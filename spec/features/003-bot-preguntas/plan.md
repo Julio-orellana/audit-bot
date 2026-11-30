@@ -7,18 +7,23 @@ bot/
   wrangler.toml          # Hyperdrive, KV, regla Text para ../db/consultas/*.sql, nodejs_compat (lo necesita pg)
   src/
     index.ts             # fetch: secreto → update → duplicado → autorización → 200 + waitUntil(procesar)
+    pregunta.ts          # una pregunta: modelo + herramientas → guarda de cifras → texto, gasto y última consulta
     telegram.ts          # sendMessage, sendChatAction, partir mensajes largos
-    openai.ts            # Responses API por fetch: store:false, herramientas strict, máx. 3 rondas, AbortController
+    modelo/              # interfaz común y adaptadores por fetch: openai.ts (Responses API, store:false) y
+                         # anthropic.ts (Messages API); conversar.ts: máx. 3 rondas, 15 s por petición, 25 s en total
     herramientas/        # una por función: esquema JSON + ejecución con db/consultas
     fechas.ts            # resolver `periodo` en America/Guatemala (Intl), mismos vectores que Python
     consultas.ts         # carga los .sql y traduce :nombre → $n
     guarda_cifras.ts     # R1
+    plantilla.ts         # la respuesta armada solo con los resultados, cuando la guarda bloquea al modelo
+    seguimiento.ts       # `ultima:<chat>` en KV (función y parámetros, 15 min)
     topes.ts             # gasto diario y mensajes por chat (KV)
     textos.ts            # instrucciones del modelo y respuestas fijas
+    formato.ts           # dinero, fechas y horas como en el PDF
     registro.ts          # registros sin texto (R5)
   banco/
     preguntas.json       # banco de preguntas con lo esperado
-    correr_banco.ts      # contra la base de pruebas y OpenAI real; escribe resultados-<modelo>.md
+    correr.ts            # `npm run banco`: modelos falsos (CI) o el real (`--modelo=real`); escribe resultados-<modelo>.md
   pruebas/               # vitest + @cloudflare/vitest-pool-workers
 ```
 
@@ -71,7 +76,7 @@ Límite de la plataforma: Cloudflare cancela lo que sigue pendiente en `waitUnti
 | `msj:<hash chat>:<AAAA-MM-DD>` | contador | 2 días |
 | `ultima:<hash chat>` | función y parámetros de la última consulta, **sin texto** | 15 min |
 
-Unas 4 escrituras por mensaje, muy por debajo del límite diario de escrituras del plan gratuito de KV con dos usuarios. Que KV tarde en propagar no importa a esta escala: en el peor caso el tope se pasa por una pregunta.
+Unas 5 escrituras por mensaje (la de `ultima:` solo si hubo consulta), muy por debajo del límite diario de escrituras del plan gratuito de KV con dos usuarios. Que KV tarde en propagar no importa a esta escala: en el peor caso el tope se pasa por una pregunta.
 
 ## 7. Configuración
 

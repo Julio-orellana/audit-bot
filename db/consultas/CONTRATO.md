@@ -538,6 +538,7 @@ Ventas y mermas con `fecha` **anterior** a `:antes_de` cuyo `creado_en` cae en `
 - No se usan `minimum`, `maximum`, `minItems`, `maxItems`, `minLength`, `pattern`, `format` ni `$ref`: no son comunes a los dos. **Los límites los valida el servidor** (columna «Validación» de §4.4) y, si no se cumplen, la herramienta devuelve un error que el modelo puede leer.
 - El Worker puede agregar un `enum` con los nombres vigentes de `categorias.sql` al construir las herramientas (catálogo vivo, 004). El esquema base no fija esa lista.
 - Toda herramienta devuelve como máximo 20 filas y siempre incluye `periodo_resuelto` (si tiene `periodo`) y `datos_hasta` (de `corte.sql`).
+- Un parámetro que no aplica a la llamada no da error: se ignora y la respuesta lo informa en `ajustes` (§4.5).
 
 ### 4.2 `periodo` (pieza compartida)
 
@@ -768,10 +769,10 @@ En `ventas`, `perdidas` y `resumen`, `"periodo": { … §4.2 … }` significa el
 
 | Herramienta | Caso | Consulta | Validación en el servidor |
 | --- | --- | --- | --- |
-| `buscar_productos` | — | `buscar_productos.sql` | `texto` normalizado (§1.3) y sin la «s» final; de 2 a 60 caracteres |
+| `buscar_productos` | — | `buscar_productos.sql`; sin coincidencia directa, además una por cada búsqueda de sinónimo (§4.6) | `texto` normalizado (§1.3), de 2 a 60 caracteres; se busca sin la «s» final |
 | `existencias` | `producto_ids` y/o `categorias` | `categorias.sql` → `existencias.sql` | Como máximo 20 ids y 10 categorías; una categoría que no existe devuelve error con los nombres válidos |
 | `existencias` | con `orden` | `existencias.sql` | `limite` de 1 a 20 (por defecto 10) |
-| `ventas` | con `producto_ids` | `ventas_unidades_base.sql` | Como máximo 20 ids; no se combinan con `categorias` |
+| `ventas` | con `producto_ids` | `ventas_unidades_base.sql` | Como máximo 20 ids; no se combinan con `categorias`: si llegan las dos, ganan los productos (§4.5) |
 | `ventas` | con `categorias` | `categorias.sql` → `ventas_por_categoria.sql` | Como máximo 10 categorías; `limite` 20 |
 | `ventas` | sin ninguno | `ventas_por_producto.sql` | `orden` por defecto `mas`; `limite` de 1 a 20 (por defecto 5) |
 | `perdidas` | — | `perdidas.sql` | Detalle de hasta 10 filas |
@@ -780,6 +781,69 @@ En `ventas`, `perdidas` y `resumen`, `"periodo": { … §4.2 … }` significa el
 | todas | — | `corte.sql` (para `datos_hasta`) | — |
 
 Para todo `periodo`: `n` de 1 a 366; rangos al revés, futuros o de más de 366 días se rechazan (003 §4).
+
+### 4.5 `ajustes`: lo que se ignoró
+
+Un parámetro que no aplica a la llamada **no da error**: se ignora, la herramienta responde igual que sin él y lo anota en `ajustes`. Así el modelo no gasta una de sus 3 rondas en corregirlo.
+
+**Cuándo aparece.** Solo en una respuesta correcta en la que se ignoró algo. Si no se ignoró nada, la clave no está (no llega como lista vacía). Una respuesta de error no la lleva. La puede llevar cualquiera de las seis herramientas.
+
+**Qué contiene.** Una lista de objetos con dos textos: `parametro` (qué se ignoró) y `motivo` (por qué). **Nunca lleva el valor ignorado**, para que no parezca un dato de la base. Van primero los parámetros desconocidos y después lo demás.
+
+| `motivo` | Herramientas | `parametro` | Cuándo |
+| --- | --- | --- | --- |
+| `no_aplica_con_producto_ids` | `ventas` | `categorias`, `orden`, `limite` | Hay `producto_ids` y además llega alguno de estos |
+| `no_aplica_con_categorias` | `ventas` | `orden` | Hay `categorias`, sin `producto_ids` |
+| `no_aplica_sin_orden` | `existencias` | `limite` | `orden` es `null`; se devuelven hasta 20 filas |
+| `no_aplica_al_tipo_de_periodo` | `ventas`, `perdidas`, `resumen` | `periodo.<campo>`: `periodo.n`, `periodo.dia_semana`, `periodo.mes`, `periodo.anio`, `periodo.desde` o `periodo.hasta` | El campo no es `null` y el `tipo` no lo usa. No cambia las fechas |
+| `parametro_desconocido` | las seis | El nombre que llegó, o `(otro)` | La herramienta no tiene un parámetro con ese nombre |
+
+Campos de `periodo` que usa cada `tipo`: `hace_n_dias` y `ultimos_n_dias`, `n`; `dia_semana`, `dia_semana`; `mes`, `mes` y `anio`; `dia`, `desde`; `rango`, `desde` y `hasta`. Los demás tipos no usan ninguno.
+
+**Productos ganan sobre categorías.** En `ventas`, si llegan `producto_ids` y `categorias`, se responde solo por los productos, que son lo más preciso, y `categorias` sale en `ajustes`. Las categorías ignoradas no se buscan en el catálogo, así que una que no existe tampoco da error. La regla es solo de `ventas`: en `existencias` las dos listas se suman (§3.11).
+
+Una lista vacía cuenta como `null`: no gana sobre nada y no es un ajuste.
+
+**Qué se sigue comprobando:**
+
+- A lo ignorado no se le aplican las validaciones de §4.4 (rangos, máximos, catálogo). Si es un parámetro de la herramienta, todavía debe cumplir el tipo de su esquema: `limite: "5"` da `argumentos_invalidos` aunque no aplique.
+- Un parámetro desconocido se quita sin mirar su valor. Esto vale solo en el primer nivel: un campo de más **dentro** de `periodo` da `argumentos_invalidos`.
+- Siguen dando error un valor inválido que sí aplica y un parámetro obligatorio que falta.
+- El nombre de un parámetro desconocido se repite solo si tiene de 1 a 40 caracteres, todos letras de la A a la Z o `_`; si no, sale como `(otro)`. Se nombran como máximo 5, sin repetidos.
+
+### 4.6 `buscar_productos`: coincidencia directa y sinónimos
+
+La respuesta lleva `texto_buscado` (el texto normalizado y sin la «s» final, §1.3), `productos` (hasta 10, con las columnas de §3.13 menos `categoria_id`), `datos_hasta` y, **solo si se aplicó algún sinónimo**, `sinonimos`.
+
+**Coincidencia directa.** Se mira cada fila que devuelve `buscar_productos.sql` para `texto_buscado`, con su nombre normalizado (§1.3):
+
+1. Es directa si **cada** palabra buscada **empieza** alguna palabra del nombre. Las palabras se separan por espacios y el orden no importa: `litro gallo` es directa en `Gallo litro`, y `gall` también.
+2. Las letras a media palabra no cuentan, aunque la consulta sí las encuentre (nivel `contiene`): `chela` no es directa en `Michelada gallo`. Si contara, «chelas» nunca llegaría a ser Cervezas.
+3. Basta con **una** fila directa para que no se apliquen sinónimos. Entonces se devuelven todas las filas de la consulta, también las que no son directas.
+
+No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa (`gall` en `cubetazo gallo`) o no (`allo`).
+
+**Sinónimos.** Solo si ninguna fila es directa, se buscan en `texto` las frases de producto o categoría del diccionario (`bot/src/sinonimos.ts`; las de intención y de período no se usan aquí). Se ignoran mayúsculas, tildes, signos y plurales simples; cada palabra cuenta en una sola frase y gana la más larga.
+
+- Si algún sinónimo aplica, `productos` son **solo** los de sus búsquedas y las filas de `texto_buscado` se descartan. Los resultados se juntan por turnos (el primero de cada búsqueda, luego el segundo…), sin repetidos y hasta 10. La columna `coincidencia` compara con lo que buscó el sinónimo, no con `texto_buscado`.
+- Si la frase es una categoría, no se busca por nombre: se informa en `sinonimos`. Si no hay otra frase que busque productos, `productos` queda vacío; el siguiente paso es llamar a `ventas` o `existencias` con esa categoría.
+- Si ningún sinónimo aplica, quedan las filas que haya dado la consulta, aunque no sean directas, y no hay `sinonimos`.
+- No se repite una búsqueda ya hecha, incluida la de `texto_buscado`, y hay como máximo 6 búsquedas adicionales. Un sinónimo que no aporta ninguna búsqueda ni nombra categorías no se informa.
+
+**`sinonimos`** es una lista, en el orden en que las frases aparecen en el texto:
+
+| Campo | Tipo | Cuándo está | Qué es |
+| --- | --- | --- | --- |
+| `frase` | texto | siempre | La frase del diccionario que se reconoció, normalizada. Puede diferir de lo escrito en signos o en el plural |
+| `busquedas` | lista de textos | siempre; puede ir vacía | Lo que se buscó en lugar de `texto_buscado`, normalizado y sin la «s» final |
+| `categorias` | lista de textos | si la frase es una categoría | Sus nombres en el catálogo |
+| `categorias_ventas` | lista de textos | si el diccionario fija otras para ventas | Las que se usan en lugar de `categorias` si la pregunta es de ventas («chelas»: Cervezas y Cubetazos) |
+| `ambiguo` | `true` | si son productos distintos | Se dan por separado o se pregunta cuál; no se suman. Si no lo es, el campo no está |
+
+**Dos efectos aprobados** (Julio, 29/11/2026):
+
+1. **Con una coincidencia directa no se aplican sinónimos**, aunque el texto sea una frase del diccionario: si algún nombre tiene una palabra que empiece con «litro», se devuelve lo que encontró la consulta, no lo que el diccionario fija para «litro» (Gallo litro).
+2. **Sin coincidencia directa basta con reconocer una parte del texto:** si «modelo negra» no existe, se devuelve lo que se encuentre para «modelo», y `sinonimos` lo dice.
 
 ## 5. Versión y compatibilidad
 
@@ -803,3 +867,4 @@ Para todo `periodo`: `n` de 1 a 366; rangos al revés, futuros o de más de 366 
 | 9 | Función nueva `reportes.normalizar(texto)` | Una sola definición de «minúsculas sin tildes» para `nombre_busqueda`, las categorías y el texto buscado |
 | 10 | De `auth_user`, `reportes_definidor` solo puede leer `id`, `username`, `first_name` y `last_name` (permiso por columna) | 001 R5: aunque una función tuviera un error, no podría sacar contraseñas ni correos |
 | 11 | Consulta nueva `registros_tardios.sql` (§3.15) | 002 §3.7: el 25/11 se registraron 5 ventas del 24/11 (Q363) después del reporte de ese día. No cambia ninguna función |
+| 12 | Respuestas de las herramientas (29/11/2026): campo `ajustes` (§4.5), y coincidencia directa y campo `sinonimos` en `buscar_productos` (§4.6). En `ventas`, productos ganan sobre categorías. Aprobado por Julio, con los dos efectos de los sinónimos | Un parámetro que no aplica no gasta una de las 3 rondas del modelo, y el habla del bar («chelas») llega a su producto o categoría diciendo qué se tradujo. No cambia ningún esquema de §4.3, ninguna función ni ninguna consulta |

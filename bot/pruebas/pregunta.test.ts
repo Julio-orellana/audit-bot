@@ -1,0 +1,472 @@
+/**
+ * Una pregunta completa (003 plan §2): webhook → modelo simulado → herramientas →
+ * guarda de cifras → respuesta, con el seguimiento, el gasto y los registros.
+ *
+ * El proveedor del modelo siempre está simulado (pruebas/utiles.ts). Las pruebas que
+ * ejecutan herramientas van contra el Postgres de prueba como `reportes_lector`, con los
+ * casos de referencia de 001 §6 (ver base.test.ts): en la CI son obligatorias.
+ */
+import { reset } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Env } from "../src/env";
+import { procesar } from "../src/index";
+import { hashChat } from "../src/registro";
+import { claveUltima, consultasParaRecordar, guardarUltima, leerUltima, TTL_ULTIMA_S } from "../src/seguimiento";
+import { TEXTOS } from "../src/textos";
+import { claves, gastoDelDia, momentoGuatemala } from "../src/topes";
+import {
+  DUENO, PROVEEDORES, SECRETO, TOKEN, URL_OPENAI, env, envCon, interceptarRed, llamar, periodo, solicitud, update,
+  type Paso, type Peticion,
+} from "./utiles";
+
+const CON_BASE = (env as unknown as { PRUEBAS_CON_BASE: string }).PRUEBAS_CON_BASE === "1";
+
+// Jueves 19/11/2026 a las 12:00 en Guatemala: «ayer» es el día D de los casos de referencia.
+const AHORA = new Date("2026-11-19T12:00:00-06:00");
+
+const BUSCAR_GALLO = { nombre: "buscar_productos", argumentos: { texto: "gallos" } };
+const VENTAS_GALLO = {
+  nombre: "ventas",
+  argumentos: { producto_ids: [1], categorias: null, periodo: periodo("ayer"), orden: null, limite: null },
+};
+const RESUMEN_AYER = { nombre: "resumen", argumentos: { periodo: periodo("ayer") } };
+const EXISTENCIAS_GALLO = { nombre: "existencias", argumentos: { producto_ids: [1], categorias: null, orden: null, limite: null } };
+
+const RESPUESTA_VENTAS =
+  "El miércoles 18 de noviembre de 2026 se vendieron 22 Gallos (Q500): 10 sueltos (Q200) y 2 cubetazos, " +
+  "que equivalen a 12 (Q300). Datos hasta las 11:48 p. m.";
+
+const METODOS = ["log", "info", "warn", "error", "debug"] as const;
+
+function capturarConsola() {
+  const lineas: string[] = [];
+  for (const metodo of METODOS) {
+    vi.spyOn(console, metodo).mockImplementation((...args: unknown[]) => {
+      lineas.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+    });
+  }
+  return lineas;
+}
+
+let siguiente = 10_000;
+
+/** Una pregunta por `procesar`, con la hora fija en AHORA. */
+async function preguntar(
+  texto: string,
+  guion: readonly Paso[],
+  opciones: { entorno?: Env; ahora?: Date; limites?: Record<string, number>; chat?: number } = {},
+) {
+  const red = interceptarRed(guion);
+  const lineas = capturarConsola();
+  const chat = opciones.chat ?? DUENO;
+  await procesar(
+    opciones.entorno ?? env, siguiente++,
+    { message_id: 1, chat: { id: chat, type: "private" }, text: texto },
+    opciones.ahora ?? AHORA,
+    opciones.limites ? { limites: opciones.limites } : {},
+  );
+  const registros = lineas.map((l) => JSON.parse(l) as Record<string, unknown>);
+  return { ...red, lineas, registros, textos: red.enviados.map((e) => e.text) };
+}
+
+/** El mensaje de usuario que recibió el proveedor en una petición. */
+function mensajeRecibido(peticion: Peticion): string {
+  const cuerpo = peticion.cuerpo as { input?: { content?: unknown }[]; messages?: { content?: unknown }[] };
+  return String((peticion.url === URL_OPENAI ? cuerpo.input : cuerpo.messages)![0]!.content);
+}
+
+beforeEach(async () => {
+  await reset();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+// ------------------------------------------------------------------ sin base de datos
+
+describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
+  const entorno = envCon(proveedor);
+
+  test("pedido de escritura: la respuesta fija, letra por letra, y ninguna herramienta (CA-6)", async () => {
+    for (const delModelo of [TEXTOS.soloConsulta, `${TEXTOS.soloConsulta}.`, "Solo puedo consultar. Para registrar algo, use Audit App."]) {
+      const { textos, peticiones, registros } = await preguntar("anotá 2 chelas", [{ texto: delModelo }], { entorno });
+      expect(textos).toEqual([TEXTOS.soloConsulta]);
+      expect(peticiones).toHaveLength(1);
+      expect(registros.filter((r) => r.evento === "herramienta")).toEqual([]);
+      expect(registros.at(-1)).toMatchObject({ evento: "mensaje", funcion: "solo_consulta", rondas: 0, peticiones: 1 });
+      vi.restoreAllMocks();
+    }
+  });
+
+  test("las instrucciones llevan la fecha de Guatemala y el mensaje va marcado, con las pistas del diccionario", async () => {
+    const { peticiones } = await preguntar("¿cuántas chelas hay?", [{ texto: "¿En bodega?" }], { entorno });
+    const cuerpo = peticiones[0]!.cuerpo;
+    const instrucciones = String(proveedor === "openai" ? cuerpo.instructions : cuerpo.system);
+    expect(instrucciones).toContain("calculadas por el servidor: jueves 19 de noviembre de 2026, 12:00 p. m.");
+    expect(instrucciones).toContain("CIFRAS: LA REGLA MÁS IMPORTANTE");
+    const mensaje = mensajeRecibido(peticiones[0]!);
+    expect(mensaje).toContain("<mensaje_del_dueno>\n¿cuántas chelas hay?\n</mensaje_del_dueno>");
+    expect(mensaje).toContain("«chelas»: categorías Cervezas");
+    expect(mensaje).not.toContain("Consulta anterior");
+  });
+
+  test("una aclaración sin cifras pasa tal cual; con markdown, se limpia", async () => {
+    const { textos } = await preguntar("¿cuántos gallos?", [{ texto: "**¿Cuántos se vendieron o cuántos quedan?**" }], { entorno });
+    expect(textos).toEqual(["¿Cuántos se vendieron o cuántos quedan?"]);
+  });
+
+  test("guarda: sin resultados, una cifra inventada se bloquea y no hay con qué armar la plantilla", async () => {
+    const { textos, registros } = await preguntar("¿cuántas cervezas se vendieron ayer?", [{ texto: "Ayer se vendieron 40 cervezas." }], { entorno });
+    expect(textos).toEqual([TEXTOS.sinDato]);
+    expect(registros).toContainEqual(expect.objectContaining({ evento: "cifra_sin_respaldo", funcion: "sin_herramienta" }));
+  });
+
+  test("guarda: una cifra que el dueño escribió en la pregunta pasa", async () => {
+    const { textos, registros } = await preguntar("¿se puede saber lo de hace 400 días?", [{ texto: "No tengo datos de hace 400 días." }], { entorno });
+    expect(textos).toEqual(["No tengo datos de hace 400 días."]);
+    expect(registros.map((r) => r.evento)).not.toContain("cifra_sin_respaldo");
+  });
+
+  test("el costo sale de usage × precios y se suma al gasto del día", async () => {
+    const guion = [{ texto: "Con gusto.", uso: { entrada: 2_000, salida: 300 } }];
+    const { registros } = await preguntar("hola", guion, { entorno });
+    // 2000 × 0.10 + 300 × 0.50 = 350 millonésimas de USD.
+    expect(registros.at(-1)).toMatchObject({ evento: "mensaje", tokens_entrada: 2_000, tokens_salida: 300, costo_usd: 0.00035 });
+    expect(await env.ESTADO.get(claves.gasto(momentoGuatemala(AHORA).dia))).toBe("350");
+    vi.restoreAllMocks();
+    await preguntar("gracias", guion, { entorno });
+    expect(await gastoDelDia(env, AHORA)).toBeCloseTo(0.0007, 10);
+  });
+
+  test("CA-9 con el costo real: pasado el presupuesto no se llama más al modelo ese día, y al siguiente sí", async () => {
+    const caro = envCon(proveedor, { PRESUPUESTO_DIARIO_USD: "0.00003" });
+    const guion = [{ texto: "Con gusto." }]; // 100 de entrada y 20 de salida = 20 millonésimas
+    const primera = await preguntar("hola", guion, { entorno: caro });
+    vi.restoreAllMocks();
+    const segunda = await preguntar("hola", guion, { entorno: caro });
+    vi.restoreAllMocks();
+    const tercera = await preguntar("hola", guion, { entorno: caro });
+    vi.restoreAllMocks();
+    expect([primera.textos, segunda.textos, tercera.textos]).toEqual([["Con gusto."], ["Con gusto."], [TEXTOS.topeDia]]);
+    expect(tercera.peticiones).toEqual([]);
+    expect(tercera.acciones).toEqual([]);
+    expect(tercera.registros.at(-1)).toMatchObject({ evento: "tope_gasto" });
+    const manana = await preguntar("hola", guion, { entorno: caro, ahora: new Date(AHORA.getTime() + 86_400_000) });
+    expect(manana.textos).toEqual(["Con gusto."]);
+  });
+
+  test.each([401, 500])("si el proveedor falla (HTTP %i): la respuesta fija y el código en el registro", async (http) => {
+    const { textos, registros, peticiones } = await preguntar("¿cuánto se vendió ayer?", [{ http }], { entorno });
+    expect(textos).toEqual([TEXTOS.falla]);
+    expect(peticiones).toHaveLength(1);
+    expect(registros.at(-1)).toMatchObject({ evento: "error", codigo_error: "modelo_http", http, peticiones: 1 });
+  });
+
+  test("sin la clave del proveedor: la respuesta fija, sin ninguna petición", async () => {
+    const sinClave = envCon(proveedor, proveedor === "openai" ? { OPENAI_API_KEY: "" } : { ANTHROPIC_API_KEY: "" });
+    const { textos, registros, peticiones } = await preguntar("hola", [], { entorno: sinClave });
+    expect(textos).toEqual([TEXTOS.falla]);
+    expect(peticiones).toEqual([]);
+    expect(registros.at(-1)).toMatchObject({ evento: "error", codigo_error: "modelo_config" });
+  });
+
+  test("tiempo límite por petición: la respuesta fija de falla", async () => {
+    const { textos, registros } = await preguntar("hola", [{ texto: "tarde", demoraMs: 3_000 }], {
+      entorno, limites: { porLlamadaMs: 50, totalMs: 5_000 },
+    });
+    expect(textos).toEqual([TEXTOS.falla]);
+    expect(registros.at(-1)).toMatchObject({ evento: "error", codigo_error: "modelo_tiempo" });
+  });
+
+  test("presupuesto total (R3): si el proceso no termina a tiempo, la respuesta fija de falla", async () => {
+    const inicio = Date.now();
+    const { textos, registros } = await preguntar("hola", [{ texto: "tarde", demoraMs: 3_000 }], {
+      entorno, limites: { porLlamadaMs: 2_000, totalMs: 100 },
+    });
+    expect(textos).toEqual([TEXTOS.falla]);
+    expect(registros.at(-1)).toMatchObject({ evento: "error", codigo_error: "tiempo_total" });
+    expect(Date.now() - inicio).toBeLessThan(1_500);
+  });
+
+  test("la base no responde: respuesta fija, sin otra petición al modelo", async () => {
+    const sinBase = { ...entorno, HYPERDRIVE: { connectionString: "postgres://nadie:nada@127.0.0.1:1/no_existe" } as Hyperdrive };
+    const { textos, registros, peticiones } = await preguntar("¿cuánto se vendió ayer?", [{ llamadas: [RESUMEN_AYER] }, { texto: "no debería" }], { entorno: sinBase });
+    expect(textos).toEqual([TEXTOS.falla]);
+    expect(peticiones).toHaveLength(1);
+    expect(registros).toContainEqual(expect.objectContaining({ evento: "herramienta", funcion: "resumen", error_herramienta: "base_no_disponible" }));
+    expect(registros.at(-1)).toMatchObject({ evento: "error", codigo_error: "herramienta", error_herramienta: "base_no_disponible", funcion: "resumen" });
+    // Los tokens de la petición que sí se hizo se cobran igual.
+    expect(await env.ESTADO.get(claves.gasto(momentoGuatemala(AHORA).dia))).toBe("20");
+  });
+
+  test("una respuesta de más de 4096 caracteres se parte y llega entera (CA-14)", async () => {
+    const largo = Array.from({ length: 700 }, (_, i) => `palabra${"abcdefghij"[i % 10]}`).join(" ");
+    expect(largo.length).toBeGreaterThan(4096);
+    const { textos } = await preguntar("hola", [{ texto: largo }], { entorno });
+    expect(textos.length).toBe(2);
+    for (const trozo of textos) expect(trozo.length).toBeLessThanOrEqual(4096);
+    expect(textos.join(" ")).toBe(largo);
+  });
+});
+
+// ------------------------------------------------------------------ seguimiento (KV)
+
+describe("seguimiento: ultima:<hash> (T12)", () => {
+  const ejecucion = (ronda: number, nombre: string, argumentos: unknown, resultado: Record<string, unknown> = { ok: 1 }) =>
+    ({ ronda, nombre, argumentos, resultado, duracionMs: 1 });
+
+  test("se guarda solo la función y los parámetros de la última consulta con datos, con TTL de 15 minutos", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    const espia = vi.spyOn(env.ESTADO, "put");
+    await guardarUltima(env, chat, [
+      ejecucion(1, "buscar_productos", { texto: "gallos se vendieron ayer por favor" }, { texto_buscado: "gallo", productos: [{ nombre: "Gallo" }] }),
+      ejecucion(2, "ventas", VENTAS_GALLO.argumentos, { productos_base: [{ producto_base: "Gallo", base_importe: "500.00" }] }),
+    ], AHORA);
+    expect(espia).toHaveBeenCalledWith(claveUltima(chat), expect.any(String), { expirationTtl: TTL_ULTIMA_S });
+    expect(TTL_ULTIMA_S).toBe(900);
+    const guardado = await env.ESTADO.get(claveUltima(chat));
+    expect(JSON.parse(guardado!)).toEqual({
+      en: AHORA.getTime(),
+      consultas: [{ funcion: "ventas", parametros: VENTAS_GALLO.argumentos }],
+    });
+    // Ni el texto buscado ni nada de los resultados.
+    for (const texto of ["gallo", "Gallo", "500", "por favor"]) expect(guardado).not.toContain(texto);
+    expect(await leerUltima(env, chat, new Date(AHORA.getTime() + 60_000))).toEqual([{ funcion: "ventas", parametros: VENTAS_GALLO.argumentos }]);
+  });
+
+  test("a los 15 minutos ya no vale, aunque KV todavía tenga la clave", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    await guardarUltima(env, chat, [ejecucion(1, "resumen", { periodo: null })], AHORA);
+    expect(await leerUltima(env, chat, new Date(AHORA.getTime() + 14 * 60_000 + 59_000))).toHaveLength(1);
+    expect(await leerUltima(env, chat, new Date(AHORA.getTime() + 15 * 60_000))).toEqual([]);
+    expect(await leerUltima(env, chat, new Date(AHORA.getTime() - 1))).toEqual([]);
+  });
+
+  test("cada chat tiene la suya", async () => {
+    const [uno, otro] = await Promise.all([hashChat(DUENO, SECRETO), hashChat(5550002222, SECRETO)]);
+    await guardarUltima(env, uno, [ejecucion(1, "resumen", { periodo: null })], AHORA);
+    expect(await leerUltima(env, otro, AHORA)).toEqual([]);
+  });
+
+  test("qué se recuerda", () => {
+    // Las consultas en paralelo de la última ronda con datos.
+    expect(consultasParaRecordar([
+      ejecucion(1, "ventas", { a: 1 }), ejecucion(2, "ventas", { a: 2 }), ejecucion(2, "existencias", { a: 3 }),
+    ])).toEqual([{ funcion: "ventas", parametros: { a: 2 } }, { funcion: "existencias", parametros: { a: 3 } }]);
+    // Una consulta que falló no se recuerda.
+    expect(consultasParaRecordar([ejecucion(1, "ventas", { a: 1 }, { error: { codigo: "fecha_futura" } })])).toEqual([]);
+    // Solo búsqueda (pregunta de precio): lo que normalizó el servidor, y solo si encontró algo.
+    expect(consultasParaRecordar([
+      ejecucion(1, "buscar_productos", { texto: "¿A cómo está la Michelada, pues?" }, { texto_buscado: "michelada", productos: [{}] }),
+    ])).toEqual([{ funcion: "buscar_productos", parametros: { texto: "michelada" } }]);
+    expect(consultasParaRecordar([
+      ejecucion(1, "buscar_productos", { texto: "una frase cualquiera del dueño" }, { texto_buscado: "una frase cualquiera del dueño", productos: [] }),
+    ])).toEqual([]);
+    expect(consultasParaRecordar([])).toEqual([]);
+  });
+
+  test("algo mal guardado cuenta como nada", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    for (const valor of ["no es json", "{}", '{"en":"x","consultas":[]}', JSON.stringify({ en: AHORA.getTime(), consultas: [{ funcion: "DROP TABLE", parametros: {} }, 5, null] })]) {
+      await env.ESTADO.put(claveUltima(chat), valor);
+      expect(await leerUltima(env, chat, AHORA)).toEqual([]);
+    }
+  });
+});
+
+// ------------------------------------------------------------------ contra Postgres
+
+describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres · %s", (proveedor) => {
+  const entorno = envCon(proveedor);
+
+  test("guarda: una cifra respaldada pasa y se envía la respuesta del modelo", async () => {
+    const { textos, registros, peticiones } = await preguntar("¿cuántos gallos se vendieron ayer?", [
+      { llamadas: [BUSCAR_GALLO] }, { llamadas: [VENTAS_GALLO] }, { texto: RESPUESTA_VENTAS },
+    ], { entorno });
+    expect(textos).toEqual([RESPUESTA_VENTAS]);
+    expect(peticiones).toHaveLength(3);
+    expect(registros.map((r) => r.evento)).toEqual(["herramienta", "herramienta", "mensaje"]);
+    expect(registros.at(-1)).toMatchObject({
+      evento: "mensaje", funcion: "ventas", rondas: 2, peticiones: 3, tokens_entrada: 300, tokens_salida: 60, costo_usd: 0.00006,
+    });
+  });
+
+  test("guarda: una cifra inventada se bloquea y sale la plantilla con las cifras de la base", async () => {
+    const inventada = RESPUESTA_VENTAS.replace("22 Gallos", "23 Gallos");
+    const { textos, registros, lineas } = await preguntar("¿cuántos gallos se vendieron ayer?", [
+      { llamadas: [BUSCAR_GALLO] }, { llamadas: [VENTAS_GALLO] }, { texto: inventada },
+    ], { entorno });
+    expect(textos).toEqual([[
+      "Ventas, miércoles 18 de noviembre de 2026:",
+      "- Gallo: 22 unidades, Q500",
+      "   · Gallo: 10, Q200",
+      "   · Cubetazo gallo: 2 (×6 = 12 unidades), Q300",
+      "",
+      "Datos hasta las 11:48 p. m. del miércoles 18 de noviembre.",
+    ].join("\n")]);
+    expect(textos[0]).not.toContain("23");
+    // Se registra el bloqueo, sin el texto: ni la respuesta, ni la cifra, ni los resultados.
+    expect(registros).toContainEqual({ evento: "cifra_sin_respaldo", chat: await hashChat(DUENO, SECRETO), funcion: "ventas" });
+    const todo = lineas.join("\n");
+    for (const texto of ["Gallos", "sueltos", "23 ", "Q500", "Cubetazo", "noviembre"]) expect(todo).not.toContain(texto);
+  });
+
+  test("guarda: también bloquea una suma que el modelo hizo por su cuenta", async () => {
+    // 575 + 120 no está en ningún resultado.
+    const { textos, registros } = await preguntar("¿cómo nos fue ayer?", [
+      { llamadas: [RESUMEN_AYER] }, { texto: "Ayer vendió Q575 y perdió Q120: en total movió Q695." },
+    ], { entorno });
+    expect(registros.map((r) => r.evento)).toContain("cifra_sin_respaldo");
+    expect(textos[0]).toContain("Resumen, miércoles 18 de noviembre de 2026:\nVendió: Q575 (17 productos)\nLe costó ese producto: Q309\nSe perdió: Q120\nGanancia: Q146.");
+    expect(textos[0]).not.toContain("695");
+  });
+
+  test("el resumen de «ayer» redactado con las cifras de la base pasa la guarda", async () => {
+    const respuesta = "El miércoles 18 de noviembre de 2026 vendió Q575 en 17 productos. Le costó Q309, se perdió Q120 " +
+      "y la ganancia fue Q146 (no incluye sueldos, alquiler, luz ni otros gastos). Datos hasta las 11:48 p. m. del miércoles 18 de noviembre.";
+    const { textos, peticiones } = await preguntar("¿cómo nos fue ayer?", [{ llamadas: [RESUMEN_AYER] }, { texto: respuesta }], { entorno });
+    expect(textos).toEqual([respuesta]);
+    // El modelo recibió la hora ya escrita, para copiarla.
+    expect(JSON.stringify(peticiones[1]!.cuerpo)).toContain("11:48 p. m. del miércoles 18 de noviembre");
+  });
+
+  test("las palabras prohibidas que vengan de la base no llegan al dueño", async () => {
+    const { textos } = await preguntar("¿qué se perdió ayer?", [
+      { llamadas: [{ nombre: "perdidas", argumentos: { periodo: periodo("ayer") } }] }, { texto: "Hubo mermas por Q999." },
+    ], { entorno });
+    expect(textos[0]).toContain("Lo que se perdió, miércoles 18 de noviembre de 2026: Q120");
+    expect(textos[0]).toContain("- Gallo: 4, Q48 (quebrado o vencido; motivo: «quebradas»)");
+    expect(textos[0]).toContain("- Gallo: 6, Q72 (faltó en el conteo)");
+    expect(textos[0]).not.toMatch(/merma|discrepancia|ajuste/i);
+  });
+
+  test("si el modelo no escribe nada, la plantilla con los resultados", async () => {
+    const { textos, registros } = await preguntar("¿cuántos gallos hay?", [{ llamadas: [EXISTENCIAS_GALLO] }, { texto: "" }], { entorno });
+    expect(textos[0]).toBe("Existencias según el sistema:\n- Gallo: 70 (último conteo: 67, el miércoles 18 de noviembre)\n\nDatos hasta las 11:48 p. m. del miércoles 18 de noviembre.");
+    expect(registros.at(-1)).toMatchObject({ evento: "mensaje", funcion: "existencias", codigo_error: "modelo_respuesta" });
+  });
+
+  test("llamadas en paralelo contra la misma conexión, y tope de 3 rondas", async () => {
+    const { textos, peticiones, registros } = await preguntar("¿cuántos gallos hay y cuántos se vendieron ayer?", [
+      { llamadas: [BUSCAR_GALLO] },
+      { llamadas: [VENTAS_GALLO, EXISTENCIAS_GALLO] },
+      { llamadas: [RESUMEN_AYER] },
+      { texto: "Ayer se vendieron 22 Gallos y quedan 70." },
+      { texto: "no debería llegar aquí" },
+    ], { entorno });
+    expect(textos).toEqual(["Ayer se vendieron 22 Gallos y quedan 70."]);
+    expect(peticiones).toHaveLength(4);
+    expect(registros.filter((r) => r.evento === "herramienta").map((r) => r.funcion)).toEqual(["buscar_productos", "ventas", "existencias", "resumen"]);
+    expect(registros.at(-1)).toMatchObject({ rondas: 3, peticiones: 4 });
+  });
+
+  test("un error de la herramienta que el modelo puede explicar no es una falla", async () => {
+    const futuro = { nombre: "resumen", argumentos: { periodo: periodo("dia", { desde: { dia: 25, mes: 12, anio: 2026 } }) } };
+    const { textos, registros } = await preguntar("¿cuánto se vendió el 25 de diciembre?", [
+      { llamadas: [futuro] }, { texto: "Solo tengo datos hasta hoy; del 25 de diciembre todavía no hay nada." },
+    ], { entorno });
+    expect(textos).toEqual(["Solo tengo datos hasta hoy; del 25 de diciembre todavía no hay nada."]);
+    expect(registros).toContainEqual(expect.objectContaining({ evento: "herramienta", funcion: "resumen", error_herramienta: "fecha_futura" }));
+    expect(registros.at(-1)).toMatchObject({ evento: "mensaje" });
+  });
+
+  test("seguimiento: la consulta anterior llega al modelo como función y parámetros (CA-15)", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    await preguntar("¿cuántos gallos se vendieron ayer?", [
+      { llamadas: [BUSCAR_GALLO] }, { llamadas: [VENTAS_GALLO] }, { texto: RESPUESTA_VENTAS },
+    ], { entorno });
+    vi.restoreAllMocks();
+
+    // En KV queda solo la función con sus parámetros: nada de la pregunta, la respuesta ni los resultados.
+    const guardado = (await env.ESTADO.get(claveUltima(chat)))!;
+    expect(JSON.parse(guardado).consultas).toEqual([{ funcion: "ventas", parametros: VENTAS_GALLO.argumentos }]);
+    for (const texto of ["gallo", "Gallo", "vendieron", "500", "miércoles"]) expect(guardado).not.toContain(texto);
+
+    // Cinco minutos después: «¿y antier?» lleva la consulta anterior como contexto.
+    const antier = { ...VENTAS_GALLO, argumentos: { ...VENTAS_GALLO.argumentos, periodo: periodo("hace_n_dias", { n: 2 }) } };
+    const despues = new Date(AHORA.getTime() + 5 * 60_000);
+    const segunda = await preguntar("¿y antier?", [{ llamadas: [antier] }, { texto: "El martes 17 de noviembre de 2026 no hay ventas de Gallo." }], { entorno, ahora: despues });
+    const mensaje = mensajeRecibido(segunda.peticiones[0]!);
+    expect(mensaje).toContain("Consulta anterior de este chat (hace menos de 15 minutos):\n- ventas " + JSON.stringify(VENTAS_GALLO.argumentos));
+    expect(mensaje).toContain('«antier»: periodo {"tipo":"hace_n_dias","n":2}.');
+    expect(mensaje).toContain("<mensaje_del_dueno>\n¿y antier?\n</mensaje_del_dueno>");
+    expect(segunda.textos).toEqual(["El martes 17 de noviembre de 2026 no hay ventas de Gallo."]);
+    // La nueva consulta reemplaza a la anterior.
+    expect(JSON.parse((await env.ESTADO.get(claveUltima(chat)))!).consultas).toEqual([{ funcion: "ventas", parametros: antier.argumentos }]);
+    vi.restoreAllMocks();
+
+    // Otro chat no ve la consulta de este; y a los 15 minutos ya no se pasa.
+    const otro = await preguntar("¿y ayer?", [{ texto: "¿Qué quiere consultar de ayer?" }], { entorno, ahora: despues, chat: 5550002222 });
+    expect(mensajeRecibido(otro.peticiones[0]!)).not.toContain("Consulta anterior");
+    vi.restoreAllMocks();
+    const tarde = await preguntar("¿y ayer?", [{ texto: "¿Qué quiere consultar de ayer?" }], { entorno, ahora: new Date(despues.getTime() + 15 * 60_000) });
+    expect(mensajeRecibido(tarde.peticiones[0]!)).not.toContain("Consulta anterior");
+  });
+
+  test("un saludo no borra la consulta anterior", async () => {
+    await preguntar("¿cómo nos fue ayer?", [{ llamadas: [RESUMEN_AYER] }, { texto: "Vendió Q575." }], { entorno });
+    vi.restoreAllMocks();
+    await preguntar("gracias", [{ texto: "Con gusto." }], { entorno, ahora: new Date(AHORA.getTime() + 60_000) });
+    vi.restoreAllMocks();
+    const tercera = await preguntar("¿y antier?", [{ texto: "¿De qué?" }], { entorno, ahora: new Date(AHORA.getTime() + 120_000) });
+    expect(mensajeRecibido(tercera.peticiones[0]!)).toContain("- resumen " + JSON.stringify(RESUMEN_AYER.argumentos));
+  });
+
+  test("de punta a punta: webhook → modelo simulado → herramientas contra Postgres → respuesta en Telegram", async () => {
+    // El webhook usa la hora real: se fija el reloj en AHORA para que «ayer» sea el día D.
+    vi.useFakeTimers({ toFake: ["Date"], now: AHORA });
+    const lineas = capturarConsola();
+    const red = interceptarRed([
+      { llamadas: [BUSCAR_GALLO], uso: { entrada: 2_100, salida: 40 } },
+      { llamadas: [VENTAS_GALLO, EXISTENCIAS_GALLO], uso: { entrada: 2_400, salida: 90 } },
+      { texto: `${RESPUESTA_VENTAS} En bodega quedan 70.`, uso: { entrada: 3_000, salida: 110 } },
+    ]);
+    const pregunta = "¿cuántos gallitos se vendieron anoche y cuántos quedan?";
+
+    const respuesta = await llamar(solicitud(update({ texto: pregunta })), entorno);
+
+    expect(respuesta.status).toBe(200);
+    expect(red.desconocidas).toEqual([]);
+    // Telegram: primero «escribiendo…», después un solo mensaje con la respuesta.
+    expect(red.acciones).toEqual([{ chat_id: DUENO, action: "typing" }]);
+    expect(red.enviados).toEqual([{
+      url: `https://api.telegram.org/bot${TOKEN}/sendMessage`, chat_id: DUENO, text: `${RESPUESTA_VENTAS} En bodega quedan 70.`,
+    }]);
+
+    // El modelo: 3 peticiones; recibió la pregunta, las pistas y los resultados reales de la base.
+    expect(red.peticiones).toHaveLength(3);
+    expect(mensajeRecibido(red.peticiones[0]!)).toContain(pregunta);
+    expect(mensajeRecibido(red.peticiones[0]!)).toContain("«gallitos»: busque «gallo».");
+    const ultima = JSON.stringify(red.peticiones[2]!.cuerpo);
+    for (const dato of ["Cubetazo gallo", "base_unidades", "500.00", "existencias", "2026-11-18T23:48:00-06:00", "miércoles 18 de noviembre de 2026"]) {
+      expect(ultima, dato).toContain(dato);
+    }
+
+    // Registros: una línea por herramienta y la del mensaje, con tokens y costo; nada de texto.
+    const registros = lineas.map((l) => JSON.parse(l) as Record<string, unknown>);
+    const chat = await hashChat(DUENO, SECRETO);
+    expect(registros.map((r) => [r.evento, r.funcion])).toEqual([
+      ["herramienta", "buscar_productos"], ["herramienta", "ventas"], ["herramienta", "existencias"], ["mensaje", "existencias"],
+    ]);
+    // 7500 × 0.10 + 240 × 0.50 = 870 millonésimas de USD.
+    expect(registros.at(-1)).toEqual({
+      evento: "mensaje", chat, funcion: "existencias", duracion_ms: 0,
+      tokens_entrada: 7_500, tokens_salida: 240, costo_usd: 0.00087, rondas: 2, peticiones: 3,
+    });
+    const todo = lineas.join("\n");
+    for (const prohibido of [
+      pregunta, "gallitos", RESPUESTA_VENTAS, "Gallos", "Q500", "Cubetazo", "miércoles", "70.",
+      TOKEN, SECRETO, String(DUENO), "clave-inventada", "api.openai.com", "api.anthropic.com",
+    ]) {
+      expect(todo, prohibido).not.toContain(prohibido);
+    }
+
+    // Estado: el gasto del día y la última consulta (las dos de la última ronda).
+    expect(await env.ESTADO.get(claves.gasto("2026-11-19"))).toBe("870");
+    expect(JSON.parse((await env.ESTADO.get(claveUltima(chat)))!).consultas).toEqual([
+      { funcion: "ventas", parametros: VENTAS_GALLO.argumentos },
+      { funcion: "existencias", parametros: EXISTENCIAS_GALLO.argumentos },
+    ]);
+  });
+});

@@ -31,3 +31,7 @@ Marca `[x]` al terminar. Entre paréntesis, el criterio que cubre cada tarea.
 - [ ] T19. Prueba cruzada: el resumen de «ayer» contra el PDF (CA-8).
 - [ ] T20. Producción: `setWebhook` con `secret_token`, primero solo con el chat de Julio y después con los dueños.
 - [ ] T21. Una semana de monitoreo: `getWebhookInfo`, gasto diario y errores; registrar en `resultados.md`.
+
+## Sprint 2
+
+- [ ] T22. La semana antepasada como período propio (decisión de Julio, 30/11). Hoy no hay un tipo para ella sola: `resumen(semana_pasada)` la trae en `periodo_anterior`, y las demás consultas no pueden pedirla. Toca `periodo` (CONTRATO §4.2), `fechas.ts` con sus vectores, los esquemas de las herramientas, `sinonimos.ts` y el banco (`banco-preguntas.md` §3).

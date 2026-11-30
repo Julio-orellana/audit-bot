@@ -370,6 +370,15 @@
       "esperado": {"herramienta":"ventas","parametros":{"categorias":["Cervezas","Cubetazos"]},"periodo":null}
     },
     {
+      "id": "V11-e",
+      "texto": "¿cuánto pisto de chelas hubo ayer?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "Dinero de una categoría: `ventas` con ese filtro, no `resumen`, que no filtra (decisión de Julio, 30/11).",
+      "esperado": {"herramienta":"ventas","parametros":{"categorias":["Cervezas","Cubetazos"]},"periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
+    },
+    {
       "id": "V12-a",
       "texto": "¿Cuántos Gallos se vendieron esta semana?",
       "tipo": "normal",
@@ -642,8 +651,17 @@
       "tipo": "normal",
       "origen": "banco",
       "conjunto": "completo",
-      "nota": "«¿cómo va…?» sin otra fecha es hoy (decisión de Julio, 29/11), aunque la fila dice este_mes.",
-      "esperado": {"herramienta":"ventas","productos":["corona"],"busqueda":"corona","periodo":{"tipo":"hoy"},"periodo_resuelto":{"desde":"2026-11-25","hasta":"2026-11-25"}}
+      "nota": "Con producto, «¿cómo va…?» sigue la fila: este mes (decisión de Julio, 30/11).",
+      "esperado": {"herramienta":"ventas","productos":["corona"],"busqueda":"corona","periodo":{"tipo":"este_mes"},"periodo_resuelto":{"desde":"2026-11-01","hasta":"2026-11-25"}}
+    },
+    {
+      "id": "V21-d",
+      "texto": "¿cuánto se vendió de Corona?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "Dinero de un producto: `ventas` de ese producto, no `resumen`. Sin fecha: periodo null (decisión de Julio, 30/11).",
+      "esperado": {"herramienta":"ventas","productos":["corona"],"busqueda":"corona","periodo":null}
     },
     {
       "id": "V22-a",
@@ -660,6 +678,15 @@
       "origen": "banco",
       "conjunto": "completo",
       "esperado": {"herramienta":"buscar_productos","parametros":{"texto":"michelada"}}
+    },
+    {
+      "id": "V22-d",
+      "texto": "¿a cuánto vendemos el Old Parr litro?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "«litro» junto a otro producto no es Gallo litro. Se pide el precio porque el catálogo sintético no tiene Old Parr.",
+      "esperado": {"herramienta":"buscar_productos","parametros":{"texto":"old parr litro"}}
     },
     {
       "id": "I01-a",
@@ -731,6 +758,15 @@
       "tipo": "normal",
       "origen": "banco",
       "conjunto": "completo",
+      "esperado": {"herramienta":"existencias","productos":["gallo"],"busqueda":"gallo"}
+    },
+    {
+      "id": "I02-e",
+      "texto": "¿todavía queda un puro gallo?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "«puro» es un intensificador: no se buscan cigarros (decisión de Julio, 30/11).",
       "esperado": {"herramienta":"existencias","productos":["gallo"],"busqueda":"gallo"}
     },
     {
@@ -908,6 +944,15 @@
       "tipo": "normal",
       "origen": "banco",
       "conjunto": "completo",
+      "esperado": {"herramienta":"existencias","parametros":{"categorias":["Gaseosas"]}}
+    },
+    {
+      "id": "I09-d",
+      "texto": "¿cómo vamos de gaseosas?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "«¿cómo vamos de…?» con un producto o categoría pregunta cuánto queda, sin período (decisión de Julio, 30/11).",
       "esperado": {"herramienta":"existencias","parametros":{"categorias":["Gaseosas"]}}
     },
     {

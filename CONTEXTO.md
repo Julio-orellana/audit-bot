@@ -96,6 +96,3 @@ Cada mañana, los dueños del bar (un matrimonio) reciben en Telegram un **PDF A
 - Si quieren también el PDF por correo.
 
 ## 8. Referencias
-
-- `referencias/reporte-diario-ejemplo.pdf`: diseño aprobado del PDF (datos inventados).
-- `referencias/generar_muestra.py`: script de `reportlab` que lo genera; sirve de base para la fase 2.

@@ -10,7 +10,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import gitignore from "../../.gitignore?raw";
 import paquete from "../package.json";
 import leeme from "../README.md";
+import { HERRAMIENTAS } from "../src/herramientas";
 import { MAX_CUERPO_BYTES, MAX_PREGUNTA, PLAZO_ENTREGA_MS, procesar } from "../src/index";
+import { depurar, FUNCION_DESCONOCIDA, FUNCIONES_INTERNAS } from "../src/registro";
 import { enviarMensaje, esUpdate, TIEMPO_ENVIO_MS } from "../src/telegram";
 import { TEXTOS } from "../src/textos";
 import { DUENO, clavesKv, env, interceptarRed, llamar, solicitud, update } from "./utiles";
@@ -170,5 +172,46 @@ describe("A2-11 · el envío a Telegram usa el tiempo que queda", () => {
     expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([7_000, 3_000]);
     expect(red.enviados).toHaveLength(2);
     expect(envio).toEqual({ ok: false, sinTiempo: true });
+  });
+});
+
+// ------------------------------------------------------------------ A2-06
+
+/** Los registros de `procesar`, ya leídos como JSON. */
+function capturarRegistros() {
+  const lineas: string[] = [];
+  for (const metodo of ["log", "info", "warn", "error", "debug"] as const) {
+    vi.spyOn(console, metodo).mockImplementation((...args: unknown[]) => {
+      lineas.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+    });
+  }
+  return { lineas, leer: () => lineas.map((l) => JSON.parse(l) as Record<string, unknown>) };
+}
+
+describe("A2-06 · `funcion` del registro es una lista cerrada", () => {
+  test("una etiqueta ajena al vocabulario se sustituye, aunque tenga forma de nombre", () => {
+    expect(depurar({ evento: "herramienta", funcion: "muestra_sintetica" }).funcion).toBe(FUNCION_DESCONOCIDA);
+    expect(depurar({ evento: "mensaje", funcion: "clave_secreta_abc" }).funcion).toBe(FUNCION_DESCONOCIDA);
+    // Lo que ni siquiera tiene forma de nombre sigue sin salir.
+    expect(depurar({ evento: "mensaje", funcion: "¿cuántas hay?" })).toEqual({ evento: "mensaje" });
+  });
+
+  test("las 6 herramientas y los motivos internos salen tal cual", () => {
+    for (const funcion of [...HERRAMIENTAS.map((h) => h.name), ...FUNCIONES_INTERNAS]) {
+      expect(depurar({ evento: "mensaje", funcion }).funcion).toBe(funcion);
+    }
+  });
+
+  test("de punta a punta: el nombre de herramienta que inventa el proveedor no llega al registro", async () => {
+    interceptarRed([
+      { llamadas: [{ nombre: "dato_del_dueno_filtrado", argumentos: {} }] },
+      { texto: "No pude consultar eso." },
+    ]);
+    const registros = capturarRegistros();
+    await procesar(env, siguienteUpdate++, mensajeDe("¿cuánto se vendió ayer?"), AHORA);
+    expect(registros.lineas.join("\n")).not.toContain("dato_del_dueno_filtrado");
+    expect(registros.leer()).toContainEqual(expect.objectContaining({
+      evento: "herramienta", funcion: FUNCION_DESCONOCIDA, error_herramienta: "herramienta_desconocida",
+    }));
   });
 });

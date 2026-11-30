@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import gitignore from "../../.gitignore?raw";
 import paquete from "../package.json";
 import leeme from "../README.md";
-import { claveAclaracion, leerOpciones, opcionesParaGuardar, type Opcion } from "../src/aclaracion";
+import { claveAclaracion, guardarAclaracion, leerOpciones, opcionesParaGuardar, tomarAclaracion, type Opcion } from "../src/aclaracion";
 import * as guarda from "../src/guarda_cifras";
 import { afirmaUnDato, cifrasConRespaldo, extraerCifras, revisarCifras } from "../src/guarda_cifras";
 import type { Env } from "../src/env";
@@ -819,6 +819,20 @@ describe("A2-04 · riesgo residual documentado (plan §6)", () => {
     expect(cupos.filter((c) => c.permitido)).toHaveLength(2);
     // El siguiente, ya en serie, sí encuentra el contador escrito.
     expect((await contar()).permitido).toBe(false);
+  });
+
+  test("dos mensajes SIMULTÁNEOS después de una aclaración pueden leerla los dos", async () => {
+    const { entorno } = kvEnMemoria();
+    const parametros = { producto_ids: [1], categorias: null, orden: null, limite: null };
+    const opciones: Opcion[] = [
+      { herramienta: "ventas", parametros: { ...parametros, periodo: null } }, { herramienta: "existencias", parametros },
+    ];
+    await guardarAclaracion(entorno, "0123456789abcdef", opciones, AHORA);
+    const tomar = () => tomarAclaracion(entorno, "0123456789abcdef", AHORA);
+    const leidas = await Promise.all([tomar(), tomar()]);
+    expect(leidas.filter((l) => l !== null)).toHaveLength(2);
+    // En serie se gasta al leerla: el siguiente ya no la encuentra.
+    expect(await tomar()).toBeNull();
   });
 
   test("dos preguntas SIMULTÁNEAS pueden reservar las dos el mismo saldo; el exceso queda acotado y nada se pierde", async () => {

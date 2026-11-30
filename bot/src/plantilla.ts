@@ -211,15 +211,37 @@ const TIPO_REVISAR: Record<string, string> = {
   sobrante_sin_revisar: "Sobró en el conteo y todavía no se ha revisado",
   revisar_de_nuevo: "Un conteo cambió y hay que revisarlo de nuevo",
   faltante_descartado: "Se revisó un faltante y se decidió no contarlo",
-  faltante_reducido: "Un faltante se confirmó solo en parte",
   reloj_mal_puesto: "Registro hecho con la hora del equipo mal puesta",
 };
+
+/**
+ * Un faltante confirmado solo en parte, sin decir quién lo redujo (auditoría A1, A09): si
+ * Audit App recalculó el faltante antes de cerrarlo, la diferencia con el conteo no la
+ * decidió nadie. Se cuenta como diferencia frente al conteo, igual que el PDF:
+ * «En el conteo del lunes 16 de noviembre faltaban 6 Gallo; al cerrarlo se confirmaron 2.»
+ */
+function faltanteReducido(e: Objeto): string {
+  const detalle = (typeof e.detalle === "object" && e.detalle !== null ? e.detalle : {}) as Objeto;
+  const cuando = fechaCorta(detalle.fecha_conteo) ?? fechaCorta(e.dia);
+  const faltaban = numero(e.cantidad);
+  const confirmadas = numero(detalle.cantidad_confirmada);
+  const que = unir(" ", faltaban, texto(e.producto));
+  const inicio = `En el conteo${cuando ? ` del ${cuando}` : ""} ${e.cantidad === 1 ? "faltaba" : "faltaban"}${que ? ` ${que}` : ""}`;
+  const cierre = confirmadas === null || confirmadas === "0"
+    ? "al cerrarlo no se confirmó ninguno"
+    : `al cerrarlo se ${detalle.cantidad_confirmada === 1 ? "confirmó" : "confirmaron"} ${confirmadas}`;
+  return `- ${inicio}; ${cierre}.`;
+}
 
 function pendientes(r: Objeto): string[] {
   const elementos = lista(r.elementos);
   if (elementos.length === 0) return ["No hay nada para revisar."];
   const lineas = [`Para revisar${numero(r.total_filas) ? `: ${numero(r.total_filas)}` : ""}`];
   for (const e of elementos) {
+    if (e.tipo === "faltante_reducido") {
+      lineas.push(faltanteReducido(e));
+      continue;
+    }
     const que = (typeof e.tipo === "string" && TIPO_REVISAR[e.tipo]) || "Hay algo para revisar";
     const motivo = texto(e.motivo);
     lineas.push(`- ${que}: ${unir(" · ",

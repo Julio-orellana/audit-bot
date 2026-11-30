@@ -38,7 +38,7 @@ bot/
 5. Topes: mensajes del chat y gasto del día. Si se pasó alguno, respuesta fija.
 6. `sendChatAction: typing`.
 7. Modelo con las 6 herramientas. Hasta 3 rondas de llamadas, que pueden ser en paralelo. 15 s máximo por llamada y 25 s en total.
-   - **Antes de llamar al modelo** se mira si hay una aclaración pendiente (`aclaracion:<chat>`, §6). Si el mensaje tiene 4 palabras o menos y nombra una sola opción (o «los dos»), el servidor ejecuta esa llamada y el modelo recibe solo los resultados, con las herramientas cerradas: el texto del dueño no se le pasa. Si no coincide, la aclaración se borra y el mensaje sigue como pregunta nueva.
+   - **Antes de llamar al modelo** se mira si hay una aclaración pendiente (`aclaracion:<chat>`, §6). Si el mensaje tiene 4 palabras o menos y nombra una sola opción (o «los dos», «todos»), el servidor ejecuta esa llamada y el modelo recibe solo los resultados, con las herramientas cerradas: el texto del dueño no se le pasa. Si no coincide, la aclaración se borra y el mensaje sigue como pregunta nueva.
    - **Si el modelo pide una aclaración**, agrega al final de su texto un bloque `<opciones>` con la llamada de cada opción. El servidor lo quita del texto, lo valida y lo guarda (§6).
    - **Fuera de tiempo** (15 s de una petición o 25 s en total): si alguna herramienta que no sea `buscar_productos` ya respondió con datos, se envía la plantilla de `plantilla.ts` con esos resultados —con su período, «datos hasta» aunque el período sea viejo, y el aviso de §5— y se registra `fuera_de_tiempo_plantilla`. Vale también para lo que alcanzó a responder en una ronda a medias. Sin ningún resultado con datos, o solo con resultados de `buscar_productos`, la respuesta fija de falla.
 8. Guarda de cifras (R1).
@@ -95,7 +95,7 @@ Límite de la plataforma: Cloudflare cancela lo que sigue pendiente en `waitUnti
 | `gasto:<AAAA-MM-DD>` | USD acumulados | 3 días |
 | `msj:<hash chat>:<AAAA-MM-DD>` | contador | 2 días |
 | `ultima:<hash chat>` | función y parámetros de la última consulta, **sin texto** | 15 min |
-| `aclaracion:<hash chat>` | las dos opciones de una aclaración, cada una como herramienta y parámetros, **sin texto** | 10 min |
+| `aclaracion:<hash chat>` | las opciones de una aclaración (2; o de 2 a 4 entre productos), cada una como herramienta y parámetros, y entre productos su id y su nombre del catálogo, **sin texto del dueño** | 10 min |
 
 Unas 5 escrituras por mensaje (la de `ultima:` solo si hubo consulta), muy por debajo del límite diario de escrituras del plan gratuito de KV con dos usuarios. Que KV tarde en propagar no importa a esta escala: en el peor caso el tope se pasa por una pregunta.
 
@@ -110,7 +110,7 @@ Unas 5 escrituras por mensaje (la de `ultima:` solo si hubo consulta), muy por d
 
 **Qué guarda `aclaracion:`** (`aclaracion.ts`):
 
-- El valor es `{ "en": <milisegundos>, "opciones": [{ "herramienta", "parametros" }, { "herramienta", "parametros" }] }`: una opción de `ventas` y una de `existencias`. Nunca el texto del dueño ni el de la respuesta.
+- El valor es `{ "en": <milisegundos>, "opciones": [{ "herramienta", "parametros" }, { "herramienta", "parametros" }] }`: una opción de `ventas` y una de `existencias`. En una aclaración entre productos (abajo), cada opción lleva además `producto_id` y `nombre`. Nunca el texto del dueño ni el de la respuesta.
 - **Formato del modelo.** Al final de su mensaje: `<opciones>[{"herramienta":"ventas","parametros":{…}},{"herramienta":"existencias","parametros":{…}}]</opciones>`. El servidor quita el bloque siempre (también si está mal o sin cerrar) y solo guarda si: es una lista JSON de exactamente dos opciones; cada una tiene solo `herramienta` y `parametros`; las herramientas son distintas y tienen palabras clave; y `parametros` cumple el esquema estricto de esa herramienta (CONTRATO §4.3: todas las propiedades y ninguna de más). Los nombres de categoría se cambian por los del catálogo (`categorias.sql`); si uno no existe, no se guarda. Así en KV solo quedan ids, números, valores enumerados y nombres del catálogo.
 - Se guarda solo si la pregunta del modelo es lo que de verdad se le envió al dueño (si la guarda de cifras la bloqueó, no).
 - **Palabras clave**, fijas en el código (no se guardan). Una palabra del mensaje coincide si empieza con una de ellas, sin tildes ni mayúsculas:
@@ -119,9 +119,11 @@ Unas 5 escrituras por mensaje (la de `ultima:` solo si hubo consulta), muy por d
   | --- | --- |
   | `ventas` | `vend`, `venta`, `salier`, `salio` |
   | `existencias` | `qued`, `hay`, `bodega`, `existencia`, `inventario` |
-  | las dos | `los dos`, `las dos`, `ambos`, `ambas` |
+  | todas | `los dos`, `las dos`, `ambos`, `ambas` (solo con 2 opciones), `los tres`, `las tres` (con 3), `los cuatro`, `las cuatro` (con 4), `todos`, `todas` |
 
 - **Cuándo coincide** el siguiente mensaje: tiene 4 palabras o menos; sus palabras clave son de una sola opción (o es una frase de «las dos», sin nombrar ninguna); y fuera de ellas solo lleva palabras de relleno («los», «que», «se», «cuántos»…). Si dice algo más («vendidos ayer», «los de corona», «no»), no coincide: una palabra de más puede cambiar lo que se pide, y eso lo tiene que leer el modelo.
+- **Aclaración entre productos** (29/11/2026). Cuando el modelo pregunta cuál de varios productos distintos («¿Gallo o Gallo lata?»), el bloque lleva de 2 a 4 opciones `{ "herramienta", "parametros", "producto_id" }`. Se guarda solo si: todas son de la misma herramienta (`ventas` o `existencias`) y de productos distintos; cada una pide solo su producto (`producto_ids` = `[producto_id]`, `categorias` nulo) y cumple el esquema estricto; y cada `producto_id` salió en los resultados de `buscar_productos` de **esa** conversación. El servidor le agrega a cada opción `nombre`: el nombre de ese resultado, normalizado (§1.3 del contrato, palabras de `a-z0-9` separadas por un espacio). Es un dato del catálogo; el modelo no lo manda y el texto del dueño nunca se guarda.
+- **Cuándo coincide** entre productos: 4 palabras o menos; fuera del relleno (el de arriba más «un», «una», «ese»…) y de las palabras clave de la herramienta («la lata que queda»), todas las palabras están, enteras y sin la «s» final, en el nombre de **una sola** opción («lata» → Gallo lata). «normal», «sola», «solo», «sencillo» o «regular» eligen la opción cuyo nombre está contenido en el de todas las demás (Gallo frente a Gallo lata); si una de esas palabras es parte de un nombre, cuenta como nombre. Una frase de «todas» elige todas si no dice nada más. Si coincide con más de una opción («gallo») o con ninguna («corona», «la lata normal»), va como pregunta nueva.
 - Leerla la gasta: se borra al llegar el siguiente mensaje de texto del chat, coincida o no. Los comandos y los mensajes que no son texto no la tocan. Una lectura más por pregunta; la escritura y el borrado, solo cuando hay aclaración.
 
 ## 7. Configuración

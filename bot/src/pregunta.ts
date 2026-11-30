@@ -86,6 +86,22 @@ async function oNada<T>(promesa: Promise<T>, ms: number): Promise<T | null> {
   }
 }
 
+/**
+ * Los productos que devolvió buscar_productos en esta conversación (id → nombre del
+ * catálogo): solo esos pueden ser opciones de una aclaración entre productos.
+ */
+export function productosEncontrados(conversacion: Pick<Conversacion, "ejecuciones">): Map<number, string> {
+  const encontrados = new Map<number, string>();
+  for (const e of conversacion.ejecuciones) {
+    if (e.nombre !== "buscar_productos" || codigoDeError(e.resultado) !== undefined) continue;
+    const productos = Array.isArray(e.resultado.productos) ? e.resultado.productos : [];
+    for (const p of productos as Record<string, unknown>[]) {
+      if (Number.isSafeInteger(p?.producto_id) && typeof p.nombre === "string") encontrados.set(p.producto_id as number, p.nombre);
+    }
+  }
+  return encontrados;
+}
+
 /** La herramienta con datos que respondió la pregunta (la última), para el registro. */
 function funcionPrincipal(conversacion: Conversacion): string {
   const nombres = conversacion.ejecuciones.map((e) => e.nombre);
@@ -132,7 +148,8 @@ export async function responderPregunta(
   });
   const elegidas = pendientes === null ? null : opcionesElegidas(pregunta, pendientes);
   if (elegidas !== null) {
-    registrar({ evento: "aclaracion_elegida", chat, funcion: elegidas.length === 1 ? elegidas[0]!.herramienta : "las_dos" });
+    const funcion = elegidas.length === 1 ? elegidas[0]!.herramienta : elegidas.length === 2 ? "las_dos" : "todas";
+    registrar({ evento: "aclaracion_elegida", chat, funcion });
   }
 
   let conversacion: Conversacion;
@@ -172,7 +189,9 @@ export async function responderPregunta(
     if (separado.bloque !== null && elegidas === null && conversacion.error === undefined) {
       const leidas = texto === "" ? null : leerOpciones(separado.bloque);
       // Los nombres de categoría se cambian por los del catálogo: necesita la base, todavía abierta.
-      aclaracion = leidas === null ? null : await oNada(opcionesParaGuardar(leidas, contexto), vence - reloj());
+      // Entre productos, cada producto_id tiene que haber salido en buscar_productos de esta conversación.
+      aclaracion = leidas === null ? null
+        : await oNada(opcionesParaGuardar(leidas, contexto, productosEncontrados(conversacion)), vence - reloj());
     }
   } finally {
     if (lector !== null) {

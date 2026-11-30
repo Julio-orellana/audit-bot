@@ -10,10 +10,14 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import gitignore from "../../.gitignore?raw";
 import paquete from "../package.json";
 import leeme from "../README.md";
-import { MAX_CUERPO_BYTES, MAX_PREGUNTA } from "../src/index";
-import { esUpdate } from "../src/telegram";
+import { MAX_CUERPO_BYTES, MAX_PREGUNTA, PLAZO_ENTREGA_MS, procesar } from "../src/index";
+import { enviarMensaje, esUpdate, TIEMPO_ENVIO_MS } from "../src/telegram";
 import { TEXTOS } from "../src/textos";
-import { DUENO, clavesKv, interceptarRed, llamar, solicitud, update } from "./utiles";
+import { DUENO, clavesKv, env, interceptarRed, llamar, solicitud, update } from "./utiles";
+
+const AHORA = new Date("2026-11-29T18:00:00Z");
+const mensajeDe = (text: string) => ({ message_id: 1, chat: { id: DUENO, type: "private" as const }, text });
+let siguienteUpdate = 900_000;
 
 beforeEach(async () => {
   await reset();
@@ -122,5 +126,49 @@ describe("A2-09 · el cuerpo se limita antes de interpretarlo", () => {
     expect("¿cuánto se vendió ayer? ".repeat(60).length).toBeGreaterThan(MAX_PREGUNTA);
     expect(red.peticiones).toEqual([]);
     expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.muyLargo]);
+  });
+});
+
+// ------------------------------------------------------------------ A2-11
+
+describe("A2-11 · el envío a Telegram usa el tiempo que queda", () => {
+  test("con el tiempo del turno consumido, el envío recibe solo el margen restante", async () => {
+    const red = interceptarRed();
+    const simulado = red.espia.getMockImplementation()!;
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    let reloj = 0;
+    red.espia.mockImplementation(async (entrada, init) => {
+      const respuesta = await simulado(entrada, init);
+      if (String(entrada).endsWith("/responses")) reloj = 24_999;
+      return respuesta;
+    });
+    await procesar(env, siguienteUpdate++, mensajeDe("Hola"), AHORA, { reloj: () => reloj });
+    expect(red.enviados).toHaveLength(1);
+    const concedido = Number(timeout.mock.calls.at(-1)?.[0]);
+    expect(concedido).toBe(PLAZO_ENTREGA_MS - 24_999);
+    expect(concedido).toBeLessThanOrEqual(5_001);
+  });
+
+  test("con tiempo de sobra, un envío no espera más de 10 s", async () => {
+    interceptarRed();
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    expect(await enviarMensaje(env, DUENO, "hola", { vence: 60_000, reloj: () => 0 })).toEqual({ ok: true });
+    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([TIEMPO_ENVIO_MS]);
+  });
+
+  test("cada trozo de un mensaje largo recibe lo que queda, no 10 s nuevos; sin tiempo, no se envía", async () => {
+    const red = interceptarRed();
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    let reloj = 0;
+    const simulado = red.espia.getMockImplementation()!;
+    red.espia.mockImplementation(async (entrada, init) => {
+      reloj += 4_000; // cada sendMessage «tarda» 4 s
+      return simulado(entrada, init);
+    });
+    const largo = Array.from({ length: 2_100 }, () => "palabra").join(" "); // 3 trozos
+    const envio = await enviarMensaje(env, DUENO, largo, { vence: 7_000, reloj: () => reloj });
+    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([7_000, 3_000]);
+    expect(red.enviados).toHaveLength(2);
+    expect(envio).toEqual({ ok: false, sinTiempo: true });
   });
 });

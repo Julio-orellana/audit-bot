@@ -41,6 +41,8 @@ export type CodigoError =
   | "kv"
   | "telegram_http"
   | "telegram_red"
+  /** No quedaba tiempo del plazo de entrega para enviar (o seguir enviando) la respuesta. */
+  | "telegram_tiempo"
   | "inesperado"
   /** Fallas de la conversación con el modelo (`modelo/tipos.ts` y `modelo/conversar.ts`). */
   | CodigoConversacion;
@@ -72,7 +74,7 @@ const EVENTOS = new Set<string>([
   "aclaracion_guardada", "aclaracion_invalida", "aclaracion_elegida", "error",
 ]);
 const CODIGOS = new Set<string>([
-  "config_invalida", "kv", "telegram_http", "telegram_red", "inesperado",
+  "config_invalida", "kv", "telegram_http", "telegram_red", "telegram_tiempo", "inesperado",
   ...CODIGOS_MODELO, "tiempo_total", "herramienta",
 ]);
 /** Lo único que puede salir en `error_herramienta`: los códigos cerrados de las herramientas. */

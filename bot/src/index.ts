@@ -20,7 +20,7 @@ import type { Env } from "./env";
 import { LIMITES } from "./modelo";
 import { responderPregunta, type OpcionesPregunta } from "./pregunta";
 import { hashChat, registrar, type Evento, type Registro } from "./registro";
-import { enviarEscribiendo, enviarMensaje, esUpdate, type Mensaje } from "./telegram";
+import { enviarEscribiendo, enviarMensaje, esUpdate, type Mensaje, type Plazo } from "./telegram";
 import { TEXTOS } from "./textos";
 import { contarMensaje, hayPresupuesto, leerTopes } from "./topes";
 
@@ -117,12 +117,19 @@ function respuestaFija(mensaje: Mensaje): { funcion: string; texto: string } | n
   return null;
 }
 
-async function responder(env: Env, chatId: number, texto: string, chat: string): Promise<boolean> {
-  const envio = await enviarMensaje(env, chatId, texto);
+/**
+ * Cloudflare cancela lo pendiente en `waitUntil` a los 30 s del 200. El envío a Telegram
+ * tiene que terminar antes: su plazo vence a los 29 s de haber llegado el mensaje (A2-11).
+ */
+export const PLAZO_ENTREGA_MS = 29_000;
+
+async function responder(env: Env, chatId: number, texto: string, chat: string, plazo: Plazo): Promise<boolean> {
+  const envio = await enviarMensaje(env, chatId, texto, plazo);
   if (!envio.ok) {
     registrar({
       evento: "envio_fallido", chat,
-      codigo_error: envio.http === undefined ? "telegram_red" : "telegram_http", http: envio.http,
+      codigo_error: envio.sinTiempo ? "telegram_tiempo" : envio.http === undefined ? "telegram_red" : "telegram_http",
+      http: envio.http,
     });
   }
   return envio.ok;
@@ -138,6 +145,7 @@ export async function procesar(
   const reloj = opciones.reloj ?? Date.now;
   const inicio = reloj();
   const chatId = mensaje.chat.id;
+  const plazo: Plazo = { vence: inicio + PLAZO_ENTREGA_MS, reloj };
   let chat: string | undefined;
   try {
     chat = await hashChat(chatId, env.TELEGRAM_WEBHOOK_SECRET);
@@ -155,20 +163,20 @@ export async function procesar(
     const cupo = await contarMensaje(env, chat, ahora, topes);
     if (!cupo.permitido) {
       registrar({ evento: cupo.motivo === "dia" ? "tope_mensajes_dia" : "tope_mensajes_minuto", chat });
-      if (cupo.avisar) await responder(env, chatId, cupo.motivo === "dia" ? TEXTOS.topeDia : TEXTOS.topeMinuto, chat);
+      if (cupo.avisar) await responder(env, chatId, cupo.motivo === "dia" ? TEXTOS.topeDia : TEXTOS.topeMinuto, chat, plazo);
       return;
     }
 
     const fija = respuestaFija(mensaje);
     if (fija !== null) {
-      await responder(env, chatId, fija.texto, chat);
+      await responder(env, chatId, fija.texto, chat, plazo);
       registrar({ evento: "mensaje", chat, funcion: fija.funcion, duracion_ms: reloj() - inicio });
       return;
     }
 
     // Es una pregunta: se va a llamar al modelo, así que antes se mira el gasto del día.
     if (!(await hayPresupuesto(env, ahora, topes))) {
-      await responder(env, chatId, TEXTOS.topeDia, chat);
+      await responder(env, chatId, TEXTOS.topeDia, chat, plazo);
       registrar({ evento: "tope_gasto", chat, funcion: "tope", duracion_ms: reloj() - inicio });
       return;
     }
@@ -179,13 +187,13 @@ export async function procesar(
     const { texto, registro } = await responderPregunta(
       env, chat, mensaje.text!, ahora, inicio + limites.totalMs, topes, opciones,
     );
-    await responder(env, chatId, texto, chat);
+    await responder(env, chatId, texto, chat, plazo);
     await escribiendo;
     const linea: Registro = { ...registro, chat, duracion_ms: reloj() - inicio };
     registrar(linea);
   } catch {
     registrar({ evento: "error", chat, codigo_error: "inesperado", duracion_ms: reloj() - inicio });
-    if (chat) await responder(env, chatId, TEXTOS.falla, chat).catch(() => undefined);
+    if (chat) await responder(env, chatId, TEXTOS.falla, chat, plazo).catch(() => undefined);
   }
 }
 

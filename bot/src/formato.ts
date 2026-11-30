@@ -83,6 +83,25 @@ export function ahoraEnGuatemala(ahora: Date): { texto: string; dia: string } {
   };
 }
 
+const CON_DESFASE = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(?:(Z)|([+-]\d{2})(?::?(\d{2}))?)$/i;
+
+/**
+ * Un instante escrito con su desfase (`…T05:48:00+00:00`, `…Z`, `…-06:00`) → el día y la
+ * hora de Guatemala: `{ dia: "2026-11-18", hora: 23, minutos: "48" }`. Las herramientas ya
+ * entregan sus instantes en −06:00, pero los que van dentro de un `jsonb` salen como los
+ * escribe la base. `null` si el texto no es un instante con desfase.
+ */
+export function instanteEnGuatemala(instante: string): { dia: string; hora: number; minutos: string } | null {
+  const partes = CON_DESFASE.exec(instante.trim());
+  if (!partes) return null;
+  const [, dia, horaMinutos, segundos = "00", zulu, horas, minutos = "00"] = partes;
+  const fecha = new Date(`${dia}T${horaMinutos}:${segundos}${zulu ? "Z" : `${horas}:${minutos}`}`);
+  if (Number.isNaN(fecha.getTime())) return null;
+  const p: Record<string, string> = {};
+  for (const { type, value } of relojGuatemala.formatToParts(fecha)) p[type] = value;
+  return { dia: `${p.year}-${p.month}-${p.day}`, hora: Number(p.hour), minutos: p.minute! };
+}
+
 /** El día anterior a una fecha ISO. */
 export function diaAnterior(iso: string): string {
   const [anio, mes, dia] = iso.split("-").map(Number) as [number, number, number];

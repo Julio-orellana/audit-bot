@@ -3,8 +3,9 @@
  * respaldada pasa. Y la plantilla de respaldo, que solo copia de los resultados.
  */
 import { describe, expect, test } from "vitest";
-import { dinero, fechaCorta, horaYDia } from "../src/formato";
-import { cifrasConRespaldo, extraerCifras, numeroCanonico, numerosEnPalabras, revisarCifras } from "../src/guarda_cifras";
+import { dinero, fechaCorta, horaYDia, instanteEnGuatemala } from "../src/formato";
+import { resolverPeriodo, type Periodo } from "../src/fechas";
+import { camposSinTipo, cifrasConRespaldo, extraerCifras, numeroCanonico, numerosEnPalabras, revisarCifras } from "../src/guarda_cifras";
 import { armarPlantilla } from "../src/plantilla";
 import { PALABRAS_PROHIBIDAS } from "../src/textos";
 
@@ -60,19 +61,20 @@ const revisar = (respuesta: string, resultados: unknown[] = [RESUMEN], pregunta 
 describe("la guarda bloquea lo inventado y deja pasar lo respaldado", () => {
   test("una cifra respaldada pasa", () => {
     const r = revisar("El miércoles 18 de noviembre de 2026 vendió Q575 y la ganancia fue Q146. Datos hasta las 11:48 p. m.");
-    expect(r).toEqual({ ok: true, total: 5, sinRespaldo: [] });
+    // Una fecha entera cuenta como una cifra: la fecha, Q575, Q146 y la hora.
+    expect(r).toEqual({ ok: true, total: 4, sinRespaldo: [] });
   });
 
   test("una cifra inventada se bloquea", () => {
     const r = revisar("El miércoles 18 de noviembre de 2026 vendió Q575 y la ganancia fue Q164.");
     expect(r.ok).toBe(false);
-    expect(r.sinRespaldo).toEqual(["n:164"]);
+    expect(r.sinRespaldo).toEqual(["q:164"]);
   });
 
   test("basta una sola cifra sin respaldo entre muchas correctas", () => {
     const r = revisar("Vendió Q575, le costó Q309, se perdió Q120 y ganó Q146: un 26% de lo vendido.");
     expect(r.ok).toBe(false);
-    expect(r.sinRespaldo).toEqual(["n:26"]);
+    expect(r.sinRespaldo).toEqual(["p:26"]);
   });
 
   test.each([
@@ -113,15 +115,149 @@ describe("la guarda bloquea lo inventado y deja pasar lo respaldado", () => {
   });
 });
 
+// ------------------------------------------------------------------ por tipo
+
+describe("cada cifra se respalda solo con campos de su tipo (campos.ts)", () => {
+  test("un dinero que solo coincide con una cantidad se bloquea", () => {
+    // 70 son las existencias y 17 los productos vendidos: ningún campo de dinero vale eso.
+    expect(revisar("Tiene Q70 en Gallos.", [EXISTENCIAS]).sinRespaldo).toEqual(["q:70"]);
+    expect(revisar("Vendió Q17.").sinRespaldo).toEqual(["q:17"]);
+    expect(revisar("Vendió 17 quetzales.").sinRespaldo).toEqual(["q:17"]);
+    expect(revisar("Vendió diecisiete quetzales.").sinRespaldo).toEqual(["q:17"]);
+    expect(revisar("Vendió 17 productos.").ok).toBe(true);
+  });
+
+  test("una cantidad que solo coincide con un dinero se bloquea", () => {
+    // Q575 es lo vendido y Q146 la ganancia: ningún campo de cantidad vale eso.
+    expect(revisar("Se vendieron 575 productos.").sinRespaldo).toEqual(["c:575"]);
+    expect(revisar("Se vendieron 146 cervezas.").sinRespaldo).toEqual(["c:146"]);
+    expect(revisar("Vendió Q575.").ok).toBe(true);
+    // Las unidades (1,234) y el importe (Q30,850.50) de la misma fila no se cruzan.
+    expect(revisar("Se vendieron 1,234 Gallos por Q30,850.50.", [VENTAS]).ok).toBe(true);
+    expect(revisar("Se vendieron 30,850.50 Gallos por Q1,234.", [VENTAS]).sinRespaldo).toEqual(["c:30850.5", "q:1234"]);
+  });
+
+  test("dentro de una medida, cada valor tiene el tipo de la medida", () => {
+    // vendio.anterior = Q500 (dinero); productos_vendidos.anterior = 20 (cantidad).
+    expect(revisar("El miércoles anterior vendió Q500 en 20 productos.").ok).toBe(true);
+    expect(revisar("El miércoles anterior vendió Q20 en 500 productos.").sinRespaldo).toEqual(["q:20", "c:500"]);
+    // productos_vendidos.diferencia = −3 es una cantidad; vendio.diferencia = Q75, dinero.
+    expect(revisar("Vendió 3 productos menos y Q75 más.").ok).toBe(true);
+    expect(revisar("Vendió 75 productos menos.").ok).toBe(false);
+  });
+
+  test("un porcentaje solo lo respalda un porcentaje", () => {
+    expect(revisar("Vendió 15% más que el miércoles anterior.").ok).toBe(true);
+    expect(revisar("Vendió un 15 por ciento más.").ok).toBe(true);
+    // 17 es una cantidad y 15 un porcentaje.
+    expect(revisar("Vendió 17% más.").sinRespaldo).toEqual(["p:17"]);
+    expect(revisar("Vendió 15 productos.").sinRespaldo).toEqual(["c:15"]);
+    expect(revisar("Ganó Q15.").sinRespaldo).toEqual(["q:15"]);
+  });
+
+  test("el día, el mes y el año del período no respaldan cantidades ni dinero", () => {
+    for (const respuesta of ["Se vendieron 18 Gallos.", "Se vendieron 11 productos.", "Vendió Q18.", "Vendió Q2,026.", "Son 2026 unidades."]) {
+      expect(revisar(respuesta).ok, respuesta).toBe(false);
+    }
+    // Ni una cantidad respalda una fecha: 17 son los productos vendidos.
+    expect(revisar("El 17 de noviembre vendió Q575.").sinRespaldo).toEqual(["f:*-11-17"]);
+    expect(revisar("El 17/11 vendió Q575.").ok).toBe(false);
+  });
+
+  test("una fecha se compara entera: día, mes y año", () => {
+    for (const fecha of [
+      "el miércoles 18 de noviembre de 2026", "el 18 de noviembre", "el miércoles 18", "el día 18", "en noviembre de 2026", "en 2026",
+    ]) {
+      expect(revisar(`Vendió Q575 ${fecha}.`).ok, fecha).toBe(true);
+    }
+    for (const fecha of [
+      "el 18 de octubre", "el 18 de noviembre de 2025", "el 18/10/2026", "el martes 17", "el día 19", "en diciembre de 2026", "en 2025",
+    ]) {
+      expect(revisar(`Vendió Q575 ${fecha}.`).ok, fecha).toBe(false);
+    }
+  });
+
+  test("varios días con el mismo mes: «del 16 al 22», «16 y 17», «16, 17 y 18 de noviembre»", () => {
+    expect(extraerCifras("del lunes 16 al domingo 22 de noviembre de 2026").cifras).toEqual(["f:2026-11-16", "f:2026-11-22"]);
+    expect(extraerCifras("el 16, 17 y 18 de noviembre").cifras).toEqual(["f:*-11-16", "f:*-11-17", "f:*-11-18"]);
+    expect(extraerCifras("del 26 de octubre al 1 de noviembre").cifras).toEqual(["f:*-10-26", "f:*-11-1"]);
+    expect(extraerCifras("del 1 al 15").cifras).toEqual(["f:*-*-1", "f:*-*-15"]);
+    // Un número suelto antes de una fecha sigue siendo una cantidad.
+    expect(extraerCifras("último conteo: 67, el miércoles 18 de noviembre").cifras).toEqual(["c:67", "f:*-11-18"]);
+    expect(extraerCifras("se vendieron 16 y el 22 de noviembre, 30").cifras).toEqual(["c:16", "f:*-11-22", "c:30"]);
+    expect(revisar("Del 16 al 22 de noviembre se vendieron 1,234 Gallos.", [VENTAS]).ok).toBe(true);
+    expect(revisar("Del 15 al 22 de noviembre se vendieron 1,234 Gallos.", [VENTAS]).sinRespaldo).toEqual(["f:*-11-15"]);
+  });
+
+  test.each<[string, Periodo]>([
+    ["un día", { tipo: "ayer" }],
+    ["una semana", { tipo: "semana_pasada" }],
+    ["un mes", { tipo: "mes", mes: 10, anio: null }],
+    ["entre dos meses", { tipo: "rango", desde: { dia: 26, mes: 10, anio: null }, hasta: { dia: 1, mes: 11, anio: null } }],
+    ["entre dos años", { tipo: "rango", desde: { dia: 28, mes: 12, anio: 2025 }, hasta: { dia: 3, mes: 1, anio: 2026 } }],
+    ["los últimos 7 días", { tipo: "ultimos_n_dias", n: 7 }],
+  ])("la etiqueta del período resuelto siempre tiene respaldo: %s", (_caso, periodo) => {
+    const resuelto = resolverPeriodo(periodo, new Date("2026-11-19T12:00:00-06:00"));
+    if ("error" in resuelto) throw new Error(resuelto.error);
+    // Solo con `desde` y `hasta`: la etiqueta no agrega nada que ellas no respalden.
+    const { desde, hasta, etiqueta } = resuelto;
+    const revision = revisarCifras(`Ventas, ${etiqueta}: nada.`, { resultados: [{ periodo_resuelto: { desde, hasta } }], pregunta: "" });
+    expect(revision, etiqueta).toMatchObject({ ok: true });
+    expect(revision.total).toBeGreaterThan(0);
+  });
+
+  test("las fechas de las filas también son campos de fecha: el último conteo y el día de un elemento para revisar", () => {
+    expect(revisar("Hay 70 Gallos; el último conteo fue de 68, el martes 17 de noviembre a las 9:10 a. m.", [EXISTENCIAS]).ok).toBe(true);
+    expect(revisar("El último conteo fue el lunes 16 de noviembre.", [EXISTENCIAS]).ok).toBe(false);
+    expect(revisar("El último conteo fue a las 9:15.", [EXISTENCIAS]).ok).toBe(false);
+  });
+
+  test("un instante con otro desfase se lee en hora de Guatemala", () => {
+    // Dentro de `detalle` (jsonb) los instantes salen como los escribe la base: aquí, en UTC.
+    const pendientes = { elementos: [{ tipo: "reloj_mal_puesto", detalle: { registro: "venta", creado_en: "2026-11-19T05:48:00+00:00" } }] };
+    expect(revisar("Se registró a las 11:48 p. m. del miércoles 18 de noviembre.", [pendientes]).ok).toBe(true);
+    expect(revisar("Se registró a las 5:48 a. m.", [pendientes]).ok).toBe(false);
+    expect(revisar("Se registró el jueves 19 de noviembre.", [pendientes]).ok).toBe(false);
+  });
+
+  test("un texto de la base respalda lo que trae escrito, con el tipo con que está escrito", () => {
+    const perdidas = { detalle: [{ producto: "Gallo", cantidad: 4, costo: "48.00", motivo: "se cayeron 2 cajas de Q24 el 17/11" }] };
+    expect(revisar("Gallo: 4, Q48. Motivo: «se cayeron 2 cajas de Q24 el 17/11».", [perdidas]).ok).toBe(true);
+    expect(revisar("Se cayeron 24 cajas de Q2.", [perdidas]).sinRespaldo).toEqual(["c:24", "q:2"]);
+  });
+
+  test("un campo sin tipo no respalda nada", () => {
+    const resultado = { productos: [{ producto: "Gallo", columna_nueva: 40, importe: "90.00" }], total_raro: "40.00" };
+    expect(camposSinTipo(resultado)).toEqual(["columna_nueva", "total_raro"]);
+    expect(revisar("Gallo: 40 unidades, Q90.", [resultado]).sinRespaldo).toEqual(["c:40"]);
+    expect(revisar("Gallo: Q40.", [resultado]).sinRespaldo).toEqual(["q:40"]);
+    expect(camposSinTipo(RESUMEN)).toEqual([]);
+  });
+
+  test("lo que escribió el dueño respalda por valor, con cualquier tipo", () => {
+    expect(revisar("Todavía no llega a Q1,000: vendió Q575.", [RESUMEN], "¿ya llegamos a 1000?").ok).toBe(true);
+    expect(revisar("No encuentro ventas del 15 de noviembre.", [], "¿y el 15?").ok).toBe(true);
+    expect(revisar("No encuentro ventas del 16 de noviembre.", [], "¿y el 15?").ok).toBe(false);
+  });
+
+  test("el número de una lista no es una cifra, pero solo al empezar el renglón", () => {
+    const lista = { productos: [{ producto: "Gallo", existencias: 70 }, { producto: "Corona", existencias: 40 }] };
+    expect(revisar("Existencias:\n1. Gallo: 70\n  2) Corona: 40", [lista]).ok).toBe(true);
+    expect(revisar("Hay 2 productos.", [lista]).sinRespaldo).toEqual(["c:2"]);
+    expect(revisar("Gallo:\n70. Corona: 41.", [lista]).sinRespaldo).toEqual(["c:41"]);
+  });
+});
+
 // ------------------------------------------------------------------ normalización
 
 describe("las cifras se comparan por valor, no por cómo están escritas", () => {
   test.each([
-    ["Q1,234", "1234"], ["Q 1,234.00", "1234"], ["1234.0", "1234"], ["Q30,850.50", "30850.5"],
-    ["30850.5", "30850.5"], ["−Q73.50", "73.5"], ["-73.5", "73.5"], ["015", "15"], ["0.50", "0.5"], ["12,5", "12.5"],
-    ["15%", "15"], ["15 %", "15"], ["Ｑ５７５", "575"],
-  ])("%s → %s", (escrito, valor) => {
-    expect(extraerCifras(escrito).cifras).toEqual([`n:${valor}`]);
+    ["Q1,234", "q:1234"], ["Q 1,234.00", "q:1234"], ["1234.0", "c:1234"], ["Q30,850.50", "q:30850.5"],
+    ["30850.5", "c:30850.5"], ["−Q73.50", "q:73.5"], ["Q-73.50", "q:73.5"], ["-73.5", "c:73.5"], ["015", "c:15"],
+    ["0.50", "c:0.5"], ["12,5", "c:12.5"], ["15%", "p:15"], ["15 %", "p:15"], ["15 por ciento", "p:15"],
+    ["Ｑ５７５", "q:575"], ["575 quetzales", "q:575"], ["1 quetzal", "q:1"], ["7 días", "d:7"], ["1 día", "d:1"],
+  ])("%s → %s", (escrito, cifra) => {
+    expect(extraerCifras(escrito).cifras).toEqual([cifra]);
   });
 
   test("numeroCanonico no pasa por number", () => {
@@ -152,7 +288,7 @@ describe("las cifras se comparan por valor, no por cómo están escritas", () =>
   });
 
   test("medianoche y mediodía", () => {
-    const fuente = [{ datos_hasta: "2026-11-19T00:05:00-06:00" }, { otro: "2026-11-19T12:30:00-06:00" }];
+    const fuente = [{ datos_hasta: "2026-11-19T00:05:00-06:00" }, { momento: "2026-11-19T12:30:00-06:00" }];
     for (const hora of ["12:05 a. m.", "0:05", "00:05", "12:30 p. m."]) expect(revisar(hora, fuente).ok, hora).toBe(true);
     expect(revisar("1:05", fuente).ok).toBe(false);
   });
@@ -167,7 +303,9 @@ describe("las cifras se comparan por valor, no por cómo están escritas", () =>
   test("los días que abarca el período resuelto tienen respaldo (los calcula el servidor)", () => {
     expect(revisar("En esos 7 días se vendieron 1,234 Gallos.", [VENTAS]).ok).toBe(true);
     expect(revisar("En esos 6 días se vendieron 1,234 Gallos.", [VENTAS]).ok).toBe(false);
-    expect(cifrasConRespaldo({ resultados: [{ desde: "2028-02-28", hasta: "2028-03-01" }], pregunta: "" }).has("n:3")).toBe(true);
+    expect(cifrasConRespaldo({ resultados: [{ desde: "2028-02-28", hasta: "2028-03-01" }], pregunta: "" }).dias).toEqual(new Set(["3"]));
+    // Los días del período no respaldan una cantidad de otra cosa.
+    expect(revisar("En esos días se vendieron 7 Gallos.", [VENTAS]).ok).toBe(false);
   });
 
   test("los números de los textos de la base tienen respaldo: nombres, motivos y etiquetas", () => {
@@ -205,7 +343,8 @@ describe("números escritos con palabras", () => {
   });
 
   test("con tildes y mayúsculas, a través de extraerCifras", () => {
-    expect(extraerCifras("Veintidós, DIECISÉIS y un millón").cifras).toEqual(["n:22", "n:16", "n:1000000"]);
+    expect(extraerCifras("Veintidós, DIECISÉIS y un millón").cifras).toEqual(["c:22", "c:16", "c:1000000"]);
+    expect(extraerCifras("quinientos quetzales, un treinta y tres por ciento y siete días").cifras).toEqual(["q:500", "p:33", "d:7"]);
   });
 
   test("«un», «una» y «uno» solos son artículos", () => {
@@ -215,9 +354,11 @@ describe("números escritos con palabras", () => {
 
   test("una cifra inventada en palabras también se bloquea", () => {
     expect(revisar("Se vendieron diecisiete productos.").ok).toBe(true);
-    expect(revisar("Se vendieron dieciocho productos por quinientos setenta y cinco quetzales.").ok).toBe(true);
+    expect(revisar("Se vendieron diecisiete productos por quinientos setenta y cinco quetzales.").ok).toBe(true);
+    // El 18 es el día del período: no respalda una cantidad.
+    expect(revisar("Se vendieron dieciocho productos.").sinRespaldo).toEqual(["c:18"]);
     expect(revisar("Se vendieron veinticinco productos.").ok).toBe(false);
-    expect(revisar("Ganó ciento sesenta y cuatro quetzales.").sinRespaldo).toEqual(["n:164"]);
+    expect(revisar("Ganó ciento sesenta y cuatro quetzales.").sinRespaldo).toEqual(["q:164"]);
     expect(revisar("La ganancia bajó un treinta y tres por ciento.").ok).toBe(true);
   });
 
@@ -253,6 +394,21 @@ describe("formato del dinero, las fechas y las horas", () => {
     expect(horaYDia("2026-11-18T23:48:00-06:00")).toBe("11:48 p. m. del miércoles 18 de noviembre");
     expect(horaYDia("2026-11-19T00:05:00-06:00")).toBe("12:05 a. m. del jueves 19 de noviembre");
     expect(horaYDia(null)).toBeNull();
+  });
+});
+
+describe("un instante, en hora de Guatemala", () => {
+  test.each([
+    "2026-11-18T23:48:00-06:00", "2026-11-19T05:48:00+00:00", "2026-11-19T05:48:00Z", "2026-11-19T05:48:00.123456+00:00",
+    "2026-11-19 05:48:00+00", "2026-11-19T06:48+0100", "2026-11-19t05:48:00z",
+  ])("%s → 11:48 p. m. del 18", (instante) => {
+    expect(instanteEnGuatemala(instante)).toEqual({ dia: "2026-11-18", hora: 23, minutos: "48" });
+  });
+
+  test("sin desfase, o si no es un instante, no se convierte", () => {
+    for (const texto of ["2026-11-18T23:48:00", "2026-11-18", "23:48", "mañana", "2026-13-45T99:99:00Z", ""]) {
+      expect(instanteEnGuatemala(texto), texto).toBeNull();
+    }
   });
 });
 
@@ -388,6 +544,16 @@ describe("plantilla de respaldo", () => {
     expect(armarPlantilla([{ nombre: "resumen", resultado: RESUMEN }], "2026-11-19")).toContain("Datos hasta");
     expect(armarPlantilla([{ nombre: "resumen", resultado: RESUMEN }], "2026-11-25")).not.toContain("Datos hasta");
     expect(armarPlantilla([{ nombre: "existencias", resultado: EXISTENCIAS }], "2026-11-25")).toContain("Datos hasta");
+  });
+
+  test("fuera de tiempo (`corteSiempre`): «datos hasta» va con cualquier período, también en una búsqueda sola", () => {
+    const siempre = { corteSiempre: true };
+    const corte = "Datos hasta las 11:48 p. m. del miércoles 18 de noviembre.";
+    expect(armarPlantilla([{ nombre: "resumen", resultado: RESUMEN }], "2026-11-25", siempre)).toContain(corte);
+    expect(armarPlantilla([{ nombre: "buscar_productos", resultado: BUSQUEDA }], HOY)).not.toContain("Datos hasta");
+    expect(armarPlantilla([{ nombre: "buscar_productos", resultado: BUSQUEDA }], HOY, siempre)).toContain(corte);
+    // Sin `datos_hasta` en los resultados no se inventa.
+    expect(armarPlantilla([{ nombre: "resumen", resultado: { ...RESUMEN, datos_hasta: null } }], HOY, siempre)).not.toContain("Datos hasta");
   });
 
   test("sin datos: lo que se pueda decir del error, o nada", () => {

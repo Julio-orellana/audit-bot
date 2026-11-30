@@ -49,6 +49,8 @@ Decisiones por defecto, que se pueden cambiar:
 
 ## 3. Contrato de los objetos (versión 1.0.0)
 
+> **Cambio (29/11/2026, auditoría A1).** El contrato vigente es el **1.1.0** (`db/consultas/CONTRATO.md` §2 y §7): `existencias()` agrega al final `con_compras`, las nueve funciones usan la ruta `pg_catalog, pg_temp` y `corte_datos()` cuenta también `resuelta_en`. La tabla de abajo queda como el punto de partida.
+
 El texto de abajo dice qué devuelve cada uno. Con D2 = A son vistas; con D2 = B, funciones con las mismas columnas (`reportes.ventas(desde, hasta)`, etc.).
 
 > **Cambio (25/11/2026, PR de 001).** Las firmas exactas, con parámetros y tipos, quedaron en `db/consultas/CONTRATO.md` §2, que es lo que manda si hay diferencia con esta tabla. Respecto a lo de abajo: las funciones de rango reciben `(desde, hasta)`; `para_revisar` recibe además `incluir_abiertos`; hay una función más, `reportes.normalizar(texto)`, con la única definición de `nombre_busqueda`; `revisar_de_nuevo` exige que la discrepancia siga `pendiente`; y `ultimo_ocurrido_en` no cuenta los registros con el reloj adelantado.
@@ -121,9 +123,11 @@ cd ~/Desktop/"audit-app 2" && venv/bin/python manage.py shell < ~/Desktop/audit-
 ## 6. Seguridad
 
 - Dueño de los objetos (D2 = A): el rol dueño de la base en Neon. Sin `security_invoker`, el lector no necesita permisos sobre las tablas.
-- Dueño de los objetos (D2 = B): rol `reportes_definidor` `NOLOGIN` con `SELECT` sobre las 8 tablas y nada más, y funciones con `SET search_path = pg_catalog, public` y sin SQL dinámico.
+- Dueño de los objetos (D2 = B): rol `reportes_definidor` `NOLOGIN` con `SELECT` sobre las 8 tablas y nada más, y funciones con `SET search_path = pg_catalog, pg_temp` y sin SQL dinámico.
+  - **Cambio (29/11/2026, auditoría A1 · A01).** Antes era `pg_catalog, public`. Con el esquema temporal sin nombrar, Postgres lo mira primero para tablas y tipos; ahora va nombrado y al final, y `public` sale de la ruta (todo va con su esquema).
   - **Cambio (25/11/2026, PR de 001).** De `auth_user` el permiso es por columna: solo `id`, `username`, `first_name` y `last_name`. El rol que aplica `reportes.sql` queda como miembro de `reportes_definidor` (con `SET` e `INHERIT`): Postgres 16+ lo exige para cambiar el dueño de las funciones y para volver a aplicar el archivo. No le agrega permisos, porque ya es dueño de esas tablas. Está explicado en el encabezado de `db/reportes.sql`.
 - Rol lector: `db/rol-solo-lectura.sql`. Se crea **por SQL**, no en la consola de Neon, porque los roles de la consola entran en `neon_superuser`.
+  - **Cambio (29/11/2026, auditoría A1 · A02, A03, A04 y A19).** El archivo da `EXECUTE` función por función y ya no deja permisos por defecto para objetos futuros. Antes de terminar revisa al lector (atributos, membresías, objetos propios, permisos sobre esquemas, tablas, columnas, secuencias y funciones) y, si encuentra algo que no debe tener, se detiene y lo dice. Lo que el lector recibe de PUBLIC (tablas temporales, crear objetos grandes, conectarse a otras bases) lo avisa sin tocarlo: la propuesta para cerrarlo está en `db/endurecer-public.sql`, que no se ejecuta sola.
 
 ## 7. Aplicación y reversión
 
@@ -134,6 +138,32 @@ cd ~/Desktop/"audit-app 2" && venv/bin/python manage.py shell < ~/Desktop/audit-
 5. **Limpieza:** borrar `prueba-reportes`; conservar el respaldo 7 días.
 
 Reversión: `DROP SCHEMA reportes CASCADE;` y luego la reversión del rol que está al final de `db/rol-solo-lectura.sql` (y lo mismo para `reportes_definidor` si D2 = B; **cambio:** sus sentencias están al final de `db/reportes.sql` y `db/pruebas` las ejecuta tal como están escritas). `DROP OWNED BY` no sirve: lo ejecuta el dueño de la base, que no es superusuario, y en Postgres 16 falla (comprobado).
+
+### 7.1 Pasar de 1.0.0 a 1.1.0 (auditoría A1, 29/11/2026)
+
+Producción y sus ramas ya tienen la 1.0.0. No se vuelve a aplicar `db/reportes.sql`: se aplica **`db/migraciones/1.1.0.sql`**, que solo reemplaza las nueve funciones. No toca roles, membresías, permisos sobre tablas ni nada de `public`, y no crea dependencias, así que el `migrate` de Audit App no se entera. Lo aplica Claude (chat) con el rol dueño; Julio repite la comparación con Audit App antes de producción.
+
+**Regla de orden: primero la base, después el código.** `db/consultas/existencias.sql` de esta versión lee `existencias().con_compras`. El reporte diario la ejecuta desde `main`, y el bot la lleva dentro. Si el PR de las correcciones se fusiona (o el bot se publica) antes de que producción esté en 1.1.0, la lista de «qué se está acabando» falla con «column e.con_compras does not exist» y ese día no sale el PDF. Al revés no hay problema: el código anterior pide las columnas por su nombre y funciona con la 1.1.0.
+
+| # | Dónde | Qué | Se espera |
+| --- | --- | --- | --- |
+| 1 | Neon | Rama de respaldo `respaldo-pre-1-1-0-AAAAMMDD` desde `main` y rama `prueba-reportes-1-1-0` desde `main` | Las dos ramas creadas |
+| 2 | Rama de prueba | `db/verificacion/huella.sql` → `huella-antes.txt`, y M2 de la migración (md5 de los nueve cuerpos) | Los md5 de la 1.0.0. Si alguno es distinto, la migración se va a detener en su paso 0: avisar antes de seguir |
+| 3 | Rama de prueba | `db/migraciones/1.1.0.sql`, el archivo completo, de una vez | `NOTICE: reportes 1.1.0 aplicado: 9 funciones…` y `NOTICE: Migración a reportes 1.1.0 aplicada. reportes_lector ejecuta 9 de 9 funciones.` Sin ningún `ERROR` |
+| 4 | Rama de prueba | `huella.sql` → `huella-despues.txt` y `diff` con la de antes; M1 y M2 de la migración; `db/verificacion/permisos_fuera_de_reportes.sql` | Huella idéntica (CA-2). Versión `1.1.0`. En las nueve: ruta `pg_catalog, pg_temp`, dueño `reportes_definidor`, `lector_ejecuta = true`, `publico_ejecuta = false`. Las mismas 11 líneas de permisos del definidor |
+| 5 | Rama de prueba | `db/rol-solo-lectura.sql` (quita los dos permisos por defecto de la versión anterior y pasa las guardas de A03) y sus comprobaciones V1 a V8 | Termina sin `ERROR`. Tres `WARNING` esperados: tablas temporales, objetos grandes y otras bases (vienen de PUBLIC; ver `db/endurecer-public.sql`). V2 y V6: 0 filas. V7: nueve filas en `true` / `false`. Si se detiene, el mensaje dice qué permiso encontró: no se corrige a mano, se avisa |
+| 6 | Rama de prueba | Huella otra vez | Cambia solo `pg_default_acl` **dentro de `reportes`**, que la huella no mira: debe salir idéntica a la del paso 2 |
+| 7 | Rama de prueba, Julio | Comparación con Audit App de §5 (`comparar_con_audit_app.py` con `RAMA_ESPERADA` de esta rama) | 0 diferencias en existencias (CA-3) y en día, semana, mes e historial (CA-4), igual que con la 1.0.0 |
+| 8 | Rama de prueba | `EXPLAIN (ANALYZE)` de `existencias.sql` con `orden = 'menos'` y de `para_revisar.sql` sobre 7 días (CA-9) | Anotar las cifras junto a las de la 1.0.0 (T15: `existencias` 1.2 ms, `para_revisar` 3.6 ms). `existencias.sql` ya no llama a `ventas()` ni a `perdidas()` de toda la historia, así que no debería tardar más; `para_revisar` valida cada corrección y puede subir algo. Las dos, muy por debajo de 2 s |
+| 9 | Producción, de día (el bar cerrado), con el OK de Julio | Pasos 2 a 6, en el mismo orden | Lo mismo que en la rama |
+| 10 | GitHub | Fusionar el PR de las correcciones. Después, publicar el bot | El reporte del día siguiente sale; «qué se está acabando» ya no incluye productos sin compras |
+| 11 | Neon | Borrar `prueba-reportes-1-1-0`; conservar el respaldo 7 días | |
+
+**Si la migración se detiene**, no queda nada a medias (todo va en una transacción) y el mensaje dice por qué: la base no está en 1.0.0 ni en 1.1.0, algún cuerpo no es el de la 1.0.0 publicada, falta o sobra una función, quien ejecuta no es el dueño, o el texto llegó alterado (la comprobación final compara el md5 de los nueve cuerpos con los del archivo).
+
+**Reversión a 1.0.0.** `db/migraciones/1.1.0-reversion.sql`, con las mismas guardas. Antes hay que volver al código anterior (revertir el PR y, si ya se publicó, el bot): las consultas de la 1.1.0 no funcionan con la 1.0.0. Devuelve también lo corregido (A01, A05 a A08, A12 y A13), así que es para salir de un problema, no para quedarse. `db/rol-solo-lectura.sql` nuevo no hace falta revertirlo: funciona igual con la 1.0.0.
+
+**`db/endurecer-public.sql` no forma parte de este orden.** Es una propuesta aparte (tablas temporales y objetos grandes, que el lector tiene por PUBLIC) y la decide Julio. Su parte B cambia la huella de `pg_proc`: si se aplica, la huella «de antes» de cualquier comparación posterior se toma después.
 
 ## 8. Riesgos
 

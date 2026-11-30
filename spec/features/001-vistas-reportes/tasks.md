@@ -16,7 +16,7 @@ Marca `[x]` al terminar. Entre paréntesis, el criterio de aceptación que cubre
 - [x] T6. `db/fixtures/casos_referencia.sql` con los 9 casos de `spec.md` §6.
 - [x] T7. `db/reportes.sql` versión 1.0.0 (vistas o funciones, según D2) con el contrato de `plan.md` §3.
 - [x] T8. `pruebas/test_vistas.py`: idempotencia, casos de referencia, cuadre diario y columnas prohibidas (CA-1, CA-5, CA-6, CA-7). **Cambio:** están en `db/pruebas/test_reportes_*.py` (la carpeta `pruebas/` es de Codex) y cubren además CA-2, CA-8, CA-11 y el ensayo local de CA-3, CA-4 y la reversión.
-- [x] T9. `db/consultas/*.sql` y el traductor de parámetros de Python, con pruebas. **Hecho (28/11):** las 15 consultas de `CONTRATO.md` §3 y el traductor en `reporte/consultas.py`. Pruebas en `reporte/pruebas/test_consultas.py` (sin base) y `db/pruebas/test_consultas_*.py` (columnas y tipos del contrato, casos de referencia y reglas). **Pendiente:** `con_inventario` de `existencias.sql` se reconstruye porque ninguna función expone las compras (duda en el PR); el `EXPLAIN (ANALYZE)` de las consultas nuevas en la rama (CA-9).
+- [x] T9. `db/consultas/*.sql` y el traductor de parámetros de Python, con pruebas. **Hecho (28/11):** las 15 consultas de `CONTRATO.md` §3 y el traductor en `reporte/consultas.py`. Pruebas en `reporte/pruebas/test_consultas.py` (sin base) y `db/pruebas/test_consultas_*.py` (columnas y tipos del contrato, casos de referencia y reglas). **Pendiente:** el `EXPLAIN (ANALYZE)` de las consultas nuevas en la rama (CA-9). **Resuelto (29/11, A05):** `con_inventario` de `existencias.sql` ya no se reconstruye; sale de `existencias().con_compras` (contrato 1.1.0).
 - [x] T10. `db/verificacion/huella.sql` (CA-2) y `db/verificacion/comparar_con_audit_app.py` (CA-3, CA-4), con la comprobación de rama esperada y la sesión de solo lectura. **Cambio:** se agrega `db/verificacion/permisos_fuera_de_reportes.sql`.
 
 ## En Neon
@@ -31,3 +31,41 @@ Marca `[x]` al terminar. Entre paréntesis, el criterio de aceptación que cubre
 - [ ] T18. Producción: `reportes.sql` → `rol-solo-lectura.sql` → huella y prueba como lector. **Avance (25/11, con OK de Julio):** aplicado; huella antes = después, md5 de los 9 cuerpos = archivo, 0 dependencias sobre tablas, migración sigue en 0016. Falta la prueba como lector.
 - [ ] T19. Borrar `prueba-reportes`; anotar fecha, versión y resultados en `spec/features/001-vistas-reportes/resultados.md`.
 - [x] T20. No aplica (D2 = B). Si D2 = A: agregar al `DESARROLLO.md` de Audit App el paso «antes de publicar una versión con migraciones: `DROP SCHEMA reportes CASCADE`, actualizar, volver a aplicar `reportes.sql`».
+
+## Auditoría A1 (29/11/2026) · contrato 1.1.0
+
+Informe: `auditoria-a1.md`. Decisiones de Julio del 29/11/2026. Entre paréntesis, dónde quedó cada cosa.
+
+### Corregido en el PR de `cc/001-correcciones-a1`
+
+- [x] **A01** (alta). Las nueve funciones con `SET search_path = pg_catalog, pg_temp`; comprobación final de `reportes.sql`, `CONTRATO.md` §2 y CA-8 ajustados (`db/reportes.sql`, `test_reportes_ca8_seguridad.py`, `test_reportes_auditoria_a1.py`).
+- [x] **A02** (media). El lector conserva, por PUBLIC, poder crear objetos grandes. `rol-solo-lectura.sql` lo avisa (paso 4.9, V8) y no lo toca; la propuesta para cerrarlo es la parte B de `db/endurecer-public.sql`, **sin aplicar: la decide Julio**. En Neon probablemente no se puede (hace falta ser superusuario).
+- [x] **A03** (media). `rol-solo-lectura.sql` se detiene si el lector tiene membresías, atributos, objetos propios o permisos que no le tocan (paso 4).
+- [x] **A04** (baja). Sin permisos por defecto para objetos futuros; `EXECUTE` por la firma de cada función. Volver a ejecutar el archivo quita los dos que dejó la versión anterior.
+- [x] **A05** (media). `existencias()` agrega `con_compras`; `existencias.sql` la usa también para los derivados. La prueba que estaba como fallo esperado pasa. Cierra el pendiente de T9.
+- [x] **A06** (alta). En las correcciones de un conteo, `cantidad_contada` se lee como `cantidad` en los dos lados (edición 8 → 5 y eliminación).
+- [x] **A07** (media). Cada clave del detalle de una corrección solo admite su clase de valor; lo compuesto sale nulo y el resto se conserva.
+- [x] **A08** (media). `corte_datos().ultimo_en_servidor` cuenta `resuelta_en`. `CONTRATO.md` §2.8.
+- [x] **A09** (alta). **No se corrige en SQL** (no hay columnas para distinguir el recálculo de la decisión de la persona). Cambia la frase del PDF en `reporte/textos.py`: «En el conteo del lunes 16 faltaban 6 Gallo; al cerrarlo se confirmaron 2. Lo cerró Ana López.» La frase del bot la cambió otra sesión (PR #21, `bot/src/plantilla.ts`).
+- [x] **A12** (baja). Conversión segura a `integer`: se valida el rango, no solo los dígitos.
+- [x] **A13** (baja). «Alcanza para» con cociente entero exacto (`div` y `mod`), igual que el `//` de Python.
+- [x] **A19** (baja). El encabezado de `rol-solo-lectura.sql` ya no promete que el lector solo entra a esta base; lo avisa (paso 4.9, V8). Cerrarlo es por base y lo explica la parte C de `db/endurecer-public.sql`.
+- [x] `db/migraciones/1.1.0.sql` y `db/migraciones/1.1.0-reversion.sql`, con sus pruebas (`test_reportes_migracion.py`). Orden de aplicación en `plan.md` §7.1.
+
+### Para después (no entran en 1.1.0)
+
+- [ ] **A10** (baja). Un porcentaje de `resumen_comparado.sql` fuera de `integer` hace fallar la consulta entera. Falta acordar cómo se informa un porcentaje extremo.
+- [ ] **A11** (baja). Importes que caben en las columnas de Audit App pueden desbordar `numeric(14,2)` en ventas, pérdidas, resumen y correcciones.
+- [ ] **A14** (baja). Una discrepancia a más de cinco niveles de derivados se valora en Q0.00 aunque su producto base tenga compras.
+- [ ] **A15** (media). `registros_tardios.sql` y `confirmadas_despues.sql` leen toda la historia para una ventana corta. (La parte de `existencias.sql` quedó resuelta con A05.)
+- [ ] **A16** (nota). Una lectura abierta retiene un bloqueo que hace esperar a algunas migraciones: precisar la garantía de D2 y el tiempo de espera del migrador.
+- [ ] **A17** (nota). La versión de `info()` no detecta por sí sola una migración incompatible de Audit App: separar en la documentación versión del contrato y compatibilidad del esquema.
+- [ ] **A18** (nota). `resumen_por_dia.sql` acepta más de 366 días y falla con fechas infinitas: validar los parámetros del calendario.
+
+### En Neon (lo hace Claude en el chat; Julio repite la comparación)
+
+- [ ] T21. Rama de prueba: huella → `db/migraciones/1.1.0.sql` → huella → `db/rol-solo-lectura.sql` (`plan.md` §7.1, pasos 1 a 6 y 8).
+- [ ] T22. Julio: comparación con Audit App sobre la rama, 0 diferencias (CA-3, CA-4; §7.1, paso 7).
+- [ ] T23. Producción: lo mismo, con el OK de Julio (§7.1, paso 9). **Antes de fusionar el PR.**
+- [ ] T24. Fusionar el PR, publicar el bot y borrar la rama de prueba (§7.1, pasos 10 y 11).
+- [ ] T25. Julio decide sobre `db/endurecer-public.sql` (parte A, parte B o ninguna).

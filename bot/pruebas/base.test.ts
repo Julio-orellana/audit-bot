@@ -259,11 +259,33 @@ describe.skipIf(!CON_BASE)("contra Postgres", () => {
       expect(resultado).toMatchObject({ ids_no_encontrados: [], recortado: false });
     });
 
-    test("ventas con el id de un derivado no suman nada y lo avisan", async () => {
+    test("ventas con el id de una presentación dan las de su base, y lo avisan en ajustes", async () => {
       const resultado = await herramienta("ventas", {
         producto_ids: [3], categorias: null, periodo: periodo("ayer"), orden: null, limite: null,
       }) as Record<string, any>;
-      expect(resultado).toMatchObject({ productos_base: [], ids_no_encontrados: [3] });
+      expect(resultado.productos_base).toHaveLength(1);
+      expect(resultado.productos_base[0]).toMatchObject({ producto_base_id: 1, producto_base: "Gallo", base_unidades: 22, base_importe: "500.00" });
+      expect(resultado.ajustes).toEqual([{ parametro: "producto_ids", motivo: "presentacion_cambiada_por_su_base" }]);
+      expect(resultado.ids_no_encontrados).toEqual([]);
+    });
+
+    test("ventas con el base, su presentación y otro base: dos bases, sin duplicar", async () => {
+      const resultado = await herramienta("ventas", {
+        producto_ids: [3, 1, 2, 999], categorias: null, periodo: periodo("ayer"), orden: null, limite: null,
+      }) as Record<string, any>;
+      expect(resultado.productos_base.map((b: any) => [b.producto_base, b.base_unidades])).toEqual([["Gallo", 22], ["Gallo lata", 5]]);
+      expect(resultado.ids_no_encontrados).toEqual([999]);
+    });
+
+    test("existencias con solo el id de una presentación: las de su base y para cuántas alcanza", async () => {
+      const resultado = await herramienta("existencias", {
+        producto_ids: [3], categorias: null, orden: null, limite: null,
+      }) as Record<string, any>;
+      expect(resultado.productos).toHaveLength(1);
+      expect(resultado.productos[0]).toMatchObject({
+        producto: "Cubetazo gallo", producto_base: "Gallo", existencias_base: 70, alcanza_para: 11, ultimo_conteo_cantidad: 67,
+      });
+      expect(resultado).not.toHaveProperty("ajustes");
     });
 
     test("ventas por categoría: Cervezas y Cubetazos, con sus totales", async () => {

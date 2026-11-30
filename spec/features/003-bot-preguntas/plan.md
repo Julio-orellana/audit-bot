@@ -65,6 +65,7 @@ Límite de la plataforma: Cloudflare cancela lo que sigue pendiente en `waitUnti
 - Cada herramienta devuelve como máximo 20 filas y siempre incluye `periodo_resuelto` y `datos_hasta`, para que la guarda de cifras y el texto tengan con qué respaldarse.
 - `buscar_productos` normaliza el texto igual que `nombre_busqueda` (minúsculas, sin tildes, y quita la «s» final de plurales simples: «gallos» → «gallo»).
 - `resumen` usa `resumen_comparado.sql`, que devuelve el período, el anterior y la diferencia ya calculada en SQL.
+- **Cualquier id de `buscar_productos` (29/11/2026).** `ventas` y `existencias` aceptan en `producto_ids` el id de un producto base o el de una presentación, y el modelo no tiene que distinguirlos: las instrucciones solo dicen «use los ids que devolvió buscar_productos». `ventas` lleva cada id a su producto base, sin repetidos, y lo avisa en `ajustes` (`presentacion_cambiada_por_su_base`) si alguno era una presentación; `existencias` de una presentación ya traía las existencias de su base y para cuántas alcanza (CONTRATO §4.4 y §4.5). Motivo: en el banco núcleo, `gpt-6-luna` (20 veces más barato que `gpt-6.2-sol`) fallaba casi siempre por mandar ids de presentaciones donde se esperaba el base. El banco compara los ids ya llevados a su base (`compararLlamada`).
 
 ## 5. Guarda de cifras
 
@@ -144,7 +145,7 @@ Unas 5 escrituras por mensaje (la de `ultima:` solo si hubo consulta), muy por d
 
 | Riesgo | Mitigación |
 | --- | --- |
-| El modelo confunde productos | `buscar_productos` siempre primero; ambigüedad → preguntar; banco con casos de nombres parecidos |
+| El modelo confunde productos | `buscar_productos` siempre primero; ambigüedad → preguntar; banco con casos de nombres parecidos; el servidor acepta el id de una presentación o el de su base (§4) |
 | El modelo calcula o inventa | Instrucciones, funciones que ya traen las diferencias y guarda de cifras |
 | Pasar los 30 s de `waitUntil` | Presupuesto de 25 s, máximo 3 rondas y tiempos límite por llamada |
 | CPU por encima de 10 ms | Resultados de 20 filas como máximo; medir en el banco (CA-13); plan de US$5 si hace falta |

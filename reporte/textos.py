@@ -31,6 +31,7 @@ from reporte.periodos import nombre_archivo as nombre_archivo_periodo
 
 MENOS = "−"  # «−», el signo menos (no el guion)
 ESPACIO_FIJO = " "  # para que «a. m.» no se parta en dos líneas
+SUBE, BAJA = "▲", "▼"  # en la comparación de la tarjeta «Vendió en total» (Montserrat los tiene)
 
 # 002 spec §5. Se buscan sin distinguir mayúsculas ni tildes.
 PALABRAS_PROHIBIDAS = (
@@ -497,21 +498,28 @@ class Fila:
 
 @dataclass(frozen=True)
 class Punto:
-    """Un día del gráfico. Las cifras llegan tal cual de `resumen_por_dia` y solo se dibujan."""
+    """Un día del gráfico: lo que vendió según `resumen_por_dia`, tal cual (R1).
+
+    Diario y semanal: una barra horizontal con `etiqueta` a la izquierda y
+    `monto` al final. Mensual: una columna; `etiqueta` solo en los días 1, 8,
+    15, 22 y 29, y `nota` («Vie 20») con `monto` encima solo en el mejor y
+    el peor día.
+    """
 
     etiqueta: str
-    vendio: Decimal
-    ganancia: Decimal
-    resaltado: bool = False
+    vendio: Decimal  # solo para el largo de la barra
+    monto: str
+    resaltado: bool = False  # en menta: el día del reporte (diario) o el mejor día (semanal y mensual)
+    nota: str = ""  # el mensual: la fecha corta del mejor y del peor día
 
 
 @dataclass(frozen=True)
 class Porcion:
-    """Una categoría de la dona: el monto se muestra como lo da la consulta (R1)."""
+    """Una categoría de la página 2: el monto se muestra como lo da la consulta (R1)."""
 
     categoria: str
     monto: str
-    valor: Decimal  # categoria_importe, solo para el ángulo
+    valor: Decimal  # categoria_importe, solo para el largo de la barra
 
 
 @dataclass(frozen=True)
@@ -539,7 +547,6 @@ class Contenido:
     menos_vendido: tuple[Fila, ...]
     menos_vendido_vacio: str
     categorias: tuple[Porcion, ...]
-    categorias_total: Decimal  # total_importe de la consulta, solo para los ángulos
     categorias_vacio: str
     se_acaba: tuple[Fila, ...]
     se_acaba_vacio: str
@@ -622,7 +629,8 @@ def _comparacion(comparado: Mapping, p: Periodo) -> str:
     if dif == 0:
         return f"{texto} · igual {que}"
     centavos = con_centavos(comparado["vendio"], dif)
-    texto += f" · {dinero(abs(dif), centavos)} {'más' if dif > 0 else 'menos'} {que}"
+    flecha = SUBE if dif > 0 else BAJA  # el signo de `vendio_dif` de la consulta: no se resta nada aquí
+    texto += f" · {flecha}{ESPACIO_FIJO}{dinero(abs(dif), centavos)} {'más' if dif > 0 else 'menos'} {que}"
     if comparado["vendio_pct"] is not None:  # nulo solo si el anterior vendió Q0, que ya salió arriba
         texto += f" ({porcentaje(comparado['vendio_pct'])})"
     return texto
@@ -639,13 +647,39 @@ def _sin_ventas(p: Periodo) -> str:
             "Si el bar abrió, puede que las ventas no hayan llegado al sistema.")
 
 
+DIAS_GUIA_MES = (1, 8, 15, 22, 29)  # los únicos números de día bajo las columnas del mensual
+
+
+def _mejor_y_peor(por_dia: Sequence[Mapping]) -> tuple[Mapping | None, Mapping | None]:
+    """El día que más vendió y el que menos, entre los que tuvieron ventas (con empate, el primero).
+
+    Solo elige filas de la consulta. Sin peor si hubo un solo día con ventas.
+    """
+    con_ventas = [f for f in por_dia if f["lineas_venta"] > 0]
+    if not con_ventas:
+        return None, None
+    mejor = max(con_ventas, key=lambda f: f["vendio"])
+    peor = min(con_ventas, key=lambda f: f["vendio"]) if len(con_ventas) > 1 else None
+    return mejor, peor
+
+
+def _dia_abreviado(dia: date) -> str:
+    return f"{DIAS_CORTOS[dia.weekday()]} {dia.day}"
+
+
 def _grafico(por_dia: Sequence[Mapping], p: Periodo) -> tuple[Punto, ...]:
+    centavos = con_centavos(*(f["vendio"] for f in por_dia))
+    mejor, peor = _mejor_y_peor(por_dia) if p.tipo != "diario" else (None, None)
     puntos = []
     for fila in por_dia:
         dia = fila["fecha"]
-        etiqueta = str(dia.day) if p.tipo == "mensual" else f"{DIAS_CORTOS[dia.weekday()]} {dia.day}"
-        puntos.append(Punto(etiqueta, _decimal(fila["vendio"]), _decimal(fila["ganancia"]),
-                            resaltado=(p.tipo == "diario" and dia == p.hasta)))
+        if p.tipo == "mensual":
+            etiqueta = str(dia.day) if dia.day in DIAS_GUIA_MES else ""
+            nota = _dia_abreviado(dia) if fila is mejor or fila is peor else ""
+        else:
+            etiqueta, nota = _dia_abreviado(dia), ""
+        resaltado = dia == p.hasta if p.tipo == "diario" else fila is mejor
+        puntos.append(Punto(etiqueta, _decimal(fila["vendio"]), dinero(fila["vendio"], centavos), resaltado, nota))
     return tuple(puntos)
 
 
@@ -653,16 +687,14 @@ def _destacados(por_dia: Sequence[Mapping], p: Periodo) -> tuple[str, ...]:
     """El mejor y el peor día, y los días sin ventas (spec §3 y §4). Solo elige filas."""
     if p.tipo == "diario":
         return ()
-    con_ventas = [f for f in por_dia if f["lineas_venta"] > 0]
     sin_ventas = [f for f in por_dia if f["lineas_venta"] == 0]
+    mejor, peor = _mejor_y_peor(por_dia)
     frases = []
-    if con_ventas:
-        mejor = max(con_ventas, key=lambda f: f["vendio"])  # con empate, el primero
+    if mejor is not None:
         frases.append(f"Mejor día: {dia_corto(mejor['fecha'], p.hasta)}, vendió {dinero(mejor['vendio'])}.")
-        if len(con_ventas) > 1:
-            peor = min(con_ventas, key=lambda f: f["vendio"])
-            frases.append(f"Peor día: {dia_corto(peor['fecha'], p.hasta)}, vendió {dinero(peor['vendio'])}.")
-    if sin_ventas and con_ventas:
+    if peor is not None:
+        frases.append(f"Peor día: {dia_corto(peor['fecha'], p.hasta)}, vendió {dinero(peor['vendio'])}.")
+    if sin_ventas and mejor is not None:
         n = len(sin_ventas)
         texto = f"{n} {plural(n, 'día', 'días')} sin ventas registradas"
         if n <= 3:
@@ -678,8 +710,8 @@ def _filas_ventas(filas: Sequence[Mapping]) -> tuple[Fila, ...]:
                  for f in filas)
 
 
-def _categorias(filas: Sequence[Mapping]) -> tuple[tuple[Porcion, ...], Decimal]:
-    """Una porción por categoría, con su `categoria_importe` (no se suma nada aquí)."""
+def _categorias(filas: Sequence[Mapping]) -> tuple[Porcion, ...]:
+    """Una barra por categoría, de mayor a menor, con su `categoria_importe` (no se suma nada aquí)."""
     vistas: dict[object, Mapping] = {}
     for fila in filas:
         vistas.setdefault(fila["categoria_id"], fila)
@@ -687,8 +719,7 @@ def _categorias(filas: Sequence[Mapping]) -> tuple[tuple[Porcion, ...], Decimal]
     centavos = con_centavos(*(f["categoria_importe"] for f in unicas))
     porciones = tuple(Porcion(limpiar(f["categoria"]), dinero(f["categoria_importe"], centavos),
                               _decimal(f["categoria_importe"])) for f in unicas)
-    total = _decimal(filas[0]["total_importe"]) if filas else Decimal(0)
-    return porciones, total
+    return porciones
 
 
 def _filas_existencias(filas: Sequence[Mapping], p: Periodo) -> tuple[Fila, ...]:
@@ -759,7 +790,7 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
     centavos_p = con_centavos(perdida, *(f["costo"] for f in perdidas), *(f["costo"] for f in confirmadas))
 
     revisar = tuple(ordenar_revisar(leido["revisar"], leido["tardios"], p.hasta))
-    categorias, total_categorias = _categorias(leido["categorias"])
+    categorias = _categorias(leido["categorias"])
     if not hubo_ventas:
         categorias_vacio = no_hubo_ventas
     else:
@@ -799,7 +830,6 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
         menos_vendido=menos_vendido,
         menos_vendido_vacio=no_hubo_ventas if not hubo_ventas else "No hay productos activos.",
         categorias=categorias,
-        categorias_total=total_categorias,
         categorias_vacio=categorias_vacio,
         se_acaba=_filas_existencias(leido["existencias"], p),
         se_acaba_vacio="No hay productos con compras registradas.",

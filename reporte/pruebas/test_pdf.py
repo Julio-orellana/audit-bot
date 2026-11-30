@@ -31,6 +31,7 @@ MENOS = textos.MENOS
 LIMITE_BYTES = 400 * 1024  # CA-11
 SEMANA = periodo("semanal", date(2026, 11, 22))
 MES = periodo("mensual", date(2026, 11, 30))
+OCTUBRE = periodo("mensual", date(2026, 10, 31))  # 31 días
 
 
 def _contenido(leido, p=None, **kw) -> textos.Contenido:
@@ -51,6 +52,11 @@ ESCENARIOS = {
     "mensual": lambda: (dp.resumen("mensual", MES.desde, MES.hasta), MES),
     "mensual extremo": lambda: ({**dp.extremo(revisar_n=30, perdidas_n=15),
                                  "por_dia": dp.resumen("mensual", MES.desde, MES.hasta)["por_dia"]}, MES),
+    "7 días con uno en Q0": lambda: (dp.con_un_dia_en_cero(), None),
+    "mes de 31 días": lambda: (dp.resumen("mensual", OCTUBRE.desde, OCTUBRE.hasta), OCTUBRE),
+    "una sola categoría": lambda: (dp.una_categoria(), None),
+    "muchas categorías, extremo": lambda: ({**dp.extremo(revisar_n=30, perdidas_n=15),
+                                           "categorias": dp.muchas_categorias()["categorias"]}, None),
 }
 
 
@@ -142,10 +148,10 @@ def test_las_ondas_no_cruzan_el_titulo_grande_ni_su_linea():
         afirmar(derecha < pdf.ONDAS_X0, "el título grande termina antes de la esquina")
 
 
-def test_las_fuentes_tienen_signo_menos_tildes_enie_y_comillas():
+def test_las_fuentes_tienen_signo_menos_tildes_enie_comillas_y_flechas():
     for nombre in (pdf.LIGERA, pdf.NORMAL, pdf.SEMI):
         cara = pdfmetrics.getFont(nombre).face
-        for letra in "−áéíóúÁÉÍÓÚñÑüÜ«»·…¿¡" + textos.ESPACIO_FIJO:
+        for letra in "−áéíóúÁÉÍÓÚñÑüÜ«»·…¿¡" + textos.ESPACIO_FIJO + textos.SUBE + textos.BAJA:
             afirmar(ord(letra) in cara.charToGlyph, f"{nombre} tiene U+{ord(letra):04X}")
 
 
@@ -255,24 +261,25 @@ def test_pagina_1_del_semanal_y_del_mensual():
         "título": "REPORTE DE LA SEMANA", "período": "Del lunes 16 al domingo 22 de noviembre de 2026",
         "tarjeta": "Ganancia de la semana", "comparación": "que la semana anterior (+12%)",
         "mejor día": "Mejor día:", "peor día": "Peor día:", "días sin ventas": "sin ventas registradas",
-        "los 7 días del gráfico": "Lun 16 Mar 17 Mié 18 Jue 19 Vie 20 Sáb 21 Dom 22",
+        "barras": "Lun 16 Q300.50 Mar 17 Q337.50 Mié 18 Q0.00 Jue 19 Q411.50",
     })
     mensual = texto_pagina(_pdf(dp.resumen("mensual", MES.desde, MES.hasta), MES), 1)
     afirmar_contiene(mensual, {
         "título": "REPORTE DEL MES", "período": "Noviembre de 2026", "tarjeta": "Pérdida del mes",
         "comparación": "que en octubre (+12%)", "mejor día": "Mejor día:",
-        "los días del mes": " ".join(str(n) for n in range(1, 31)),
+        "solo algunos días abajo": "1 8 15 22 29",
     })
+    afirmar_no_contiene(mensual, {"todos los días": "1 2 3 4 5"})
 
 
 def test_pagina_1_del_diario_tiene_los_ultimos_7_dias_sin_mejor_ni_peor():
     pagina1 = texto_pagina(_pdf(dp.referencia()), 1)
-    afirmar_contiene(pagina1, {"7 días": "Jue 12 Vie 13 Sáb 14 Dom 15 Lun 16 Mar 17 Mié 18",
+    afirmar_contiene(pagina1, {"7 barras, con lo que vendió cada día": "Mié 18 Q575",
                                "título": "REPORTE DEL DÍA", "fecha": "Miércoles 18 de noviembre de 2026"})
     afirmar_no_contiene(pagina1, {"mejor día": "Mejor día", "peor día": "Peor día"})
 
 
-def test_pagina_2_dona_con_los_montos_de_la_consulta_y_sin_porcentajes():
+def test_pagina_2_categorias_con_los_montos_de_la_consulta_y_sin_porcentajes():
     pagina2 = texto_pagina(_pdf(dp.referencia()), 2)
     afirmar_contiene(pagina2, {"categoría 1": "Cubetazos Q300", "categoría 2": "Cervezas Q275",
                                "encabezados": "Producto Cantidad Vendió"})
@@ -310,11 +317,88 @@ def test_dia_sin_ventas_en_franja_roja_suave():
 
 def test_dia_del_reporte_resaltado_en_menta_y_colores_de_la_plantilla():
     crudo = contenido_crudo(_pdf(dp.referencia()), 1)
-    for color, que in ((pdf.NAVY, "azul marino"), (pdf.MENTA, "menta"), (pdf.AZUL, "azul"),
+    for color, que in ((pdf.NAVY, "azul marino"), (pdf.MENTA, "menta"), (pdf.NAVY_SUAVE, "azul marino suave"),
                        (pdf.GRIS, "gris"), (pdf.GRIS_CLARO, "gris claro")):
         afirmar(operador_color(color) in crudo, f"usa el {que}")
+    afirmar(operador_color(pdf.AZUL) in contenido_crudo(_pdf(dp.referencia()), 2), "las categorías en azul")
 
 
 def test_sello_de_muestra_solo_en_las_muestras():
     afirmar("MUESTRA · datos de prueba" in texto_pdf(_pdf(dp.referencia(), muestra=True)), "con sello")
     afirmar("MUESTRA" not in texto_pdf(_pdf(dp.referencia())), "el reporte real no lleva sello")
+
+
+# ------------------------------------------------------------------ gráficas de barras
+
+
+def _rectangulos(documento: bytes, pagina: int, color) -> list[tuple[float, float, float, float]]:
+    """Los rectángulos rellenos de un color en una página: (x, y, ancho, alto)."""
+    crudo = contenido_crudo(documento, pagina)
+    operador = re.escape(operador_color(color))
+    numero = r"(-?[\d.]+)"
+    return [tuple(map(float, m.groups())) for m in re.finditer(
+        operador + r"\s+n?\s*" + r"\s+".join([numero] * 4) + r"\s+re", crudo)]
+
+
+def test_un_dia_en_q0_lleva_una_barra_minima_y_dice_q0():
+    k = _contenido(dp.con_un_dia_en_cero())
+    pagina1 = texto_pagina(pdf.dibujar(k), 1)
+    afirmar_contiene(pagina1, {"el día en cero": "Dom 15 Q0 Lun 16 Q300", "el día del reporte": "Mié 18 Q575"})
+    lienzo = pdf._Lienzo(None)
+    anchos = []
+    original = lienzo.rect
+
+    def anotar(x, y, w, h, color, **kw):
+        if color in (pdf.NAVY_SUAVE, pdf.MENTA) and h <= 14:
+            anchos.append((round(w, 1), color))
+        return original(x, y, w, h, color, **kw)
+
+    lienzo.rect = anotar
+    pdf._grafico(lienzo, k, 400, 200)
+    afirmar_igual(len(anchos), 7, "una barra por día")
+    afirmar_igual(anchos[3][0], pdf.BARRA_MINIMA, "la del día en Q0 es la mínima")
+    afirmar(anchos[2][0] == max(a for a, _ in anchos), "la más larga es la del día que más vendió")
+    afirmar_igual([c for _, c in anchos], [pdf.NAVY_SUAVE] * 6 + [pdf.MENTA], "solo el día del reporte en menta")
+
+
+def test_el_mensual_solo_anota_el_mejor_y_el_peor_dia():
+    for p in (MES, OCTUBRE):
+        k = _contenido(dp.resumen("mensual", p.desde, p.hasta), p)
+        lienzo = pdf._Lienzo(None)
+        escritos = []
+        original = lienzo.texto
+        lienzo.texto = lambda x, y, s, *a, **kw: (escritos.append(s), original(x, y, s, *a, **kw))[1]
+        pdf._grafico(lienzo, k, 400, 250)
+        montos = [s for s in escritos if s.startswith("Q")]
+        afirmar_igual(len(montos), 2, f"{p.clave}: dos montos encima")
+        afirmar_igual([s for s in escritos if s.isdigit()], ["1", "8", "15", "22", "29"], f"{p.clave}: días de guía")
+        afirmar(pdf.medir(k)[0].x1 <= pdf.W - pdf.M + 0.01, f"{p.clave}: dentro del margen")
+
+
+def test_una_sola_categoria_ocupa_toda_la_barra():
+    pagina2 = texto_pagina(_pdf(dp.una_categoria()), 2)
+    afirmar_contiene(pagina2, {"la categoría y su monto": "Cervezas Q575"})
+    afirmar("%" not in pagina2, "sin porcentajes")
+
+
+def test_las_categorias_que_no_caben_se_cuentan():
+    pagina2 = texto_pagina(_pdf(dp.muchas_categorias(14)), 2)
+    afirmar_contiene(pagina2, {"la primera": "Categoría de prueba 01 Q940", "el resto": "Y 6 más: véalos en Audit App."})
+    afirmar_no_contiene(pagina2, {"la novena": "Categoría de prueba 09"})
+
+
+def test_flecha_verde_si_subio_y_roja_si_bajo():
+    sube = _contenido({**dp.referencia(), "comparado": dp.comparado(vendio_ant="500.00", vendio_pct=15)})
+    afirmar_contiene(texto_pagina(pdf.dibujar(sube), 1), {"▲ en el texto": "▲ Q75 más que el miércoles pasado"})
+    afirmar("▲" not in texto_pagina(_pdf(dp.referencia()), 1), "sin flecha si el anterior no vendió")
+    lienzo = pdf._Lienzo(None)
+    colores = {}
+    original = lienzo.texto
+    lienzo.texto = lambda x, y, s, size=9.5, font=pdf.NORMAL, color=pdf.NAVY, *a, **kw: (
+        colores.__setitem__(s, color), original(x, y, s, size, font, color, *a, **kw))[1]
+    pdf._tarjetas(lienzo, sube, 600)
+    afirmar(colores.get("▲") == pdf.VERDE, "en verde")
+    baja = _contenido({**dp.referencia(), "comparado": dp.comparado("900.00", vendio_ant="1000.00", vendio_pct=-10)})
+    colores.clear()
+    pdf._tarjetas(lienzo, baja, 600)
+    afirmar(colores.get("▼") == pdf.ROJO and "▲" not in colores, "▼ en rojo")

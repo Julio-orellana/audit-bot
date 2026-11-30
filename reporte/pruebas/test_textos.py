@@ -301,19 +301,21 @@ def test_no_recalcula_nada_aunque_las_cifras_no_cuadren():
     afirmar_igual((tarjetas["Ganancia del día"].valor, tarjetas["Vendió en total"].valor), ("Q5", "Q100"),
                   "cifras tal como llegan")
     nota = tarjetas["Vendió en total"].nota
-    afirmar(" Q7 más " in nota and "(+3%)" in nota, "diferencia y porcentaje tal como llegan")
-    afirmar_igual((k.categorias[0].monto, k.categorias_total), ("Q40", Q("999.00")),
-                  "la dona usa el monto y el total de la consulta, sin sumar")
+    afirmar(f"▲{textos.ESPACIO_FIJO}Q7 más " in nota and "(+3%)" in nota, "diferencia y porcentaje tal como llegan")
+    afirmar_igual([(c.categoria, c.monto) for c in k.categorias], [("Cervezas", "Q40")],
+                  "la barra usa el monto de la consulta, sin sumar ni porcentajes")
 
 
 def test_comparacion_menos_igual_y_con_porcentaje():
     menos = dp.comparado("900.00", vendio_ant="1000.00", vendio_pct=-10)
     k = textos.armar_diario({**dp.referencia(), "comparado": menos}, D)
-    afirmar(_tarjetas(k)["Vendió en total"].nota.endswith(f"Q100 menos que el miércoles pasado ({MENOS}10%)"),
-            "vendió menos")
+    afirmar(_tarjetas(k)["Vendió en total"].nota.endswith(
+        f"▼{textos.ESPACIO_FIJO}Q100 menos que el miércoles pasado ({MENOS}10%)"), "vendió menos: flecha hacia abajo")
     igual = dp.comparado("575.00", vendio_ant="575.00", vendio_pct=0)
     k = textos.armar_diario({**dp.referencia(), "comparado": igual}, D)
-    afirmar(_tarjetas(k)["Vendió en total"].nota.endswith("igual que el miércoles pasado"), "vendió igual")
+    nota = _tarjetas(k)["Vendió en total"].nota
+    afirmar(nota.endswith("igual que el miércoles pasado") and "▲" not in nota and "▼" not in nota,
+            "vendió igual: sin flecha")
 
 
 def test_dia_sin_ventas_y_ganancia_negativa():
@@ -358,7 +360,10 @@ def test_armar_el_semanal():
     afirmar_igual(k.destacados, ("Mejor día: domingo 22, vendió Q522.50.", "Peor día: lunes 16, vendió Q300.50.",
                                  "1 día sin ventas registradas: miércoles 18."), "mejor, peor y sin ventas")
     afirmar_igual(len(k.grafico), 7, "7 días en el gráfico")
-    afirmar(not any(pt.resaltado for pt in k.grafico), "en el semanal no se resalta un día")
+    afirmar_igual([pt.resaltado for pt in k.grafico], [False] * 6 + [True], "el mejor día (domingo 22) en menta")
+    afirmar_igual([pt.monto for pt in k.grafico][:3], ["Q300.50", "Q337.50", "Q0.00"],
+                  "lo que vendió cada día, con el mismo formato en todo el gráfico")
+    afirmar(all(pt.nota == "" for pt in k.grafico), "sin notas encima: eso es del mensual")
     afirmar(k.leyenda.startswith("Semana del lunes 16 al domingo 22 de noviembre de 2026: ganancia "), "leyenda")
     afirmar_igual(k.nombre_archivo, "semana-2026-11-16.pdf", "nombre con la fecha del lunes")
     afirmar_igual(k.perdidas_vacio, "Esta semana no se registró nada perdido.", "frase de «no hubo»")
@@ -369,7 +374,13 @@ def test_armar_el_mensual():
     k = textos.armar(dp.resumen("mensual", p.desde, p.hasta), p)
     afirmar_igual((k.titulo, k.periodo_texto), ("REPORTE DEL MES", "Noviembre de 2026"), "título y período")
     afirmar(_tarjetas(k)["Vendió en total"].nota.endswith("más que en octubre (+12%)"), "comparación con octubre")
-    afirmar_igual([pt.etiqueta for pt in k.grafico], [str(n) for n in range(1, 31)], "los días del mes")
+    afirmar_igual([pt.etiqueta for pt in k.grafico],
+                  [str(n) if n in (1, 8, 15, 22, 29) else "" for n in range(1, 31)], "solo algunos días abajo")
+    marcados = [(n, pt.nota, pt.monto, pt.resaltado) for n, pt in enumerate(k.grafico, 1) if pt.nota]
+    mejor, peor = (d for d in k.destacados[:2])
+    afirmar_igual(len(marcados), 2, "solo el mejor y el peor día llevan nota")
+    afirmar(all(m[2] in mejor + peor for m in marcados), "con el monto que dicen «Mejor día» y «Peor día»")
+    afirmar_igual([m[3] for m in marcados if m[2] in mejor], [True], "el mejor, en menta")
     afirmar(k.destacados[-1].startswith("5 días sin ventas registradas."), "más de 3 días sin ventas: solo cuántos")
     afirmar_igual(k.nombre_archivo, "mes-2026-11.pdf", "nombre del archivo")
     afirmar(k.leyenda.startswith("Noviembre de 2026: ganancia "), "leyenda")
@@ -388,3 +399,30 @@ def test_mejor_y_peor_dia_solo_eligen_filas():
     afirmar_igual(k.destacados, (), "sin ventas en toda la semana no hay mejor ni peor día")
     afirmar(k.sin_ventas.startswith("No hay ventas registradas para la semana del lunes 16 al domingo 22"),
             "aviso de semana sin ventas")
+
+
+def test_sin_flecha_si_el_periodo_anterior_no_vendio():
+    k = textos.armar_diario({**dp.referencia(), "comparado": dp.comparado(vendio_ant="0.00", vendio_pct=None)}, D)
+    nota = _tarjetas(k)["Vendió en total"].nota
+    afirmar("▲" not in nota and "▼" not in nota, "contra Q0 no hay flecha")
+
+
+def test_un_dia_en_q0_lleva_su_monto():
+    k = textos.armar_diario(dp.con_un_dia_en_cero(), D)
+    afirmar_igual([pt.monto for pt in k.grafico], ["Q410", "Q620", "Q880", "Q0", "Q300", "Q455", "Q575"],
+                  "el día sin ventas dice Q0")
+    afirmar_igual([pt.resaltado for pt in k.grafico], [False] * 6 + [True], "en el diario, el día del reporte")
+
+
+def test_mes_de_31_dias():
+    p = periodo("mensual", date(2026, 10, 31))
+    k = textos.armar(dp.resumen("mensual", p.desde, p.hasta), p)
+    afirmar_igual(len(k.grafico), 31, "una columna por día")
+    afirmar_igual([n for n, pt in enumerate(k.grafico, 1) if pt.etiqueta], [1, 8, 15, 22, 29], "días de guía")
+
+
+def test_las_categorias_van_de_mayor_a_menor():
+    leido = dp.referencia()
+    leido["categorias"] = [dp.categoria_vendida(1, "B", "10.00", "60.00"), dp.categoria_vendida(2, "A", "50.00", "60.00")]
+    k = textos.armar_diario(leido, D)
+    afirmar_igual([c.categoria for c in k.categorias], ["A", "B"], "la de más ventas primero")

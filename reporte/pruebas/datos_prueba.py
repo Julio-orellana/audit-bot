@@ -137,6 +137,31 @@ NOMBRE_40 = "Cerveza artesanal de temporada edición 1"  # 40 caracteres
 assert len(NOMBRE_40) == 40
 
 
+def con_un_dia_en_cero() -> dict:
+    """El día de referencia con sus 7 días de gráfico; el domingo 15 no vendió nada."""
+    leido = referencia()
+    leido["por_dia"] = semana_hasta(D, {
+        D - timedelta(6): ("410.00", "150.00", 9), D - timedelta(5): ("620.00", "240.00", 14),
+        D - timedelta(4): ("880.00", "330.00", 19), D - timedelta(2): ("300.00", "95.00", 6),
+        D - timedelta(1): ("455.00", "170.00", 10), D: ("575.00", "146.00", 17),
+    })
+    return leido
+
+
+def una_categoria() -> dict:
+    leido = referencia()
+    leido["categorias"] = [categoria_vendida(1, "Cervezas", "575.00", "575.00")]
+    return leido
+
+
+def muchas_categorias(n: int = 14) -> dict:
+    """Más categorías de las que caben como barras: las demás salen en «Y N más»."""
+    leido = referencia()
+    leido["categorias"] = [categoria_vendida(i, f"Categoría de prueba {i:02d}", f"{1000 - 60 * i}.00", "9999.00")
+                           for i in range(1, n + 1)]
+    return leido
+
+
 def nombre_40(i: int) -> str:
     return f"{NOMBRE_40[:-2]} {i % 10}"
 

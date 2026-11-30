@@ -126,6 +126,22 @@ def test_ca11_pesa_menos_de_400_kb_con_fuentes_como_subconjunto(nombre):
         afirmar("/FontFile2" in descriptor, "la fuente va incrustada")
 
 
+def test_las_ondas_no_cruzan_el_titulo_grande_ni_su_linea():
+    """Lo que se ve del adorno queda en la esquina de arriba a la derecha (spec §3)."""
+    visibles = [(x, y) for curva in pdf._curvas_ondas()
+                for (xa, ya), (xb, yb) in zip(curva, curva[1:])
+                # Cada tramo, partido en 20, para medir también donde corta el borde de la hoja.
+                for x, y in ((xa + (xb - xa) * i / 20, ya + (yb - ya) * i / 20) for i in range(21))
+                if x <= pdf.W and y <= pdf.H]
+    afirmar(bool(visibles), "las ondas se ven en la hoja")
+    afirmar(min(x for x, _ in visibles) >= pdf.ONDAS_X0, "no pasan a la izquierda de su esquina")
+    afirmar(min(y for _, y in visibles) >= pdf.ONDAS_Y0 > pdf.Y_LINEA_TITULO, "quedan encima de la línea fina")
+    for titulo in textos.TITULOS.values():
+        size = pdf._tamano_que_cabe(titulo, pdf.LIGERA, 31, pdf.ANCHO - 150)
+        derecha = pdf.M + pdfmetrics.stringWidth(titulo, pdf.LIGERA, size) + 0.8 * (len(titulo) - 1)
+        afirmar(derecha < pdf.ONDAS_X0, "el título grande termina antes de la esquina")
+
+
 def test_las_fuentes_tienen_signo_menos_tildes_enie_y_comillas():
     for nombre in (pdf.LIGERA, pdf.NORMAL, pdf.SEMI):
         cara = pdfmetrics.getFont(nombre).face

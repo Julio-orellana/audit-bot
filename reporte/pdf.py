@@ -241,47 +241,63 @@ def _tamano_que_cabe(s: str, font: str, maximo: float, ancho: float, minimo: flo
     return size
 
 
+Y_MARCA = H - M - 14
+Y_LINEA_TITULO = Y_MARCA - 66  # la línea fina bajo el título grande de la página 1
+
+# La esquina de las líneas onduladas: a la derecha del título más largo y encima de su línea.
+ONDAS_X0 = 428
+ONDAS_Y0 = Y_LINEA_TITULO + 6
+ONDAS_ALCANCE = 118  # cuánto crece el radio de la primera curva a la última
+ONDAS_ESTIRE = 1.35  # las curvas son más anchas que altas
+
+
 # ------------------------------------------------------------------ adorno: líneas onduladas
 
 
-def _ondas(c: canvas.Canvas | None, alcance: float) -> None:
-    """Curvas concéntricas y onduladas en la esquina de arriba a la derecha.
+def _curvas_ondas() -> list[list[tuple[float, float]]]:
+    """Los puntos de las curvas concéntricas y onduladas de la esquina de arriba a la derecha.
 
-    Se calculan aquí (no son una imagen). `alcance` es cuánto bajan por el
-    borde derecho. Es el único dibujo que llega al borde de la hoja.
+    Se calculan aquí (no son una imagen). El centro queda fuera de la hoja; lo
+    que se ve no pasa a la izquierda de `ONDAS_X0` ni baja de `ONDAS_Y0`, así
+    que no cruza el título grande ni su línea fina (spec §3).
     """
-    if c is None:
-        return
     cx, cy = W + 36, H + 30
-    n = 30
-    c.saveState()
-    c.setLineWidth(0.55)
+    n, pasos = 26, 64
+    curvas = []
     for i in range(n):
         t = i / (n - 1)
-        r = 30 + t * alcance
-        c.setStrokeColor(NAVY, alpha=0.85 - 0.6 * t)
-        camino = c.beginPath()
-        pasos = 64
+        r = 30 + t * ONDAS_ALCANCE
+        puntos = []
         for k in range(pasos + 1):
             angulo = math.pi + (math.pi / 2) * k / pasos  # de la izquierda hacia abajo
             onda = 1 + 0.07 * math.sin(3.2 * angulo + 2.4 * t) + 0.03 * math.sin(7 * angulo - 1.3 * t)
-            x = cx + 1.35 * r * onda * math.cos(angulo)
-            y = cy + r * onda * math.sin(angulo)
-            if k == 0:
-                camino.moveTo(x, y)
-            else:
-                camino.lineTo(x, y)
+            puntos.append((cx + ONDAS_ESTIRE * r * onda * math.cos(angulo), cy + r * onda * math.sin(angulo)))
+        curvas.append(puntos)
+    return curvas
+
+
+def _ondas(c: canvas.Canvas | None) -> None:
+    """Dibuja las líneas onduladas. Es el único dibujo que llega al borde de la hoja."""
+    if c is None:
+        return
+    curvas = _curvas_ondas()
+    c.saveState()
+    c.setLineWidth(0.55)
+    for i, puntos in enumerate(curvas):
+        c.setStrokeColor(NAVY, alpha=0.85 - 0.6 * i / (len(curvas) - 1))
+        camino = c.beginPath()
+        camino.moveTo(*puntos[0])
+        for punto in puntos[1:]:
+            camino.lineTo(*punto)
         c.drawPath(camino, stroke=1, fill=0)
     c.restoreState()
 
 
 # ------------------------------------------------------------------ encabezado y pie (todas las páginas)
 
-Y_MARCA = H - M - 14
-
 
 def _encabezado(l: _Lienzo, k: Contenido, numero: int) -> float:
-    _ondas(l.c, 205 if numero == 1 else 120)
+    _ondas(l.c)
     l.texto(M, Y_MARCA, "AY LUPITA", 14, SEMI, NAVY, espaciado=1.6)
     x = M + _ancho("AY LUPITA", SEMI, 14) + 1.6 * 8 + 14
     if k.muestra:
@@ -427,7 +443,7 @@ def _titulo_grande(l: _Lienzo, k: Contenido, y: float) -> float:
     y -= 52
     size = _tamano_que_cabe(k.titulo, LIGERA, 31, ANCHO - 150)
     l.texto(M, y, k.titulo, size, LIGERA, NAVY, espaciado=0.8)
-    l.raya(M, y - 14, M + ANCHO * 0.78, y - 14, NAVY, 0.9)
+    l.raya(M, Y_LINEA_TITULO, M + ANCHO * 0.78, Y_LINEA_TITULO, NAVY, 0.9)
     y -= 36
     l.texto(M, y, _cortar(k.periodo_texto, ANCHO, 13, SEMI), 13, SEMI, NAVY)
     return y - 20

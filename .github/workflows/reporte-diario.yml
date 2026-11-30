@@ -5,6 +5,13 @@
 # mensual) deja su artefacto `enviado-<tipo>-<clave>`, que solo lleva un .txt
 # con tipo, fecha, destino y hora, y sirve para no enviar dos veces el mismo
 # reporte (R4, CA-9).
+#
+# 004-a · Después del reporte, `reporte/catalogo.py` avisa a Julio de los
+# cambios del catálogo. Sus pasos llevan `continue-on-error`: si fallan, el
+# envío del reporte queda en verde. La lista de productos conocidos no va al
+# repositorio: es un archivo cifrado en la caché de Actions. Los PR pueden
+# leer la caché de `main`, pero sin la clave (que sale de un secreto) no se
+# puede leer. El flujo no hace commits ni pide `contents: write`.
 name: Reporte diario
 
 on:
@@ -60,6 +67,7 @@ jobs:
           cache-dependency-path: reporte/requirements.txt
 
       - name: Instalar dependencias
+        id: instalar
         run: python -m pip install --quiet -r reporte/requirements.txt
 
       # Los horarios automáticos no tienen entradas: tipo auto, destino
@@ -120,3 +128,49 @@ jobs:
           path: ${{ steps.preparar.outputs.marca_mensual }}
           if-no-files-found: error
           retention-days: 7
+
+      # ---- 004-a: catálogo. Siempre después del reporte y de sus marcas.
+      # Corre aunque el reporte haya fallado o ya se hubiera enviado; el
+      # propio script no repite la revisión si ya se hizo hoy (así el horario
+      # de las 7:27 solo revisa si el de las 6:47 no lo logró).
+
+      # Una clave de caché no se puede sobrescribir: cada ejecución guarda la
+      # suya y aquí se recupera la más reciente por el prefijo.
+      - name: Recuperar la lista de productos conocidos
+        if: ${{ !cancelled() && steps.instalar.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: reporte/estado/catalogo.bin
+          key: catalogo-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: catalogo-v1-
+
+      # El aviso va solo a Julio: este paso ni siquiera recibe TELEGRAM_CHAT_IDS.
+      - name: Revisar el catálogo
+        id: catalogo
+        if: ${{ !cancelled() && steps.instalar.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          FORZAR: ${{ inputs.forzar && 'true' || 'false' }}
+          REPORTES_DATABASE_URL: ${{ secrets.REPORTES_DATABASE_URL }}
+          REPORTES_ROL: ${{ vars.REPORTES_ROL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID_ADMIN: ${{ secrets.TELEGRAM_CHAT_ID_ADMIN }}
+        run: |
+          argumentos=()
+          if [[ "$FORZAR" == 'true' ]]; then
+            argumentos+=(--forzar)
+          fi
+          python -m reporte.catalogo "${argumentos[@]}"
+
+      # Solo si la revisión terminó bien: si no, la próxima compara con la anterior.
+      - name: Guardar la lista de productos conocidos
+        if: ${{ !cancelled() && steps.catalogo.outputs.guardar == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: reporte/estado/catalogo.bin
+          key: catalogo-v1-${{ github.run_id }}-${{ github.run_attempt }}

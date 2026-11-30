@@ -8,7 +8,8 @@
  *        duplicado por update_id (KV `upd:<id>`, 24 h) → topes → «escribiendo…» →
  *        ¿respuesta a una aclaración? (KV `aclaracion:<chat>`, 10 min) → modelo con
  *        herramientas → guarda de cifras → envío (partido si pasa de 4096) → gasto y registro.
- *        Si se acaba el tiempo con resultados en mano, se envía la plantilla con ellos.
+ *        Si se acaba el tiempo con resultados en mano (no solo de buscar_productos), se
+ *        envía la plantilla con ellos y un aviso de que puede faltar información.
  *   Cualquier otra ruta o método → 404.
  *
  * Los comandos y los mensajes que no son texto reciben un texto fijo, sin modelo.

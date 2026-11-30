@@ -125,6 +125,9 @@ async function ranking(orden: "mas" | "menos", cuantos: number, periodo: Periodo
   return {
     modo: "ranking" as const,
     orden,
+    // El límite que aplicó el servidor (5 si el modelo no pidió otro): con él se respalda
+    // «los 5 más vendidos». La posición de cada fila no respalda cifras.
+    limite: cuantos,
     productos: filas.map((f) => columnas(f, RANKING)),
     total_productos,
     total_cantidad: primera?.total_cantidad ?? 0,

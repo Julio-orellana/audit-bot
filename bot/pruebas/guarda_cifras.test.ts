@@ -110,6 +110,42 @@ describe("la guarda bloquea lo inventado y deja pasar lo respaldado", () => {
     expect(revisar("Hay 5 cosas para revisar.", [pendientes]).ok).toBe(false);
   });
 
+  describe("el puesto del ranking no respalda cifras", () => {
+    // Cinco filas, con `puesto` 1 a 5; ninguna cantidad vale 2 ni 5.
+    const FILAS = ["Gallo", "Corona", "Michelada", "Cabro", "Modelo"].map((producto, i) => (
+      { puesto: i + 1, producto_id: 40 + i, producto, cantidad: 90 - i * 10, importe: `${900 - i * 100}.00` }
+    ));
+    const ranking = (extra: Record<string, unknown> = {}) =>
+      ({ modo: "ranking", orden: "mas", productos: FILAS, total_productos: 12, total_cantidad: 350, total_importe: "3500.00", ...extra });
+    const preguntado = "¿qué es lo que más se vende?";
+
+    test("un «2» inventado se bloquea, aunque haya un producto en el puesto 2", () => {
+      expect(revisar("De Corona se vendieron 2.", [ranking({ limite: 5 })], preguntado).sinRespaldo).toEqual(["c:2"]);
+      expect(revisar("Corona quedó en el puesto 2.", [ranking({ limite: 5 })], preguntado).sinRespaldo).toEqual(["c:2"]);
+      expect(revisar("Son dos cervezas las que más se venden.", [ranking({ limite: 5 })], preguntado).ok).toBe(false);
+      expect(revisar("De Corona se vendieron 80.", [ranking({ limite: 5 })], preguntado).ok).toBe(true);
+    });
+
+    test.each([
+      ["el límite", { limite: 5 }],
+      ["total_filas", { total_filas: 5 }],
+      ["total_productos, el total de filas del ranking", { total_productos: 5 }],
+    ])("«los 5 más vendidos» pasa si lo respalda %s", (_caso, extra) => {
+      expect(revisar("Estos son los 5 más vendidos.", [ranking(extra)], preguntado).ok).toBe(true);
+    });
+
+    test("sin límite ni total que valga 5, «los 5 más vendidos» se bloquea", () => {
+      expect(revisar("Estos son los 5 más vendidos.", [ranking()], preguntado).sinRespaldo).toEqual(["c:5"]);
+      expect(revisar("Estos son los 5 más vendidos.", [ranking({ limite: 10 })], preguntado).ok).toBe(false);
+      // Si el dueño escribió el número, repetírselo no es inventar.
+      expect(revisar("Estos son los 5 más vendidos.", [ranking()], "dame los 5 más vendidos").ok).toBe(true);
+    });
+
+    test("la lista numerada al empezar el renglón sigue pasando: ordena, no es una cifra", () => {
+      expect(revisar("Lo más vendido:\n1. Gallo: 90, Q900\n2. Corona: 80, Q800", [ranking({ limite: 5 })], preguntado).ok).toBe(true);
+    });
+  });
+
   test("una respuesta sin cifras pasa siempre", () => {
     expect(revisar("Eso no lo registra Audit App.", []).ok).toBe(true);
   });
@@ -546,14 +582,46 @@ describe("plantilla de respaldo", () => {
     expect(armarPlantilla([{ nombre: "existencias", resultado: EXISTENCIAS }], "2026-11-25")).toContain("Datos hasta");
   });
 
-  test("fuera de tiempo (`corteSiempre`): «datos hasta» va con cualquier período, también en una búsqueda sola", () => {
-    const siempre = { corteSiempre: true };
-    const corte = "Datos hasta las 11:48 p. m. del miércoles 18 de noviembre.";
-    expect(armarPlantilla([{ nombre: "resumen", resultado: RESUMEN }], "2026-11-25", siempre)).toContain(corte);
-    expect(armarPlantilla([{ nombre: "buscar_productos", resultado: BUSQUEDA }], HOY)).not.toContain("Datos hasta");
-    expect(armarPlantilla([{ nombre: "buscar_productos", resultado: BUSQUEDA }], HOY, siempre)).toContain(corte);
-    // Sin `datos_hasta` en los resultados no se inventa.
-    expect(armarPlantilla([{ nombre: "resumen", resultado: { ...RESUMEN, datos_hasta: null } }], HOY, siempre)).not.toContain("Datos hasta");
+  const AVISO = "Esto es lo que alcancé a consultar; puede faltar información.";
+  const CORTE_ESCRITO = "Datos hasta las 11:48 p. m. del miércoles 18 de noviembre.";
+  const tarde = (resultados: { nombre: string; resultado: Record<string, unknown> }[], hoy = HOY) =>
+    armarPlantilla(resultados, hoy, { fueraDeTiempo: true });
+
+  test("fuera de tiempo: «datos hasta» con cualquier período y, al final, el aviso", () => {
+    const texto = tarde([{ nombre: "resumen", resultado: RESUMEN }], "2026-11-25")!;
+    expect(texto.endsWith(`\n\n${CORTE_ESCRITO}\n\n${AVISO}`)).toBe(true);
+    expect(revisarCifras(texto, { resultados: [RESUMEN], pregunta: "" }).ok).toBe(true);
+    expect(texto).not.toMatch(PALABRAS_PROHIBIDAS);
+    // Sin `datos_hasta` en los resultados no se inventa; el aviso sale igual.
+    const sinCorte = tarde([{ nombre: "resumen", resultado: { ...RESUMEN, datos_hasta: null } }])!;
+    expect(sinCorte).not.toContain("Datos hasta");
+    expect(sinCorte.endsWith(AVISO)).toBe(true);
+    // La plantilla de la guarda de cifras no lleva el aviso: ahí no se acabó el tiempo.
+    expect(armarPlantilla([{ nombre: "resumen", resultado: RESUMEN }], HOY)).not.toContain(AVISO);
+  });
+
+  test("fuera de tiempo: con otros resultados, la búsqueda no se muestra", () => {
+    const texto = tarde([{ nombre: "buscar_productos", resultado: BUSQUEDA }, { nombre: "existencias", resultado: EXISTENCIAS }])!;
+    expect(texto).toMatch(/^Existencias según el sistema:/);
+    expect(texto).not.toContain("Encontré estos productos");
+    expect(texto.endsWith(AVISO)).toBe(true);
+  });
+
+  test("fuera de tiempo: solo búsquedas de productos, no hay plantilla", () => {
+    const busqueda = { nombre: "buscar_productos", resultado: BUSQUEDA };
+    expect(tarde([busqueda])).toBeNull();
+    expect(tarde([busqueda, { nombre: "buscar_productos", resultado: { texto_buscado: "x", productos: [], ...CORTE } }])).toBeNull();
+    // Una búsqueda más una consulta que dio error siguen siendo solo búsqueda.
+    expect(tarde([busqueda, { nombre: "resumen", resultado: { error: { codigo: "fecha_futura" } } }])).toBeNull();
+    // Fuera del caso de tiempo, la búsqueda sola sigue saliendo (preguntas de precio).
+    expect(armarPlantilla([busqueda], HOY)).toMatch(/^Encontré estos productos:/);
+  });
+
+  test("fuera de tiempo: sin nada que decir, ni el mensaje de un error ni un aviso suelto", () => {
+    expect(tarde([])).toBeNull();
+    expect(tarde([{ nombre: "resumen", resultado: { error: { codigo: "fecha_futura" } } }])).toBeNull();
+    // Un resultado sin la forma esperada no deja ninguna línea.
+    expect(tarde([{ nombre: "resumen", resultado: {} }, { nombre: "ventas", resultado: { error: { codigo: "fecha_futura" } } }])).toBeNull();
   });
 
   test("sin datos: lo que se pueda decir del error, o nada", () => {

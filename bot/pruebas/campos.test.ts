@@ -238,7 +238,7 @@ describe("toda clave de los resultados de las herramientas tiene tipo (CONTRATO 
     for (const esperada of [
       "precio_venta_actual", "base_importe", "categoria_importe", "total_importe", "ultimo_conteo_fecha", "alcanza_para",
       "costo_unitario", "total_perdida", "monto", "momento", "porcentaje", "diferencia", "sinonimos", "ajustes",
-      "validas", "maximo", "datos_hasta", "etiqueta", "puesto", "presentaciones", "precio_venta_unitario",
+      "validas", "maximo", "datos_hasta", "etiqueta", "puesto", "limite", "presentaciones", "precio_venta_unitario",
     ]) {
       expect([...todas], esperada).toContain(esperada);
     }
@@ -248,6 +248,11 @@ describe("toda clave de los resultados de las herramientas tiene tipo (CONTRATO 
     expect(camposSinTipo({ productos: [{ producto: "Gallo", columna_nueva: 5 }], otra_nueva: 1 })).toEqual(["columna_nueva", "otra_nueva"]);
     expect(camposSinTipo({ vendio: { actual: "1.00", inventada: "2.00" } })).toEqual(["inventada"]);
     expect(camposSinTipo({ elementos: [{ detalle: { antes: { clave_nueva: 1 } } }] })).toEqual(["clave_nueva"]);
+  });
+
+  test("el puesto es interno; el límite del ranking es una cantidad", () => {
+    expect(tipoDeCampo("puesto")).toBe("interno");
+    expect(tipoDeCampo("limite")).toBe("cantidad");
   });
 
   test("dentro de una medida, `actual`, `anterior` y `diferencia` toman su tipo", () => {

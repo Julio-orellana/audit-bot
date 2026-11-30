@@ -101,7 +101,7 @@ describe("buscarProductoOCategoria", () => {
     expect(destinos("Buchanan's")).toEqual([["buchanas"]]);
     expect(destinos("jagger")).toEqual([["jagger litro"]]);
     expect(destinos("¿cuántas aguas?")).toEqual([["Gaseosas"]]);
-    expect(destinos("guaro")).toEqual([["Licores", "Tragos"]]);
+    expect(destinos("un shot")).toEqual([["Licores", "Tragos"]]);
     expect(destinos("la comida")).toEqual([["Carnes", "Ceviches", "Entradas", "Tacos", "MARISCOS"]]);
   });
 
@@ -154,5 +154,96 @@ describe("buscarSinonimos (intención y período)", () => {
     const hallazgos = buscarSinonimos("gallo de litro");
     expect(hallazgos).toHaveLength(1);
     expect(hallazgos[0]?.frase).toBe("gallo de litro");
+  });
+});
+
+// Una prueba por cada pista que contradecía una fila de banco-preguntas.md §4 a §7.
+describe("pistas corregidas (29/11/2026)", () => {
+  /** Lo que recibiría el modelo: productos o categorías, funciones y tipos de período. */
+  const pistasDe = (texto: string) => {
+    const hallazgos = buscarSinonimos(texto);
+    return {
+      productos: hallazgos.flatMap(h => (h.clase === "producto" ? [h.entrada.productos ?? h.entrada.categorias] : [])),
+      funciones: hallazgos.flatMap(h => (h.clase === "intencion" ? [h.entrada.funcion] : [])),
+      periodos: hallazgos.flatMap(h => (h.clase === "periodo" ? [h.entrada.periodo.tipo] : [])),
+    };
+  };
+
+  test("V05-b: «la otra semana pasada» es la antepasada, nunca el futuro", () => {
+    for (const texto of ["¿vendimos más o menos que la otra semana pasada?", "¿y la semana antepasada?"]) {
+      const periodos = buscarSinonimos(texto, ["periodo"]);
+      expect(periodos, texto).toHaveLength(1);
+      const [p] = periodos;
+      expect(p?.clase === "periodo" && p.entrada.periodo, texto).toEqual({ tipo: "semana_pasada" });
+      expect(p?.clase === "periodo" && p.entrada.nota, texto).toContain("antepasada (hace 2 semanas), nunca el futuro");
+    }
+    // Sin «pasada» sigue siendo la próxima.
+    expect(pistasDe("¿cuánto se va a vender la otra semana?").periodos).toEqual(["futuro"]);
+  });
+
+  test("V06-c: «el sábado y domingo» es el fin de semana, no solo el sábado", () => {
+    for (const texto of ["¿cómo estuvo el sábado y domingo?", "el sábado y el domingo", "sábado y domingo"]) {
+      expect(pistasDe(texto).periodos, texto).toEqual(["fin_de_semana"]);
+    }
+    expect(pistasDe("¿cómo estuvo el sábado?").periodos).toEqual(["dia_semana"]);
+  });
+
+  test("P06-b: «pisto» es resumen, salvo que la frase hable de pérdida", () => {
+    expect(pistasDe("¿cuánto pisto se ha ido en pérdidas?").funciones).toEqual(["perdidas"]);
+    for (const texto of ["¿cuánto pisto se fue en quebrados?", "¿cuánto pisto se pierde?", "el pisto de las mermas"]) {
+      expect(pistasDe(texto).funciones, texto).toEqual(["perdidas"]);
+    }
+    expect(pistasDe("¿cuánto pisto este mes?").funciones).toEqual(["resumen"]);
+  });
+
+  test("I11-b: «guaro» son los Licores; los Tragos solo cuentan en ventas", () => {
+    const [guaro] = buscarProductoOCategoria("¿cuánto guaro queda?");
+    expect(guaro?.entrada.categorias).toEqual(["Licores"]);
+    expect(guaro?.entrada.categoriasVentas).toEqual(["Licores", "Tragos"]); // V19-a
+    expect(pistasDe("¿cuántos tragos salieron?").productos).toEqual([["Licores", "Tragos"]]); // V19-b
+  });
+
+  test("I04-c: si se nombra el producto, la pista es el producto y no la categoría Cubetazos", () => {
+    expect(pistasDe("¿alcanza para cubetazos de Corona?").productos).toEqual([["corona"]]);
+    expect(pistasDe("¿cuántos baldes de gallo salieron?").productos).toEqual([["gallo"]]);
+    expect(buscarProductoOCategoria("cubetazo corona").map(c => c.entrada.productos)).toEqual([["corona"]]);
+    // Sin producto, o junto a otra presentación, la categoría se queda.
+    expect(pistasDe("¿cuántos cubetazos se vendieron el finde?").productos).toEqual([["Cubetazos"]]);
+    expect(pistasDe("¿cuántos cubetazos y micheladas salieron?").productos).toEqual([["Cubetazos"], ["michelada"]]);
+  });
+
+  test("«¿cómo va…?», «¿cómo vamos?» y «¿cuánto llevamos?» sin otra fecha son hoy", () => {
+    const hoy = [
+      "¿cómo va la venta?", "¿cuánto llevamos?", "¿cómo vamos?", "¿cómo van las ventas?", "¿qué tal vamos?",
+      "¿cuánto va?", "¿cuánto llevamos vendido?", "¿cuánto pisto llevamos?", "¿cómo va la Corona?",
+    ];
+    for (const texto of hoy) expect(pistasDe(texto).periodos, texto).toEqual(["hoy"]);
+    expect(pistasDe("¿cómo va la venta?").funciones).toEqual(["resumen"]);
+    const [pista] = buscarSinonimos("¿cuánto llevamos?", ["periodo"]);
+    expect(pista?.clase === "periodo" && pista.entrada.nota).toContain("mande `hoy` y no null");
+  });
+
+  test("con otra fecha, o hablando del futuro, «cómo va» y «llevamos» no agregan hoy", () => {
+    const casos: [string, string[]][] = [
+      ["¿cómo vamos esta semana?", ["esta_semana"]], // V04-c
+      ["¿cuánto llevamos de la semana?", []], // V04-d
+      ["¿cuánto llevamos del mes?", []], // V07-a
+      ["¿cómo va el mes?", []], // V07-c
+      ["¿cuánto llevamos de la quincena?", ["quincena"]], // V10-b
+      ["¿cuánto pisto llevamos hoy?", ["hoy"]], // V01-b
+      ["¿cómo va la venta de ayer?", ["ayer"]],
+      ["¿cómo vamos del 1 al 15?", []],
+      ["¿cuánto vamos a vender la otra semana?", ["futuro"]], // C12-a
+      ["¿cuánto vamos a vender?", []],
+      ["¿cuánto va a costar?", []],
+    ];
+    for (const [texto, periodos] of casos) expect(pistasDe(texto).periodos, texto).toEqual(periodos);
+    expect(pistasDe("va pues").periodos).toEqual([]); // C02-c
+  });
+
+  test("P03-a: «¿hay algo que revisar?» es para revisar, no existencias", () => {
+    expect(pistasDe("¿Hay algo que revisar?").funciones).toEqual(["pendientes_revision"]);
+    expect(pistasDe("¿qué hay que revisar?").funciones).toEqual(["pendientes_revision"]);
+    expect(pistasDe("¿cuántas chelas hay?").funciones).toEqual(["existencias"]);
   });
 });

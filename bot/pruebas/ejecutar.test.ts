@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import preguntas from "../banco/preguntas.json";
 import catalogoJson from "../banco/catalogo.json";
 import {
-  buscarEnCatalogo, calcularMetricas, compararLlamada, construirCatalogo, ejecutarBanco, ejecutarCaso,
+  buscarEnCatalogo, calcularMetricas, compararLlamada, construirCatalogo, cuentaEnElGlobal, ejecutarBanco, ejecutarCaso,
   filtrarConjunto, informeMarkdown, modeloErrado, modeloEsperado,
   type Banco, type CatalogoJson, type EntradaModelo, type LlamadaEsperada, type Modelo, type ResultadoCaso,
 } from "../banco/ejecutar";
@@ -285,7 +285,44 @@ describe("calcularMetricas", () => {
     funcionOk: true, parametrosOk: true, ok: true, estricto: false, diferencias: [], rondas: 1, ms: 10, ...parcial,
   });
 
-  test("el 95 % se mide sobre ventas, inventario y pérdidas", () => {
+  test("el 95 % es el global: §4 a §6 más C01, C02, C07 y C09 a C12", async () => {
+    const r = await ejecutarBanco(modeloEsperado(banco, catalogo), banco, catalogo, { reloj: () => 0 });
+    const dentro = r.casos.filter(cuentaEnElGlobal);
+    expect([...new Set(dentro.map(c => c.id.slice(0, 3)).filter(id => id.startsWith("C")))].sort())
+      .toEqual(["C01", "C02", "C07", "C09", "C10", "C11", "C12"]);
+    const deSiempre = banco.casos.filter(c => c.tipo === "normal" && "VIP".includes(c.id[0]!));
+    const deLaSiete = banco.casos.filter(c => /^C(01|02|07|09|1[012])-/.test(c.id));
+    expect(dentro).toHaveLength(deSiempre.length + deLaSiete.length);
+    expect(r.metricas.criterios[0]).toMatchObject({ casos: dentro.length, minimo: 95, valor: 100 });
+  });
+
+  test("un fallo en un saludo o fuera de alcance baja el global", () => {
+    for (const id of ["C01-a", "C02-a", "C10-a", "C11-a", "C12-a"]) {
+      const filas = [
+        ...Array.from({ length: 18 }, () => fila({})),
+        fila({ id, tipo: "fuera_de_alcance", grupo: "C", esperada: "ninguna" }),
+        fila({ id, tipo: "fuera_de_alcance", grupo: "C", esperada: "ninguna", ok: false, funcionOk: false, parametrosOk: false }),
+      ];
+      expect(calcularMetricas(filas).criterios[0], id).toMatchObject({ casos: 20, valor: 95, cumple: true });
+      const dosFallos = [...filas, filas.at(-1)!];
+      expect(calcularMetricas(dosFallos).criterios[0]!.cumple, id).toBe(false);
+    }
+  });
+
+  test.each(["C01-a", "C02-a", "C10-a", "C11-a", "C12-a"])("%s: llamar a una herramienta donde no corresponde es fallo", async id => {
+    // También `buscar_productos`, que en otros casos vale como paso intermedio.
+    for (const llamada of [
+      { nombre: "buscar_productos" as const, argumentos: { texto: "gallo" } },
+      { nombre: "resumen" as const, argumentos: { periodo: null } },
+    ]) {
+      const pasos = [{ tipo: "herramienta" as const, llamada }, { tipo: "texto" as const, texto: "Con gusto." }];
+      const modelo: Modelo = { nombre: "x", responder: async () => pasos.shift()! };
+      const r = await ejecutarCaso(modelo, caso(id), banco, catalogo);
+      expect(r, llamada.nombre).toMatchObject({ ok: false, obtenida: llamada.nombre, diferencias: ["no_debia_llamar_herramientas"] });
+    }
+  });
+
+  test("el 95 % se calcula sobre las filas que entran", () => {
     const filas = [
       ...Array.from({ length: 19 }, () => fila({})),
       fila({ parametrosOk: false, ok: false, diferencias: ["periodo"] }),

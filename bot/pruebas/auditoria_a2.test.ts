@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import gitignore from "../../.gitignore?raw";
 import paquete from "../package.json";
 import leeme from "../README.md";
+import { leerOpciones, opcionesParaGuardar, type Opcion } from "../src/aclaracion";
 import * as guarda from "../src/guarda_cifras";
 import { afirmaUnDato, cifrasConRespaldo, extraerCifras, revisarCifras } from "../src/guarda_cifras";
 import { crearContexto, ejecutarHerramienta, HERRAMIENTAS } from "../src/herramientas";
@@ -443,5 +444,76 @@ describe("A2-02 · la guarda revisa exactamente el texto que llega al chat", () 
     await procesar(env, siguienteUpdate++, mensajeDe("¿el 1 o el 2?"), AHORA);
     expect(registros.leer().map((r) => r.evento)).toContain("cifra_sin_respaldo");
     expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.sinDato]);
+  });
+});
+
+// ------------------------------------------------------------------ A2-07
+
+describe("A2-07 · una opción de aclaración solo se guarda si es ejecutable y coherente", () => {
+  const CATALOGO = [{ categoria_id: 1, categoria: "Cervezas", categoria_busqueda: "cervezas" }];
+  const contexto = () => crearContexto({ consulta: async (nombre: string) => (nombre === "categorias" ? CATALOGO : []) } as never, AHORA);
+  const PARAMETROS = { producto_ids: [1], categorias: null, orden: null, limite: null };
+  const VENTAS: Opcion = { herramienta: "ventas", parametros: { ...PARAMETROS, periodo: null } };
+  const EXISTENCIAS: Opcion = { herramienta: "existencias", parametros: PARAMETROS };
+  const guardables = async (opciones: unknown[], encontrados?: Map<number, string>) => {
+    const leidas = leerOpciones(JSON.stringify(opciones));
+    expect(leidas, "el bloque cumple el esquema").not.toBeNull();
+    return opcionesParaGuardar(leidas!, contexto(), encontrados);
+  };
+
+  test("la pareja normal se guarda tal cual", async () => {
+    expect(await guardables([VENTAS, EXISTENCIAS])).toEqual([VENTAS, EXISTENCIAS]);
+  });
+
+  test.each([
+    ["un id que no es válido (0)", [VENTAS, { ...EXISTENCIAS, parametros: { ...PARAMETROS, producto_ids: [0] } }]],
+    ["un id negativo en ventas", [{ ...VENTAS, parametros: { ...VENTAS.parametros, producto_ids: [-3] } }, EXISTENCIAS]],
+    ["más productos de los que admite la herramienta", [
+      { ...VENTAS, parametros: { ...VENTAS.parametros, producto_ids: Array.from({ length: 21 }, (_, i) => i + 1) } }, EXISTENCIAS,
+    ]],
+    ["un límite fuera de rango", [VENTAS, { ...EXISTENCIAS, parametros: { ...PARAMETROS, orden: "menos", limite: 500 } }]],
+    ["un período que no se puede resolver", [
+      { ...VENTAS, parametros: { ...VENTAS.parametros, periodo: periodo("mes", { mes: 13 }) } }, EXISTENCIAS,
+    ]],
+    ["un período futuro", [
+      { ...VENTAS, parametros: { ...VENTAS.parametros, periodo: periodo("dia", { desde: { dia: 25, mes: 12, anio: 2030 } }) } }, EXISTENCIAS,
+    ]],
+    ["una categoría que no existe", [
+      { ...VENTAS, parametros: { ...VENTAS.parametros, producto_ids: null, categorias: ["Postres"] } },
+      { ...EXISTENCIAS, parametros: { ...PARAMETROS, producto_ids: null, categorias: ["Postres"] } },
+    ]],
+  ])("no se guarda: %s", async (_caso, opciones) => {
+    expect(await guardables(opciones)).toBeNull();
+  });
+
+  test.each([
+    ["las dos opciones hablan de productos distintos", [VENTAS, { ...EXISTENCIAS, parametros: { ...PARAMETROS, producto_ids: [2] } }]],
+    ["una es de un producto y la otra de una categoría", [
+      VENTAS, { ...EXISTENCIAS, parametros: { ...PARAMETROS, producto_ids: null, categorias: ["Cervezas"] } },
+    ]],
+  ])("no se guarda si las opciones no hablan de lo mismo: %s", async (_caso, opciones) => {
+    expect(await guardables(opciones)).toBeNull();
+  });
+
+  test("lo que el servidor ignoraría no se guarda: queda la llamada tal como se va a ejecutar", async () => {
+    const guardadas = await guardables([
+      { ...VENTAS, parametros: { ...VENTAS.parametros, categorias: ["texto que el servidor ignora"], orden: "mas", limite: 3 } },
+      { ...EXISTENCIAS, parametros: { ...PARAMETROS, limite: 9 } },
+    ]);
+    expect(guardadas).toEqual([VENTAS, EXISTENCIAS]);
+    expect(JSON.stringify(guardadas)).not.toContain("ignora");
+  });
+
+  test("entre productos: cada opción ejecutable y todas del mismo período", async () => {
+    const encontrados = new Map([[1, "Gallo"], [2, "Gallo lata"]]);
+    const deVentas = (id: number, tipo: string | null) => ({
+      herramienta: "ventas", producto_id: id,
+      parametros: { producto_ids: [id], categorias: null, periodo: tipo === null ? null : periodo(tipo), orden: null, limite: null },
+    });
+    expect(await guardables([deVentas(1, "ayer"), deVentas(2, "ayer")], encontrados)).toEqual([
+      { ...deVentas(1, "ayer"), nombre: "gallo" }, { ...deVentas(2, "ayer"), nombre: "gallo lata" },
+    ]);
+    expect(await guardables([deVentas(1, "ayer"), deVentas(2, "hoy")], encontrados)).toBeNull();
+    expect(await guardables([deVentas(1, "mes"), deVentas(2, "mes")], encontrados)).toBeNull(); // «mes» sin decir cuál
   });
 });

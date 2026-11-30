@@ -26,6 +26,8 @@
 import type { Env } from "./env";
 import { HERRAMIENTAS, type Contexto } from "./herramientas";
 import { errorDeEsquema, idsDeCategorias, type Definicion } from "./herramientas/comun";
+import * as existencias from "./herramientas/existencias";
+import * as ventas from "./herramientas/ventas";
 import { normalizar, sinPlural } from "./normalizar";
 
 export const TTL_ACLARACION_S = 10 * 60;
@@ -181,9 +183,50 @@ export function leerOpciones(bloque: string): Opcion[] | null {
 }
 
 /**
- * Deja en cada opción solo lo que se puede guardar: los nombres de categoría se cambian
- * por los del catálogo (`categorias.sql`). Si una categoría no existe, la aclaración no se
- * guarda: así en KV nunca queda un texto que no sea del catálogo. `null` si no se puede.
+ * La opción tal como se va a ejecutar, o `null` si no se puede (A2-07). Usa la MISMA
+ * preparación que la herramienta (`preparar`: ids, límite y período) y deja en `null` lo
+ * que el servidor ignoraría; los nombres de categoría se cambian por los del catálogo
+ * (`categorias.sql`). Así en KV nunca queda una llamada que vaya a fallar ni un texto que
+ * no sea del catálogo.
+ */
+async function opcionEjecutable(opcion: Opcion, contexto: Contexto): Promise<Opcion | null> {
+  try {
+    if (opcion.herramienta === "ventas") {
+      const argumentos = opcion.parametros as unknown as ventas.Argumentos;
+      const { producto_ids, categorias, orden, limite } = ventas.preparar(argumentos, contexto.ahora);
+      const delCatalogo = await idsDeCategorias(categorias, contexto);
+      return {
+        ...opcion,
+        parametros: { producto_ids, categorias: delCatalogo?.nombres ?? null, periodo: argumentos.periodo, orden, limite },
+      };
+    }
+    const argumentos = opcion.parametros as unknown as existencias.Argumentos;
+    const { producto_ids } = existencias.preparar(argumentos);
+    const delCatalogo = await idsDeCategorias(argumentos.categorias, contexto);
+    return {
+      ...opcion,
+      parametros: {
+        producto_ids, categorias: delCatalogo?.nombres ?? null, orden: argumentos.orden,
+        limite: argumentos.orden === null ? null : argumentos.limite,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+const mismosIds = (a: unknown, b: unknown) => {
+  const [x, y] = [a, b].map((ids) => (Array.isArray(ids) ? [...ids].sort((m, n) => m - n).join(",") : null));
+  return x === y;
+};
+
+/**
+ * Deja en cada opción solo lo que se puede guardar, o `null` si la aclaración no se puede
+ * ofrecer. Cada opción tiene que ser ejecutable (`opcionEjecutable`) y todas tienen que
+ * hablar de lo mismo (A2-07):
+ *
+ *   - «vendido o lo que queda»: las dos, de los mismos productos, o las dos por categoría;
+ *   - entre productos: lo mismo en todo (período, orden) salvo el producto.
  *
  * Entre productos, `encontrados` son los productos que devolvió buscar_productos en esta
  * conversación (id → nombre). Si una opción trae un id que no salió ahí, no se guarda; si
@@ -194,30 +237,26 @@ export async function opcionesParaGuardar(
   contexto: Contexto,
   encontrados: ReadonlyMap<number, string> = new Map(),
 ): Promise<Opcion[] | null> {
-  if (esEntreProductos(opciones)) {
-    const limpias: Opcion[] = [];
-    for (const { herramienta, parametros, producto_id } of opciones) {
-      const nombre = encontrados.get(producto_id!);
-      if (nombre === undefined) return null;
-      const guardado = palabrasDe(nombre).join(" ");
-      if (!NOMBRE_GUARDADO.test(guardado) || guardado.length > MAX_NOMBRE) return null;
-      limpias.push({ herramienta, parametros, producto_id: producto_id!, nombre: guardado });
-    }
+  const limpias: Opcion[] = [];
+  for (const opcion of opciones) {
+    const ejecutable = await opcionEjecutable(opcion, contexto);
+    if (ejecutable === null) return null;
+    limpias.push(ejecutable);
+  }
+  if (!esEntreProductos(opciones)) {
+    const [a, b] = limpias as [Opcion, Opcion];
+    if (!mismosIds(a.parametros.producto_ids, b.parametros.producto_ids)) return null;
+    if ((a.parametros.categorias === null) !== (b.parametros.categorias === null)) return null;
     return limpias;
   }
-  const limpias: Opcion[] = [];
-  for (const { herramienta, parametros } of opciones) {
-    const pedidas = parametros.categorias;
-    if (pedidas === null || (Array.isArray(pedidas) && pedidas.length === 0)) {
-      limpias.push({ herramienta, parametros: { ...parametros, categorias: null } });
-      continue;
-    }
-    try {
-      const catalogo = await idsDeCategorias(pedidas as string[], contexto);
-      limpias.push({ herramienta, parametros: { ...parametros, categorias: catalogo?.nombres ?? null } });
-    } catch {
-      return null;
-    }
+  const sinProducto = ({ producto_ids: _ids, ...resto }: Record<string, unknown>) => JSON.stringify(resto);
+  if (limpias.some((o) => sinProducto(o.parametros) !== sinProducto(limpias[0]!.parametros))) return null;
+  for (const opcion of limpias) {
+    const nombre = encontrados.get(opcion.producto_id!);
+    if (nombre === undefined) return null;
+    const guardado = palabrasDe(nombre).join(" ");
+    if (!NOMBRE_GUARDADO.test(guardado) || guardado.length > MAX_NOMBRE) return null;
+    opcion.nombre = guardado;
   }
   return limpias;
 }

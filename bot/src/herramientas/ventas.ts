@@ -199,11 +199,22 @@ function ajustar(argumentos: Argumentos) {
   return { producto_ids, categorias, orden, limite: cuantos, ajustes };
 }
 
-export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
-  const { producto_ids, ajustes, ...resto } = ajustar(argumentos);
+/**
+ * La preparación de una llamada, sin tocar la base (A2-07): los ids, el límite y el
+ * período ya validados, y lo que no aplica ya en `null`. La comparten `ejecutar` y las
+ * opciones de una aclaración (`aclaracion.ts`), que no se guardan si su llamada no se va
+ * a poder ejecutar. Lanza `ErrorHerramienta`.
+ */
+export function preparar(argumentos: Argumentos, ahora: Date) {
+  const { producto_ids, categorias, orden, limite: pedido, ajustes } = ajustar(argumentos);
   // Por categoría, `null` son las 20 filas; en el ranking, 5 (CONTRATO §4.3).
-  const cuantos = limite(resto.limite, resto.categorias ? MAX_FILAS : 5);
-  const periodo_resuelto = resolver(argumentos.periodo, contexto.ahora);
+  const cuantos = limite(pedido, categorias ? MAX_FILAS : 5);
+  const periodo_resuelto = resolver(argumentos.periodo, ahora);
+  return { producto_ids, categorias, orden, limite: pedido, cuantos, periodo_resuelto, ajustes };
+}
+
+export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
+  const { producto_ids, ajustes, cuantos, periodo_resuelto, ...resto } = preparar(argumentos, contexto.ahora);
 
   const categorias = await idsDeCategorias(resto.categorias, contexto);
   const [detalle, datos_hasta] = await Promise.all([

@@ -47,13 +47,22 @@ const COLUMNAS = [
   "ultimo_conteo_fecha", "ultimo_conteo_cantidad", "ultimo_conteo_ocurrido_en",
 ] as const;
 
-export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
+/**
+ * La preparación de una llamada, sin tocar la base (A2-07): los ids y el límite ya
+ * validados. La comparten `ejecutar` y las opciones de una aclaración. Lanza `ErrorHerramienta`.
+ */
+export function preparar(argumentos: Argumentos) {
   const producto_ids = ids(argumentos.producto_ids, 20);
   // Sin `orden` no hay lista corta que recortar: `limite` no aplica y no se valida.
   const ajustes: Ajuste[] = argumentos.orden === null && argumentos.limite !== null
     ? [{ parametro: "limite", motivo: "no_aplica_sin_orden" }]
     : [];
   const filasPedidas = argumentos.orden === null ? MAX_FILAS : limite(argumentos.limite, 10);
+  return { producto_ids, ajustes, filasPedidas };
+}
+
+export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
+  const { producto_ids, ajustes, filasPedidas } = preparar(argumentos);
   const categorias = await idsDeCategorias(argumentos.categorias, contexto);
   const [filas, datos_hasta] = await Promise.all([
     contexto.consultor.consulta("existencias", {

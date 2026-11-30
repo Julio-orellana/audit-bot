@@ -119,12 +119,17 @@ describe("lo que queda en KV: aclaracion:<hash>", () => {
 
     const delModelo: Opcion[] = [
       { herramienta: "ventas", parametros: { ...VENTAS.parametros, producto_ids: null, categorias: ["CERVEZA", "cubetazos"] } },
-      { herramienta: "existencias", parametros: { ...EXISTENCIAS.parametros, producto_ids: null, categorias: [] } },
+      { herramienta: "existencias", parametros: { ...EXISTENCIAS.parametros, producto_ids: null, categorias: ["cervezas"] } },
     ];
     const limpias = await opcionesParaGuardar(delModelo, contexto);
     expect(limpias![0]!.parametros.categorias).toEqual(["Cervezas", "Cubetazos"]);
-    expect(limpias![1]!.parametros.categorias).toBeNull();
+    expect(limpias![1]!.parametros.categorias).toEqual(["Cervezas"]);
     expect(consultas).toEqual(["categorias"]);
+
+    // Una lista vacía es «sin categorías»: ventas de unas categorías y existencias de todo no
+    // hablan de lo mismo, y la aclaración no se guarda (A2-07).
+    const sinCategorias = { herramienta: "existencias", parametros: { ...EXISTENCIAS.parametros, producto_ids: null, categorias: [] } } as Opcion;
+    expect(await opcionesParaGuardar([delModelo[0]!, sinCategorias], contexto)).toBeNull();
   });
 
   test("una categoría que no está en el catálogo (un texto cualquiera) no se guarda", async () => {

@@ -256,6 +256,65 @@ describe.each(PROVEEDORES)("%s", (proveedor) => {
     expect(Date.now() - inicio).toBeLessThan(1_000);
   });
 
+  test("fuera de tiempo, lo que ya respondió se conserva: en una ronda a medias y de las rondas anteriores", async () => {
+    // Dos llamadas en paralelo: una responde y la otra se cuelga hasta que se acaba el tiempo.
+    const inicio = Date.now();
+    const EXISTENCIAS = { nombre: "existencias", argumentos: { producto_ids: [1], categorias: null, orden: null, limite: null } };
+    const aMedias = await correr(proveedor, [{ llamadas: [VENTAS, EXISTENCIAS] }, { texto: "tarde" }], {
+      vence: inicio + 80,
+      ejecutar: (nombre) => (nombre === "ventas"
+        ? Promise.resolve(RESULTADOS.ventas!)
+        : new Promise((r) => setTimeout(() => r(RESULTADOS.existencias!), 2_000))),
+    });
+    expect(aMedias.conversacion).toMatchObject({ texto: "", error: "tiempo_total", rondas: 1 });
+    expect(aMedias.conversacion.ejecuciones.map((e) => [e.ronda, e.nombre, e.resultado])).toEqual([[1, "ventas", RESULTADOS.ventas]]);
+    vi.restoreAllMocks();
+
+    // La ronda terminó y el modelo no alcanzó a redactar.
+    const despues = await correr(proveedor, [{ llamadas: [VENTAS] }, { texto: "tarde", demoraMs: 2_000 }], {
+      limites: { porLlamadaMs: 60 },
+    });
+    expect(despues.conversacion).toMatchObject({ texto: "", error: "modelo_tiempo", rondas: 1, peticiones: 2 });
+    expect(despues.conversacion.ejecuciones.map((e) => e.nombre)).toEqual(["ventas"]);
+    expect(Date.now() - inicio).toBeLessThan(2_000);
+  });
+
+  // ---------------------------------------------------------------- llamadas que decide el servidor
+
+  test("iniciales: el servidor ejecuta las llamadas y el modelo solo redacta, con las herramientas cerradas", async () => {
+    const EXISTENCIAS = { nombre: "existencias", argumentos: { producto_ids: [1], categorias: null, orden: null, limite: null } };
+    const { conversacion, ejecutadas, peticiones } = await correr(proveedor, [{ texto: "Se vendieron 17 y quedan 70." }], {
+      mensaje: "ESTO-NO-SE-ENVIA",
+      iniciales: {
+        llamadas: [VENTAS, EXISTENCIAS],
+        mensaje: (ejecuciones) => `RESULTADOS ${JSON.stringify(ejecuciones.map((e) => [e.nombre, e.resultado]))}`,
+      },
+    });
+    expect(ejecutadas).toEqual([VENTAS, EXISTENCIAS]);
+    expect(conversacion).toMatchObject({ texto: "Se vendieron 17 y quedan 70.", rondas: 1, peticiones: 1 });
+    expect(conversacion.ejecuciones.map((e) => [e.ronda, e.nombre])).toEqual([[1, "ventas"], [1, "existencias"]]);
+    expect(peticiones).toHaveLength(1);
+    expect(herramientasAbiertas(peticiones[0]!)).toBe(false);
+    const cuerpo = JSON.stringify(peticiones[0]!.cuerpo);
+    expect(cuerpo).toContain("RESULTADOS");
+    expect(cuerpo).toContain("base_unidades");
+    expect(cuerpo).not.toContain("ESTO-NO-SE-ENVIA");
+  });
+
+  test("iniciales: si el modelo pide otra herramienta, no se ejecuta; y un error fatal corta sin llamar al modelo", async () => {
+    const iniciales = { llamadas: [VENTAS], mensaje: () => "RESULTADOS" };
+    const insiste = await correr(proveedor, [{ llamadas: [BUSCAR] }, { texto: "no debería" }], { iniciales });
+    expect(insiste.conversacion).toMatchObject({ texto: "", error: "modelo_rondas", peticiones: 1 });
+    expect(insiste.ejecutadas).toEqual([VENTAS]);
+    vi.restoreAllMocks();
+
+    const sinBase = await correr(proveedor, [{ texto: "no debería" }], {
+      iniciales, ejecutar: async () => ({ error: { codigo: "base_no_disponible" } }), fatales: new Set(["base_no_disponible"]),
+    });
+    expect(sinBase.conversacion).toMatchObject({ error: "herramienta", errorHerramienta: "base_no_disponible", peticiones: 0 });
+    expect(sinBase.peticiones).toEqual([]);
+  });
+
   test("con el presupuesto ya vencido no se llama al modelo", async () => {
     const { conversacion, espia } = await correr(proveedor, [{ texto: "x" }], { vence: Date.now() - 1 });
     expect(conversacion).toMatchObject({ error: "tiempo_total", peticiones: 0 });

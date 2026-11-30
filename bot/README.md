@@ -11,6 +11,8 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 | `src/modelo/` | Interfaz común y los adaptadores de OpenAI (Responses API) y Anthropic (Messages API); rondas y tiempos límite en `conversar.ts` |
 | `src/herramientas/` | Las 6 funciones fijas, con esquema estricto (`db/consultas/CONTRATO.md` §4) |
 | `src/guarda_cifras.ts` y `src/plantilla.ts` | Ningún número sale sin respaldo; si falta, se envía la plantilla armada con los resultados |
+| `src/campos.ts` | El tipo de cada campo de los resultados (dinero, cantidad, fecha…). Una columna nueva se clasifica aquí: sin tipo no respalda nada y `pruebas/campos.test.ts` falla |
+| `src/aclaracion.ts` | Las opciones de una aclaración («¿vendidos o los que quedan?») en KV y las palabras clave con que el dueño elige una |
 | `src/textos.ts` | Respuestas fijas e instrucciones del modelo |
 | `src/seguimiento.ts`, `src/topes.ts`, `src/registro.ts` | Estado en KV y registros sin texto |
 | `banco/` | Banco de preguntas para elegir el modelo |

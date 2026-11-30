@@ -3,7 +3,8 @@
  *   - las respuestas fijas, que se envían sin pasar por el modelo (spec §3);
  *   - las instrucciones del modelo (plan §3);
  *   - el mensaje que recibe el modelo: el contexto que pone el servidor (la consulta
- *     anterior y las pistas del diccionario) y la pregunta del dueño.
+ *     anterior y las pistas del diccionario) y la pregunta del dueño; o, si el dueño
+ *     eligió una opción de una aclaración, solo las consultas que ya hizo el servidor.
  */
 import { ahoraEnGuatemala } from "./formato.ts";
 import { buscarSinonimos, type Coincidencia } from "./sinonimos.ts";
@@ -117,6 +118,14 @@ PREGUNTAS AMBIGUAS: PREGUNTE EN LUGAR DE SUPONER
 - Si el producto no existe, dígalo y sugiera los nombres más parecidos que devolvió buscar_productos.
 - Usted no recuerda los mensajes anteriores; solo ve la «consulta anterior» cuando el servidor se la pasa. Por eso, al pedir una aclaración, ofrezca las opciones como preguntas completas que el dueño pueda escribir tal cual: «¿Cuántos gallos se vendieron ayer?» o «¿Cuántos gallos quedan?».
 
+OPCIONES DE UNA ACLARACIÓN
+Cuando pregunte si quieren lo vendido o lo que queda y ya sepa el producto o la categoría, agregue al final del mensaje un bloque <opciones> con la llamada exacta de cada opción. El dueño no lo ve: el servidor lo quita y, si el dueño contesta con pocas palabras («vendidos», «los que quedan», «los dos»), ejecuta esa llamada y le pasa a usted el resultado.
+- Formato: una lista JSON en una sola línea, con una opción de ventas y una de existencias:
+<opciones>[{"herramienta":"ventas","parametros":{"producto_ids":[12],"categorias":null,"periodo":null,"orden":null,"limite":null}},{"herramienta":"existencias","parametros":{"producto_ids":[12],"categorias":null,"orden":null,"limite":null}}]</opciones>
+- En parametros van todos los parámetros de la herramienta, como en una llamada normal. Si hacen falta ids, llame antes a buscar_productos.
+- Solo para esa duda: si es otra (cuál de varios productos, qué período), pregunte sin el bloque.
+- Si el mensaje dice que el dueño ya eligió una opción y trae los resultados, redacte con ellos: no vuelva a preguntar.
+
 SEGUIMIENTO
 Si el mensaje trae una consulta anterior y la pregunta depende de ella («¿y la semana pasada?», «¿y de Corona?»), repita esa consulta cambiando solo lo que el dueño pide. Si la pregunta se entiende sola, no use la consulta anterior. Sin consulta anterior, «¿y las coronas?» es ambigua: pregunte.
 
@@ -161,6 +170,7 @@ EJEMPLOS DE CÓMO ELEGIR LA HERRAMIENTA
 «¿se quebró algo anoche?» → perdidas, periodo ayer
 «¿hubo algún clavo?», «¿borraron algo?» → pendientes_revision
 «antier» → periodo hace_n_dias con n 2 · «el finde» → fin_de_semana · «en octubre» → mes con mes 10 · «del 1 al 15» → rango
+«¿cuántos gallos?» → buscar_productos «gallo»; después pregunte si vendidos o los que quedan, con el bloque <opciones>
 «hola» → saludo corto y unos ejemplos de preguntas, sin herramientas
 «anotá 2 chelas» → la respuesta fija de solo consulta, sin herramientas`;
 
@@ -232,6 +242,29 @@ export function mensajeParaModelo(pregunta: string, anteriores: readonly Consult
   }
   const bloque = contexto.length > 0 ? `<contexto_del_servidor>\n${contexto.join("\n")}\n</contexto_del_servidor>\n\n` : "";
   return `${bloque}<mensaje_del_dueno>\n${pregunta}\n</mensaje_del_dueno>`;
+}
+
+/** Una consulta que ya hizo el servidor, con su resultado. */
+export interface ConsultaHecha extends ConsultaAnterior {
+  resultado: unknown;
+}
+
+/**
+ * El mensaje que recibe el modelo cuando el dueño eligió una opción de una aclaración
+ * (`aclaracion.ts`). Lo escribe entero el servidor: lleva las consultas que ya ejecutó y
+ * sus resultados, y NO lleva el texto del dueño.
+ */
+export function mensajeDeOpcionElegida(consultas: readonly ConsultaHecha[]): string {
+  const una = consultas.length === 1;
+  return [
+    "<contexto_del_servidor>",
+    `El dueño contestó la aclaración que usted le pidió y eligió ${una ? "esta consulta" : "estas consultas"}. ` +
+      `El servidor ya ${una ? "la hizo: abajo está su resultado" : "las hizo: abajo están sus resultados"}, igual que los de una herramienta.`,
+    "Redacte la respuesta para el dueño solo con esos resultados, con las mismas reglas de cifras, de período y de «datos hasta». " +
+      "No puede pedir más herramientas ni volver a preguntar.",
+    ...consultas.flatMap((c) => [`- ${c.funcion} ${JSON.stringify(c.parametros ?? {})}`, `  Resultado: ${JSON.stringify(c.resultado)}`]),
+    "</contexto_del_servidor>",
+  ].join("\n");
 }
 
 const normalizado = (texto: string) => texto.toLowerCase().replace(/[^a-záéíóúñ]+/g, " ").trim();

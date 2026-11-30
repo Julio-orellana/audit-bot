@@ -2,8 +2,9 @@
 
 Lee el YAML y comprueba lo que se puede comprobar sin ejecutarlo: horarios,
 entradas, permisos mínimos, tiempo máximo, concurrencia, que los secretos
-solo estén en el paso que los usa y que el artefacto sea solo la marca de
-texto. La sintaxis y las expresiones las revisa `actionlint` en
+solo estén en los pasos que los usan y que el artefacto sea solo la marca de
+texto. También los pasos del catálogo (004-a): no bloquean el reporte, solo
+conocen el chat de Julio y guardan su lista en la caché. La sintaxis y las expresiones las revisa `actionlint` en
 `.github/workflows/flujos.yml`.
 """
 
@@ -15,11 +16,14 @@ from pathlib import Path
 import pytest
 import yaml
 
+from reporte import catalogo
 from reporte.pruebas.ayudas_texto import afirmar, afirmar_igual
 
 RAIZ = Path(__file__).resolve().parents[2]
 FLUJO = RAIZ / ".github" / "workflows" / "reporte-diario.yml"
 SECRETOS = {"REPORTES_DATABASE_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_IDS", "TELEGRAM_CHAT_ID_ADMIN"}
+# El catálogo no recibe los chats de los dueños (004 CA-3).
+SECRETOS_POR_PASO = {"Generar y enviar": SECRETOS, "Revisar el catálogo": SECRETOS - {"TELEGRAM_CHAT_IDS"}}
 
 
 @pytest.fixture(scope="module")
@@ -79,19 +83,16 @@ def test_python_312_con_cache(pasos):
 
 
 def test_secretos_solo_en_el_paso_que_los_usa(flujo, pasos):
-    """R6: ni en el flujo ni en el trabajo; solo en `Generar y enviar`."""
+    """R6: ni en el flujo ni en el trabajo; solo en los dos pasos que los usan."""
     texto = FLUJO.read_text(encoding="utf-8")
     afirmar("env" not in flujo and "env" not in flujo["jobs"]["reporte"], "sin env del flujo ni del trabajo")
     for paso in pasos:
         entorno = paso.get("env", {})
         usados = {k for k, v in entorno.items() if "secrets." in str(v)}
-        if paso.get("name") == "Generar y enviar":
-            afirmar_igual(usados, SECRETOS, "los cuatro secretos en el paso que envía")
-        else:
-            afirmar(not usados, "ningún otro paso recibe secretos")
+        afirmar_igual(usados, SECRETOS_POR_PASO.get(paso.get("name"), set()), "los secretos de cada paso")
         afirmar("secrets." not in str(paso.get("run", "")) and "secrets." not in str(paso.get("with", "")),
                 "los secretos nunca se interpolan en el script ni en `with`")
-    afirmar(texto.count("secrets.") == len(SECRETOS), "cada secreto aparece una vez")
+    afirmar(texto.count("secrets.") == sum(map(len, SECRETOS_POR_PASO.values())), "no hay otros usos")
 
 
 def test_las_entradas_no_se_interpolan_en_el_shell(pasos):
@@ -142,10 +143,76 @@ def test_el_artefacto_es_solo_la_marca(pasos):
 def test_acciones_fijadas_a_una_version(pasos):
     for paso in pasos:
         if "uses" in paso:
-            afirmar(re.fullmatch(r"[\w.-]+/[\w.-]+@v\d+\.\d+\.\d+", paso["uses"]) is not None,
+            afirmar(re.fullmatch(r"[\w.-]+(/[\w.-]+)+@v\d+\.\d+\.\d+", paso["uses"]) is not None,
                     "cada acción con versión exacta")
 
 
 def test_sin_modo_depuracion_que_muestre_comandos(pasos):
     for paso in pasos:
         afirmar("set -x" not in str(paso.get("run", "")), "sin `set -x`")
+
+
+# ------------------------------------------------------------------ 004-a: el catálogo
+
+RECUPERAR = "Recuperar la lista de productos conocidos"
+REVISAR = "Revisar el catálogo"
+GUARDAR = "Guardar la lista de productos conocidos"
+DEL_CATALOGO = [RECUPERAR, REVISAR, GUARDAR]
+
+
+def test_el_catalogo_va_despues_del_reporte_y_de_sus_marcas(pasos):
+    nombres = [p.get("name") for p in pasos]
+    afirmar_igual(nombres[-3:], DEL_CATALOGO, "los tres últimos pasos, en orden")
+    afirmar(nombres.index("Generar y enviar") < nombres.index(SUBIDAS["mensual"]) < nombres.index(RECUPERAR),
+            "después de enviar y de guardar las marcas")
+
+
+def test_una_falla_del_catalogo_no_pone_en_rojo_el_envio(pasos):
+    for paso in pasos:
+        if paso.get("name") in DEL_CATALOGO:
+            afirmar(paso.get("continue-on-error") is True, "el paso no tumba el flujo")
+            afirmar(0 < paso["timeout-minutes"] <= 3, "ni lo deja sin tiempo")
+        else:
+            afirmar("continue-on-error" not in paso, "las fallas del reporte siguen en rojo")
+
+
+def test_el_catalogo_no_depende_de_que_toque_enviar(pasos):
+    """A las 7:27 el reporte puede estar enviado y la revisión todavía no: la regla de «una vez
+    al día» la pone el propio script con el día guardado en la lista."""
+    instalar = _paso(pasos, "Instalar dependencias")
+    for nombre in (RECUPERAR, REVISAR):
+        afirmar_igual(_paso(pasos, nombre)["if"],
+                      f"${{{{ !cancelled() && steps.{instalar['id']}.outcome == 'success' }}}}", nombre)
+    revisar = _paso(pasos, REVISAR)
+    afirmar("python -m reporte.catalogo" in revisar["run"], "corre la revisión")
+    afirmar_igual(revisar["env"]["FORZAR"], "${{ inputs.forzar && 'true' || 'false' }}", "forzar a mano")
+
+
+def test_ca3_el_paso_del_catalogo_no_conoce_a_los_duenos(pasos):
+    for nombre in DEL_CATALOGO:
+        afirmar("TELEGRAM_CHAT_IDS" not in str(_paso(pasos, nombre)), "sin los chats de los dueños")
+
+
+def test_la_lista_vive_en_la_cache_y_no_en_el_repositorio(pasos):
+    recuperar, guardar = _paso(pasos, RECUPERAR), _paso(pasos, GUARDAR)
+    afirmar(recuperar["uses"].startswith("actions/cache/restore@"), "restaurar")
+    afirmar(guardar["uses"].startswith("actions/cache/save@"), "guardar")
+    ruta = catalogo.ESTADO.relative_to(RAIZ).as_posix()
+    afirmar_igual((recuperar["with"]["path"], guardar["with"]["path"]), (ruta, ruta), "el archivo cifrado")
+    afirmar_igual(guardar["with"]["key"], recuperar["with"]["key"], "la misma clave")
+    prefijo = recuperar["with"]["restore-keys"]
+    afirmar(recuperar["with"]["key"] == prefijo + "${{ github.run_id }}-${{ github.run_attempt }}",
+            "una clave nueva por ejecución; se recupera la última por el prefijo")
+    afirmar(f"v{catalogo.VERSION_ESTADO}-" in prefijo, "la versión de la lista va en la clave")
+    afirmar_igual(guardar["if"], "${{ !cancelled() && steps.catalogo.outputs.guardar == 'true' }}",
+                  "solo si la revisión terminó bien")
+    afirmar(_paso(pasos, REVISAR)["id"] == "catalogo", "el id que usa la condición")
+    afirmar("reporte/estado/" in (RAIZ / ".gitignore").read_text().splitlines(), "ignorada por git")
+
+
+def test_el_flujo_no_hace_commits(flujo, pasos):
+    comandos = " ".join(str(p.get("run", "")) for p in pasos)
+    afirmar("git commit" not in comandos and "git push" not in comandos, "sin commit desde Actions")
+    afirmar("write" not in flujo["permissions"].values(), "sin permisos de escritura")
+    checkout = next(p for p in pasos if p.get("uses", "").startswith("actions/checkout@"))
+    afirmar(checkout["with"]["persist-credentials"] is False, "sin credenciales de git en el runner")

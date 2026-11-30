@@ -16,16 +16,31 @@ Un producto nuevo se encuentra por su nombre desde el primer día, porque `busca
 
 ## 3. Requisitos
 
-- **R1. Detección (004-a).** Cada día, en el mismo flujo del reporte, se compara `reportes.productos` contra `bot/catalogo/conocidos.json`. Se reportan:
+- **R1. Detección (004-a).** Cada día, en el mismo flujo del reporte, se compara `reportes.productos` contra la **lista de productos conocidos** de la última revisión que terminó bien. Se reportan:
   - productos nuevos, renombrados, desactivados o reactivados;
-  - cambios de categoría, de producto base o de factor.
-- **R2. Aviso (004-a).** Si hay cambios, Julio recibe en su chat de administrador un resumen en texto. Los dueños nunca reciben estos avisos.
+  - cambios de categoría, de producto base o de factor;
+  - productos que ya no aparecen en el catálogo.
+
+  **La lista de conocidos** (decisión del 29/11/2026: el repositorio es público):
+  - No se guarda en el repositorio y Actions no hace commits. Se guarda en la caché de GitHub Actions (`actions/cache`).
+  - La caché no es privada: los flujos de un PR, también desde un fork, [pueden leer la caché de `main`](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching). Por eso el archivo va **cifrado y autenticado**, con una clave que se deriva de `TELEGRAM_BOT_TOKEN`. Un PR desde un fork no recibe secretos. No hace falta un secreto nuevo.
+  - Si la caché no está, está dañada o no se puede descifrar (por ejemplo, porque cambió el token), la lista **se regenera desde `reportes.productos` sin avisar cambios ese día**, y Julio recibe un aviso corto de que se reinició. Si hay señales de R3, van en ese mismo aviso.
+
+  **Cuándo corre y si falla:**
+  - Después del reporte, en un paso aparte. Corre aunque el reporte ya se hubiera enviado o haya fallado.
+  - Una vez al día (día de Guatemala): en el horario de las 6:47; en el de las 7:27, solo si el de las 6:47 no lo logró. A mano, con `forzar`, se vuelve a revisar.
+  - Una falla de la detección no pone en rojo el flujo ni cambia el envío del reporte: Julio recibe un aviso de texto.
+  - La lista nueva se guarda solo **después** de que el aviso salió. Un aviso puede repetirse, pero un cambio no se pierde.
+  - El repositorio es público (002 R7): el registro solo dice «catálogo: N cambios, M señales» (o que no se repitió, o la causa de una falla, sin datos). Ni el registro, ni los artefactos, ni la caché muestran nombres de productos.
+- **R2. Aviso (004-a).** Si hay cambios o señales de calidad, Julio recibe en su chat de administrador (`TELEGRAM_CHAT_ID_ADMIN`) un resumen en texto; si no cabe en un mensaje de Telegram, en varios. Si no hay ni unos ni otras, no se envía nada. Los dueños nunca reciben estos avisos.
 - **R3. Señales de calidad (004-a).** El aviso marca problemas evidentes:
   - nombres que solo difieren en mayúsculas o espacios;
-  - producto de licor en la categoría Cervezas;
+  - producto de licor en la categoría Cervezas (por una lista de palabras y marcas, en `reporte/catalogo.py`);
   - derivado de un derivado;
   - factor 0;
   - nombre con doble espacio.
+
+  Se miran solo los productos **activos** (en Audit App, desactivar es la forma de quitar un duplicado). Una señal se repite cada día mientras no se corrija.
 - **R4. Propuesta (004-b).** Por cada producto nuevo, un modelo de mayor calidad (Terra o Sonnet, configurable) recibe el nombre, la categoría, la base, el factor y el diccionario actual. Devuelve hasta 5 apodos y de 3 a 5 preguntas de prueba. Usa el modo de salida estructurada y `store: false`. Tope: US$0.05 por producto.
 - **R5. Validación (004-b).** Reglas fijas, sin modelo, rechazan apodos que:
   - ya pertenezcan a otro producto o categoría;

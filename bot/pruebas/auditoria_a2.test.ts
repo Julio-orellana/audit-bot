@@ -735,3 +735,102 @@ describe("A2-05 · el gasto de una pregunta se reserva antes de llamar al modelo
     expect(topes).toMatchObject({ precioEntradaUsdMtok: 0.1, precioSalidaUsdMtok: 0.5, configInvalida: true });
   });
 });
+
+// ------------------------------------------------------------------ A2-04
+
+describe("A2-04 · lo que KV sí garantiza (sin Durable Objects)", () => {
+  test("dos entregas del mismo update, una después de la otra, producen una sola respuesta", async () => {
+    const { entorno } = kvEnMemoria();
+    const red = interceptarRed();
+    await procesar(entorno, 77, mensajeDe("/ayuda"), AHORA);
+    await procesar(entorno, 77, mensajeDe("/ayuda"), AHORA);
+    expect(red.enviados).toHaveLength(1);
+  });
+
+  test("la marca del update se escribe antes de llamar a Telegram o al modelo, en la primera escritura", async () => {
+    const { operaciones, entorno } = kvEnMemoria();
+    const red = interceptarRed();
+    const simulado = red.espia.getMockImplementation()!;
+    red.espia.mockImplementation(async (entrada, init) => {
+      operaciones.push(`fetch ${new URL(String(entrada)).hostname}`);
+      return simulado(entrada, init);
+    });
+    await procesar(entorno, 78, mensajeDe("hola"), AHORA);
+    const primeraRed = operaciones.findIndex((o) => o.startsWith("fetch "));
+    const marca = operaciones.indexOf("put upd:78");
+    expect(marca).toBeGreaterThan(-1);
+    expect(marca).toBeLessThan(primeraRed);
+    // Antes de la marca solo hubo lecturas: ninguna otra escritura va primero.
+    expect(operaciones.slice(0, marca).every((o) => o.startsWith("get "))).toBe(true);
+    // Y la reserva del gasto también está antes de la primera salida a la red.
+    expect(operaciones.indexOf("put " + claves.cargo(momentoGuatemala(AHORA).dia, "78"))).toBeLessThan(primeraRed);
+  });
+
+  test("dos cargos simultáneos se conservan completos: cada pregunta escribe su propio cargo", async () => {
+    const { entorno } = kvEnMemoria();
+    await Promise.all([sumarGasto(entorno, AHORA, 0.01), sumarGasto(entorno, AHORA, 0.02)]);
+    expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(30_000);
+  });
+
+  test("el cargo de una pregunta es idempotente: liquidarlo dos veces no lo cuenta dos veces", async () => {
+    const { entorno } = kvEnMemoria();
+    const topes = leerTopes(entorno);
+    expect(await reservarGasto(entorno, AHORA, topes, "501", 9_000)).toBe(9_000);
+    await liquidarGasto(entorno, AHORA, "501", 0.0004);
+    await liquidarGasto(entorno, AHORA, "501", 0.0004);
+    expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(400);
+  });
+
+  test("la reserva nunca pasa del saldo: una pregunta sola no puede dejar el día por encima del presupuesto", async () => {
+    const { entorno } = kvEnMemoria();
+    const topes = { ...leerTopes(entorno), presupuestoUsd: 0.01 };
+    await sumarGasto(entorno, AHORA, 0.0097);
+    expect(await reservarGasto(entorno, AHORA, topes, "502", 20_000)).toBe(300);
+    expect(await reservarGasto(entorno, AHORA, topes, "503", 20_000)).toBe(0);
+    expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(10_000);
+  });
+});
+
+/**
+ * Lo que KV NO garantiza, escrito tal cual en 003 plan §6 («Riesgo residual de A2-04»).
+ * Julio lo aceptó para el MVP (29/11/2026): son 2 o 3 usuarios, y el gasto queda acotado
+ * por el tope del Worker y por el crédito del proyecto en OpenAI. La solución con Durable
+ * Objects está en tasks.md (sprint 2). Estas pruebas fijan el comportamiento de hoy: cuando
+ * se corrija, tienen que cambiar.
+ */
+describe("A2-04 · riesgo residual documentado (plan §6)", () => {
+  test("dos entregas SIMULTÁNEAS del mismo update pueden contestarse dos veces", async () => {
+    const { entorno } = kvEnMemoria();
+    const red = interceptarRed();
+    await Promise.all([procesar(entorno, 79, mensajeDe("/ayuda"), AHORA), procesar(entorno, 79, mensajeDe("/ayuda"), AHORA)]);
+    // Las dos leen la marca antes de que ninguna la escriba. Como mucho, una respuesta por entrega.
+    expect(red.enviados).toHaveLength(2);
+    // Una tercera entrega, ya con la marca escrita, no se contesta.
+    await procesar(entorno, 79, mensajeDe("/ayuda"), AHORA);
+    expect(red.enviados).toHaveLength(2);
+  });
+
+  test("dos mensajes SIMULTÁNEOS del mismo chat pueden contar como uno", async () => {
+    const { entorno } = kvEnMemoria();
+    const topes = { ...leerTopes(entorno), mensajesMinuto: 1, mensajesDia: 100 };
+    const contar = () => contarMensaje(entorno, "0123456789abcdef", AHORA, topes);
+    const cupos = await Promise.all([contar(), contar()]);
+    // El tope era 1 y pasaron los dos: el exceso es de un mensaje por cada simultáneo.
+    expect(cupos.filter((c) => c.permitido)).toHaveLength(2);
+    // El siguiente, ya en serie, sí encuentra el contador escrito.
+    expect((await contar()).permitido).toBe(false);
+  });
+
+  test("dos preguntas SIMULTÁNEAS pueden reservar las dos el mismo saldo; el exceso queda acotado y nada se pierde", async () => {
+    const { entorno } = kvEnMemoria();
+    const topes = { ...leerTopes(entorno), presupuestoUsd: 0.01 };
+    const reservas = await Promise.all([
+      reservarGasto(entorno, AHORA, topes, "601", 8_000), reservarGasto(entorno, AHORA, topes, "602", 8_000),
+    ]);
+    // Cabía una sola (10 000 de saldo), y ninguna vio la reserva de la otra.
+    expect(reservas).toEqual([8_000, 8_000]);
+    // Los dos cargos quedan anotados: el siguiente que llega ya no entra.
+    expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(16_000);
+    expect(await reservarGasto(entorno, AHORA, topes, "603", 8_000)).toBe(0);
+  });
+});

@@ -24,6 +24,10 @@ export interface EntradaProducto {
   readonly productos?: readonly string[];
   /** Hay varios productos distintos: se dan por separado o se pregunta cuál; nunca se suman. */
   readonly ambiguo?: boolean;
+  /** La pista se quita si la frase además nombra un producto («cubetazos de Corona»). */
+  readonly cedeAnteProducto?: boolean;
+  /** Es una forma de venderlo, no el producto: no cuenta para `cedeAnteProducto`. */
+  readonly presentacion?: boolean;
   readonly nota?: string;
 }
 
@@ -34,6 +38,8 @@ export interface EntradaIntencion {
   readonly significado: string;
   readonly funcion: FuncionBot;
   readonly orden?: "mas" | "menos";
+  /** La pista se quita si la frase además habla de pérdida («pisto en pérdidas»). */
+  readonly cedeAntePerdidas?: boolean;
   readonly nota?: string;
 }
 
@@ -50,6 +56,8 @@ export interface PeriodoSinonimo {
 export interface EntradaPeriodo {
   readonly frases: readonly string[];
   readonly periodo: PeriodoSinonimo;
+  /** Solo vale si la frase no dice otra fecha ni habla del futuro («¿cómo va la venta?»). */
+  readonly soloSinOtraFecha?: boolean;
   readonly nota?: string;
 }
 
@@ -102,21 +110,34 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
   { frases: normalizadas("montecarlo"), productos: [n("montecarlo")] },
   { frases: normalizadas("karma"), productos: [n("karma")] },
   { frases: normalizadas("vudú"), productos: [n("vudu")] },
-  { frases: normalizadas("cubeta", "cubetazo", "cubetazos", "balde"), categorias: ["Cubetazos"] },
+  {
+    frases: normalizadas("cubeta", "cubetazo", "cubetazos", "balde"),
+    categorias: ["Cubetazos"],
+    cedeAnteProducto: true,
+    nota: "Si nombran el producto («cubetazos de Corona»), vale el producto y no esta categoría.",
+  },
   {
     frases: normalizadas("michelada", "micheladas", "chelada"),
     productos: [n("michelada")],
     ambiguo: true,
+    presentacion: true,
     nota: "Productos «michelada …» y «Michelada gallo». Si no dice de qué cerveza, se dan todas por separado.",
   },
   {
     frases: normalizadas("picosita", "picositas"),
     productos: [n("picosita")],
     ambiguo: true,
+    presentacion: true,
     nota: "Productos «picosita …» y «PICOSITAS». Ídem.",
   },
   {
-    frases: normalizadas("guaro", "trago", "tragos", "shot", "shots", "copa"),
+    frases: normalizadas("guaro"),
+    categorias: ["Licores"],
+    categoriasVentas: ["Licores", "Tragos"],
+    nota: "Lo que queda de guaro son los Licores. Al vender, también cuentan los Tragos.",
+  },
+  {
+    frases: normalizadas("trago", "tragos", "shot", "shots", "copa"),
     categorias: ["Licores", "Tragos"],
   },
   {
@@ -134,7 +155,7 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
   { frases: normalizadas("Old Parr", "olpar"), productos: [n("Old parr litro")] },
   { frases: normalizadas("Jäger", "jager", "jagger"), productos: [n("jagger litro")] },
   { frases: normalizadas("Venado", "venado light"), productos: [n("Venado ligh")], nota: "Incluye peceras." },
-  { frases: normalizadas("pecera", "peceras"), productos: [n("peceras")] },
+  { frases: normalizadas("pecera", "peceras"), productos: [n("peceras")], presentacion: true },
   {
     frases: normalizadas("agua", "aguas", "agüita", "refresco", "gaseosa", "soda"),
     categorias: ["Gaseosas"],
@@ -197,6 +218,7 @@ export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
     frases: normalizadas("pisto", "cuánto se hizo", "cuánto entró", "cuánto cayó", "la venta", "la caja", "cuánto se vendió"),
     significado: "Lo que vendió y también la ganancia (la palabra es ambigua; se dan las dos)",
     funcion: "resumen",
+    cedeAntePerdidas: true,
   },
   {
     frases: normalizadas("cuánto se ganó", "cuánto quedó", "lo que queda limpio", "utilidad", "ganancia"),
@@ -209,12 +231,19 @@ export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
     funcion: "resumen",
   },
   {
-    frases: normalizadas("se quebró", "se rompió", "se perdió", "se botó", "mermas", "pérdida"),
+    frases: normalizadas(
+      "se quebró", "se rompió", "se perdió", "se botó", "mermas", "pérdida",
+      "se pierde", "se ha perdido", "en quebrados",
+    ),
     significado: "Lo que se perdió",
     funcion: "perdidas",
   },
   {
-    frases: normalizadas("clavo", "clavos", "algo raro", "algo chueco", "movidas", "qué hay que revisar", "borraron"),
+    frases: normalizadas(
+      "clavo", "clavos", "algo raro", "algo chueco", "movidas", "qué hay que revisar", "borraron",
+      // Enteras: si no, el «hay» de adentro se lee como existencias.
+      "algo que revisar", "hay algo que revisar",
+    ),
     significado: "Para revisar",
     funcion: "pendientes_revision",
   },
@@ -269,15 +298,35 @@ const PERIODOS_FIJOS: readonly EntradaPeriodo[] = [
     nota: "«anoche» es el día calendario de ayer (D1 = A); se aclara si hubo ventas después de medianoche.",
   },
   { frases: normalizadas("antier", "anteayer"), periodo: { tipo: "hace_n_dias", n: 2 } },
-  { frases: normalizadas("el finde", "el fin de semana"), periodo: { tipo: "fin_de_semana" } },
+  {
+    // «sábado y domingo» entero: si no, la pista sería solo el sábado.
+    frases: normalizadas("el finde", "el fin de semana", "sábado y domingo", "sábado y el domingo"),
+    periodo: { tipo: "fin_de_semana" },
+  },
   { frases: normalizadas("esta semana", "en lo que va de la semana"), periodo: { tipo: "esta_semana" } },
   { frases: normalizadas("la semana pasada"), periodo: { tipo: "semana_pasada" } },
+  {
+    frases: normalizadas("la otra semana pasada", "la semana antepasada"),
+    periodo: { tipo: "semana_pasada" },
+    nota:
+      "Es la semana antepasada (hace 2 semanas), nunca el futuro. No tiene período propio: " +
+      "`resumen` con `semana_pasada` la trae en `periodo_anterior`. En otra consulta, no presente " +
+      "la semana pasada como si fuera ella.",
+  },
   { frases: normalizadas("este mes", "en lo que va del mes"), periodo: { tipo: "este_mes" } },
   { frases: normalizadas("el mes pasado"), periodo: { tipo: "mes_pasado" } },
   { frases: normalizadas("la quincena"), periodo: { tipo: "quincena" } },
   {
     frases: normalizadas("los últimos 7 días", "la última semana"),
     periodo: { tipo: "ultimos_n_dias", n: 7 },
+  },
+  {
+    frases: normalizadas("cómo va", "cómo van", "cómo vamos", "qué tal vamos", "cuánto va", "cuánto llevamos", "llevamos"),
+    periodo: { tipo: "hoy" },
+    soloSinOtraFecha: true,
+    nota:
+      "Sin otra fecha, es HOY: el dueño sí dijo cuándo. Si la consulta lleva período, " +
+      "mande `hoy` y no null.",
   },
   {
     frases: normalizadas("la otra semana"),
@@ -344,13 +393,44 @@ function candidatas(clases: readonly Clase[]): Candidata[] {
   return lista.sort((a, b) => b.palabras.length - a.palabras.length || b.frase.length - a.frase.length);
 }
 
+/** Palabras que ya dicen de cuándo se habla, aunque el diccionario no tenga la frase («del mes»). */
+const PALABRAS_DE_FECHA = new Set([
+  "semana", "semanas", "mes", "meses", "quincena", "finde", "ano", "anos", "dias",
+  "ayer", "anoche", "antier", "anteayer", "manana", "pasado", "pasada",
+  ...DIAS_SEMANA, "sabados", "domingos", ...MESES,
+]);
+
+/**
+ * Quita las pistas que el resto de la frase contradice. Cada regla compara entradas de una
+ * misma clase, así que da igual qué clases se pidan. Las palabras de la pista quitada no
+ * pasan a otra.
+ */
+function sinContradicciones(encontradas: Coincidencia[], texto: readonly string[]): Coincidencia[] {
+  const hablaDePerdidas = encontradas.some(c => c.clase === "intencion" && c.entrada.funcion === "perdidas");
+  const nombraProducto = encontradas.some(
+    c => c.clase === "producto" && Boolean(c.entrada.productos?.length) && !c.entrada.presentacion,
+  );
+  const diceOtraFecha =
+    texto.some(palabra => PALABRAS_DE_FECHA.has(palabra) || /^[0-9]+$/.test(palabra)) ||
+    encontradas.some(c => c.clase === "periodo" && !c.entrada.soloSinOtraFecha);
+  return encontradas.filter(c => {
+    if (c.clase === "intencion") return !(c.entrada.cedeAntePerdidas && hablaDePerdidas);
+    if (c.clase === "producto") return !(c.entrada.cedeAnteProducto && nombraProducto);
+    if (!c.entrada.soloSinOtraFecha) return true;
+    // «¿cuánto vamos…?», «va a costar»: «va a» + un verbo habla del futuro, no de hoy.
+    const vaA = texto[c.fin] === "a" && /(ar|er|ir)$/.test(texto[c.fin + 1] ?? "");
+    return !diceOtraFecha && !vaA;
+  });
+}
+
 const TODAS: readonly Clase[] = ["producto", "intencion", "periodo"];
 const CANDIDATAS_POR_CLASE = new Map<string, Candidata[]>();
 
 /**
  * Busca en `texto` las frases del diccionario. Ignora mayúsculas, tildes, signos y plurales
- * simples. Cada palabra del texto cuenta en una sola coincidencia y gana la frase más larga.
- * Devuelve las coincidencias en el orden en que aparecen. No consulta nada.
+ * simples. Cada palabra del texto cuenta en una sola coincidencia y gana la frase más larga;
+ * después se quitan las pistas que el resto de la frase contradice. Devuelve las
+ * coincidencias en el orden en que aparecen. No consulta nada.
  */
 export function buscarSinonimos(texto: string, clases: readonly Clase[] = TODAS): Coincidencia[] {
   const clave = [...clases].sort().join(",");
@@ -379,7 +459,7 @@ export function buscarSinonimos(texto: string, clases: readonly Clase[] = TODAS)
       }
     }
   }
-  return encontradas.sort((a, b) => a.inicio - b.inicio);
+  return sinContradicciones(encontradas, palabrasTexto).sort((a, b) => a.inicio - b.inicio);
 }
 
 /** Atajo: solo las coincidencias de producto o categoría. */

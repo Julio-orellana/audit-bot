@@ -5,7 +5,7 @@ import catalogoJson from "../banco/catalogo.json";
 import contrato from "../../db/consultas/CONTRATO.md?raw";
 import bancoMd from "../../spec/features/003-bot-preguntas/banco-preguntas.md?raw";
 import {
-  buscarEnCatalogo, completarPeriodo, construirCatalogo, filtrarConjunto, HERRAMIENTAS, llamadaEsperada,
+  buscarEnCatalogo, completarPeriodo, construirCatalogo, cuentaEnElGlobal, filtrarConjunto, HERRAMIENTAS, llamadaEsperada,
   resolverContrato, TIPOS_CASO,
   type Banco, type Caso, type CatalogoJson, type LlamadaEsperada,
 } from "../banco/ejecutar";
@@ -22,7 +22,6 @@ const nucleo = filtrarConjunto(banco, "nucleo");
  */
 const SIN_CASO = [
   "V10-c", "V19-c", "I10-b", "I10-c", // decisiones de Julio
-  "V13-c", "V14-b", "V18-c", "V19-d", "V20-b", "V20-c", "V21-b", // sin verbo
   "V22-c", "I11-c", // les falta de qué se habla
   "C13-a", // no es texto
 ];
@@ -193,6 +192,13 @@ describe("banco completo: las tablas de §4 a §7", () => {
     expect(seccion).toContain(`| \`completo\` | ${banco.casos.length} |`);
   });
 
+  test("§8 dice cuántos casos cuentan para el 95 % global", () => {
+    const seccion = bancoMd.slice(bancoMd.indexOf("## 8."), bancoMd.indexOf("## 9."));
+    expect(seccion).toContain(
+      `| Cuentan para el 95 % | ${nucleo.casos.filter(cuentaEnElGlobal).length} | ${banco.casos.filter(cuentaEnElGlobal).length} |`,
+    );
+  });
+
   test("las tablas de §8 por tipo y por herramienta cuadran con preguntas.json", () => {
     const seccion = bancoMd.slice(bancoMd.indexOf("## 8."), bancoMd.indexOf("## 9."));
     const fila = (nombre: string, cuenta: (c: Caso) => boolean) =>
@@ -207,10 +213,24 @@ describe("banco completo: las tablas de §4 a §7", () => {
       c => c.tipo === "ambigua" && c.esperado.comportamiento === "aclarar_o_separar");
   });
 
-  test("hay 84 casos de núcleo y 164 en el completo, que incluye al núcleo", () => {
+  test("las 7 preguntas sin verbo están en el completo y se espera que pregunte", () => {
+    for (const id of ["V13-c", "V14-b", "V18-c", "V19-d", "V20-b", "V20-c", "V21-b"]) {
+      expect(banco.casos.find(c => c.id === id), id).toMatchObject({
+        tipo: "ambigua", conjunto: "completo", esperado: { comportamiento: "aclarar" },
+      });
+    }
+  });
+
+  test("«¿cómo va…?» sin otra fecha se espera con periodo hoy", () => {
+    for (const id of ["V01-d", "V21-c"]) {
+      expect(banco.casos.find(c => c.id === id), id).toMatchObject({ esperado: { periodo: { tipo: "hoy" } } });
+    }
+  });
+
+  test("hay 84 casos de núcleo y 171 en el completo, que incluye al núcleo", () => {
     expect(nucleo.casos).toHaveLength(84);
-    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(164);
-    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(80);
+    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(171);
+    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(87);
     expect(filtrarConjunto(banco, "completo").referencia).toBe(nucleo.referencia);
   });
 

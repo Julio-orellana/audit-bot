@@ -101,7 +101,7 @@ Para cambiar de modelo se editan `MODELO_ID` y los dos precios del entorno, y se
 
 ```bash
 npm run banco                          # modelo falso que contesta lo esperado, conjunto núcleo: 84/84
-npm run banco -- --conjunto=completo   # el banco entero: 164/164
+npm run banco -- --conjunto=completo   # el banco entero: 171/171
 npm run banco -- --modelo=errado       # modelo falso que se equivoca: termina con código 1
 ```
 

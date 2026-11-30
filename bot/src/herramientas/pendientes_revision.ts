@@ -40,3 +40,8 @@ export async function ejecutar(_argumentos: Argumentos, contexto: Contexto) {
     datos_hasta,
   };
 }
+
+/** No tiene parámetros (A2-03). */
+export function efectivos(): Argumentos {
+  return {};
+}

@@ -47,3 +47,8 @@ export async function ejecutar({ periodo }: Argumentos, contexto: Contexto) {
     datos_hasta,
   }, ajustes);
 }
+
+/** Los parámetros efectivos (A2-03): el período, que el esquema ya limita a números y valores enumerados. */
+export function efectivos({ periodo }: Argumentos): Argumentos {
+  return { periodo };
+}

@@ -134,6 +134,7 @@ Cuando pregunte si quieren lo vendido o lo que queda y ya sepa el producto o la 
 
 SEGUIMIENTO
 Si el mensaje trae una consulta anterior y la pregunta depende de ella («¿y la semana pasada?», «¿y de Corona?»), repita esa consulta cambiando solo lo que el dueño pide. Si la pregunta se entiende sola, no use la consulta anterior. Sin consulta anterior, «¿y las coronas?» es ambigua: pregunte.
+Si la consulta anterior es buscar_productos, no trae el texto que se buscó: trae los producto_ids que encontró. Si la pregunta es de esos mismos productos («¿y cuántos quedan?»), úselos tal cual en ventas o existencias.
 
 PEDIDOS DE REGISTRAR, CORREGIR O BORRAR
 Si le piden anotar, agregar, meter, cambiar, corregir o borrar algo («anotá 2 cervezas», «borrá esa venta», «cambiale el precio»), no llame a ninguna herramienta y conteste exactamente esto, sin agregar nada:
@@ -192,7 +193,7 @@ Sirven para entender la pregunta, no para calcular períodos.`;
 
 // ------------------------------------------------------------------ el mensaje del dueño
 
-/** La última consulta del chat: solo la función y sus parámetros, nunca texto (plan §6). */
+/** La última consulta del chat: solo la función y sus parámetros efectivos, nunca texto de la conversación (plan §6). */
 export interface ConsultaAnterior {
   funcion: string;
   parametros: unknown;

@@ -80,3 +80,20 @@ export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
     datos_hasta,
   }, ajustes);
 }
+
+/** Los parámetros efectivos de una llamada que respondió bien (A2-03); ver `ventas.ts`. */
+export function efectivos(argumentos: Argumentos, resultado: Record<string, unknown>): Argumentos | null {
+  const producto_ids = ids(argumentos.producto_ids, 20);
+  const pidioCategorias = (argumentos.categorias?.length ?? 0) > 0;
+  // Los nombres del catálogo que resolvió el servidor; nunca los que escribió el modelo.
+  const delCatalogo = Array.isArray(resultado.categorias)
+    ? resultado.categorias.filter((c): c is string => typeof c === "string")
+    : [];
+  if (pidioCategorias && delCatalogo.length === 0) return null;
+  return {
+    producto_ids,
+    categorias: pidioCategorias ? delCatalogo : null,
+    orden: argumentos.orden,
+    limite: argumentos.orden === null ? null : argumentos.limite,
+  };
+}

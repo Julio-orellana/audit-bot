@@ -216,3 +216,23 @@ export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
   ]);
   return conAjustes({ periodo_resuelto, ...detalle, datos_hasta }, ajustes);
 }
+
+const textos = (lista: unknown): string[] => (Array.isArray(lista) ? lista.filter((x): x is string => typeof x === "string") : []);
+
+/**
+ * Los parámetros EFECTIVOS de una llamada que respondió bien (A2-03): los que de verdad
+ * usó el servidor. Lo que se ignoró queda en `null`, y las categorías son los nombres del
+ * catálogo que trae el resultado, no lo que escribió el modelo.
+ */
+export function efectivos(argumentos: Argumentos, resultado: Record<string, unknown>): Argumentos | null {
+  const { producto_ids, categorias, orden, limite: cuantos } = ajustar(argumentos);
+  const { periodo } = argumentos;
+  if (producto_ids) return { producto_ids, categorias: null, periodo, orden: null, limite: null };
+  if (categorias === null) return { producto_ids: null, categorias: null, periodo, orden, limite: cuantos };
+  const filas = Array.isArray(resultado.categorias) ? resultado.categorias : [];
+  const delCatalogo = [...new Set([
+    ...textos(filas.map((f) => (typeof f === "object" && f !== null ? (f as { categoria?: unknown }).categoria : undefined))),
+    ...textos(resultado.categorias_sin_ventas),
+  ])];
+  return delCatalogo.length ? { producto_ids: null, categorias: delCatalogo, periodo, orden: null, limite: cuantos } : null;
+}

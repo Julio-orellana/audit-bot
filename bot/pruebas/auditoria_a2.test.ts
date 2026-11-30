@@ -11,12 +11,13 @@ import gitignore from "../../.gitignore?raw";
 import paquete from "../package.json";
 import leeme from "../README.md";
 import { afirmaUnDato, cifrasConRespaldo, extraerCifras, revisarCifras } from "../src/guarda_cifras";
-import { HERRAMIENTAS } from "../src/herramientas";
+import { crearContexto, ejecutarHerramienta, HERRAMIENTAS } from "../src/herramientas";
 import { MAX_CUERPO_BYTES, MAX_PREGUNTA, PLAZO_ENTREGA_MS, procesar } from "../src/index";
-import { depurar, FUNCION_DESCONOCIDA, FUNCIONES_INTERNAS } from "../src/registro";
+import { depurar, FUNCION_DESCONOCIDA, FUNCIONES_INTERNAS, hashChat } from "../src/registro";
+import { claveUltima, consultasParaRecordar, guardarUltima, leerUltima } from "../src/seguimiento";
 import { enviarMensaje, esUpdate, TIEMPO_ENVIO_MS } from "../src/telegram";
 import { TEXTOS } from "../src/textos";
-import { DUENO, clavesKv, env, interceptarRed, llamar, solicitud, update } from "./utiles";
+import { DUENO, SECRETO, clavesKv, env, interceptarRed, llamar, periodo, solicitud, update } from "./utiles";
 
 const AHORA = new Date("2026-11-29T18:00:00Z");
 const mensajeDe = (text: string) => ({ message_id: 1, chat: { id: DUENO, type: "private" as const }, text });
@@ -319,5 +320,96 @@ describe("A2-01 · la pregunta solo respalda el mismo dato, con su tipo; los err
     }
     // La coma corta la frase: en «se vendieron 22, no 40» solo el 22 va afirmado.
     expect([afirma("Se vendieron 22, no 40.", 0), afirma("Se vendieron 22, no 40.", 1)]).toEqual([true, false]);
+  });
+});
+
+// ------------------------------------------------------------------ A2-03
+
+describe("A2-03 · el seguimiento guarda solo parámetros efectivos", () => {
+  /** Un contexto sin base: `categorias.sql` devuelve el catálogo de abajo y lo demás, nada. */
+  const CATALOGO = [
+    { categoria_id: 1, categoria: "Cervezas", categoria_busqueda: "cervezas" },
+    { categoria_id: 2, categoria: "Cubetazos", categoria_busqueda: "cubetazos" },
+  ];
+  const contexto = () => crearContexto({ consulta: async (nombre: string) => (nombre === "categorias" ? CATALOGO : []) } as never, AHORA);
+  const BASE = { producto_ids: [1], categorias: null, orden: null, limite: null };
+  const ejecutar = async (nombre: string, argumentos: unknown, ronda = 1) => {
+    const resultado = await ejecutarHerramienta(nombre, argumentos, contexto()) as Record<string, unknown>;
+    expect(resultado, nombre).not.toHaveProperty("error");
+    return { ronda, nombre, argumentos, resultado, duracionMs: 1 };
+  };
+
+  test("una categoría que el servidor ignoró no se guarda", async () => {
+    const argumentos = { ...BASE, periodo: null, categorias: ["anotación de prueba"] };
+    const guardado = consultasParaRecordar([await ejecutar("ventas", argumentos)]);
+    expect(JSON.stringify(guardado)).not.toContain("anotación de prueba");
+    expect(guardado).toEqual([{ funcion: "ventas", parametros: { ...BASE, periodo: null } }]);
+  });
+
+  test("lo que el servidor ignoró queda en null: orden y límite con productos, límite sin orden", async () => {
+    const ventas = await ejecutar("ventas", { producto_ids: [2, 2, 1], categorias: null, periodo: periodo("ayer"), orden: "menos", limite: 3 });
+    const existencias = await ejecutar("existencias", { ...BASE, limite: 7 });
+    expect(consultasParaRecordar([ventas, existencias])).toEqual([
+      { funcion: "ventas", parametros: { producto_ids: [2, 1], categorias: null, periodo: periodo("ayer"), orden: null, limite: null } },
+      { funcion: "existencias", parametros: BASE },
+    ]);
+  });
+
+  test("las categorías se guardan con el nombre del catálogo, no como las escribió el modelo", async () => {
+    const pedidas = ["  CERVEZA ", "cubetazos"];
+    const ventas = await ejecutar("ventas", { producto_ids: null, categorias: pedidas, periodo: null, orden: null, limite: null });
+    const existencias = await ejecutar("existencias", { producto_ids: null, categorias: pedidas, orden: null, limite: null });
+    const guardado = consultasParaRecordar([ventas, existencias]);
+    expect(guardado.map((c) => (c.parametros as { categorias: string[] }).categorias.sort())).toEqual([["Cervezas", "Cubetazos"], ["Cervezas", "Cubetazos"]]);
+    expect(JSON.stringify(guardado)).not.toMatch(/CERVEZA|cubetazos/);
+  });
+
+  test("un parámetro que la herramienta no tiene (texto libre del modelo) no se guarda", async () => {
+    const conNota = { periodo: periodo("ayer"), nota: "el dueño dijo que revise la caja" };
+    const guardado = consultasParaRecordar([await ejecutar("resumen", conNota)]);
+    expect(guardado).toEqual([{ funcion: "resumen", parametros: { periodo: periodo("ayer") } }]);
+    expect(JSON.stringify(guardado)).not.toContain("caja");
+  });
+
+  test("una búsqueda se recuerda por los ids del catálogo que encontró, no por el fragmento escrito", () => {
+    const consulta = consultasParaRecordar([{
+      ronda: 1, nombre: "buscar_productos", argumentos: { texto: "gall" }, duracionMs: 1,
+      resultado: { texto_buscado: "gall", productos: [{ producto_id: 1, nombre: "Gallo" }, { producto_id: 2, nombre: "Gallo lata" }] },
+    }]);
+    expect(consulta).toEqual([{ funcion: "buscar_productos", parametros: { producto_ids: [1, 2] } }]);
+    expect(JSON.stringify(consulta)).not.toContain("gall");
+    expect(JSON.stringify(consulta)).not.toContain("Gallo");
+  });
+
+  test("al leer se aplica el mismo contrato: lo guardado con el formato anterior, o con texto, se descarta", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    const buena = { funcion: "resumen", parametros: { periodo: periodo("ayer") } };
+    const guardar = (valor: unknown) => env.ESTADO.put(claveUltima(chat), JSON.stringify(valor));
+
+    // El formato anterior a la corrección (sin versión) podía traer texto: no se lee.
+    await guardar({ en: AHORA.getTime(), consultas: [buena, { funcion: "buscar_productos", parametros: { texto: "frase del dueño" } }] });
+    expect(await leerUltima(env, chat, AHORA)).toEqual([]);
+
+    // Con el formato nuevo, cada consulta se valida entera; la que no cumple se descarta.
+    await guardar({ v: 2, en: AHORA.getTime(), consultas: [
+      buena,
+      { funcion: "buscar_productos", parametros: { texto: "frase del dueño" } },
+      { funcion: "buscar_productos", parametros: { producto_ids: [1], texto: "frase" } },
+      { funcion: "resumen", parametros: { periodo: periodo("ayer"), nota: "texto libre" } },
+      { funcion: "ventas", parametros: { producto_ids: [0], categorias: null, periodo: null, orden: null, limite: null } },
+      { funcion: "existencias", parametros: { ...BASE, categorias: ["x".repeat(81)] } },
+      { funcion: "funcion_inventada", parametros: {} },
+      { funcion: "buscar_productos", parametros: { producto_ids: [4, 5] } },
+    ] });
+    expect(await leerUltima(env, chat, AHORA)).toEqual([buena, { funcion: "buscar_productos", parametros: { producto_ids: [4, 5] } }]);
+  });
+
+  test("de punta a punta: lo que queda en KV no trae texto de los argumentos del modelo", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    const ventas = await ejecutar("ventas", { ...BASE, periodo: null, categorias: ["me dijo el dueño que…"], extra: "palabras sueltas" });
+    await guardarUltima(env, chat, [ventas], AHORA);
+    const guardado = (await env.ESTADO.get(claveUltima(chat)))!;
+    expect(guardado).not.toMatch(/dueño|palabras|extra/);
+    expect(JSON.parse(guardado)).toEqual({ v: 2, en: AHORA.getTime(), consultas: [{ funcion: "ventas", parametros: { ...BASE, periodo: null } }] });
   });
 });

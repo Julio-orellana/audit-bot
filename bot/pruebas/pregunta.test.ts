@@ -311,6 +311,7 @@ describe("seguimiento: ultima:<hash> (T12)", () => {
     expect(TTL_ULTIMA_S).toBe(900);
     const guardado = await env.ESTADO.get(claveUltima(chat));
     expect(JSON.parse(guardado!)).toEqual({
+      v: 2,
       en: AHORA.getTime(),
       consultas: [{ funcion: "ventas", parametros: VENTAS_GALLO.argumentos }],
     });
@@ -334,16 +335,20 @@ describe("seguimiento: ultima:<hash> (T12)", () => {
   });
 
   test("qué se recuerda", () => {
+    const resumen = (tipo: string) => ({ periodo: periodo(tipo) });
+    const existencias = { producto_ids: [3], categorias: null, orden: null, limite: null };
     // Las consultas en paralelo de la última ronda con datos.
     expect(consultasParaRecordar([
-      ejecucion(1, "ventas", { a: 1 }), ejecucion(2, "ventas", { a: 2 }), ejecucion(2, "existencias", { a: 3 }),
-    ])).toEqual([{ funcion: "ventas", parametros: { a: 2 } }, { funcion: "existencias", parametros: { a: 3 } }]);
-    // Una consulta que falló no se recuerda.
-    expect(consultasParaRecordar([ejecucion(1, "ventas", { a: 1 }, { error: { codigo: "fecha_futura" } })])).toEqual([]);
-    // Solo búsqueda (pregunta de precio): lo que normalizó el servidor, y solo si encontró algo.
+      ejecucion(1, "resumen", resumen("ayer")), ejecucion(2, "resumen", resumen("hoy")), ejecucion(2, "existencias", existencias),
+    ])).toEqual([{ funcion: "resumen", parametros: resumen("hoy") }, { funcion: "existencias", parametros: existencias }]);
+    // Una consulta que falló no se recuerda; tampoco una función que no existe o con parámetros fuera del esquema.
+    expect(consultasParaRecordar([ejecucion(1, "resumen", resumen("ayer"), { error: { codigo: "fecha_futura" } })])).toEqual([]);
+    expect(consultasParaRecordar([ejecucion(1, "otra_funcion", resumen("ayer"))])).toEqual([]);
+    expect(consultasParaRecordar([ejecucion(1, "resumen", { periodo: "ayer" })])).toEqual([]);
+    // Solo búsqueda (pregunta de precio): los ids que encontró, nunca el texto, y solo si encontró algo (A2-03).
     expect(consultasParaRecordar([
-      ejecucion(1, "buscar_productos", { texto: "¿A cómo está la Michelada, pues?" }, { texto_buscado: "michelada", productos: [{}] }),
-    ])).toEqual([{ funcion: "buscar_productos", parametros: { texto: "michelada" } }]);
+      ejecucion(1, "buscar_productos", { texto: "¿A cómo está la Michelada, pues?" }, { texto_buscado: "michelada", productos: [{ producto_id: 7, nombre: "Michelada" }] }),
+    ])).toEqual([{ funcion: "buscar_productos", parametros: { producto_ids: [7] } }]);
     expect(consultasParaRecordar([
       ejecucion(1, "buscar_productos", { texto: "una frase cualquiera del dueño" }, { texto_buscado: "una frase cualquiera del dueño", productos: [] }),
     ])).toEqual([]);
@@ -352,7 +357,7 @@ describe("seguimiento: ultima:<hash> (T12)", () => {
 
   test("algo mal guardado cuenta como nada", async () => {
     const chat = await hashChat(DUENO, SECRETO);
-    for (const valor of ["no es json", "{}", '{"en":"x","consultas":[]}', JSON.stringify({ en: AHORA.getTime(), consultas: [{ funcion: "DROP TABLE", parametros: {} }, 5, null] })]) {
+    for (const valor of ["no es json", "{}", '{"v":2,"en":"x","consultas":[]}', JSON.stringify({ v: 2, en: AHORA.getTime(), consultas: [{ funcion: "DROP TABLE", parametros: {} }, 5, null] })]) {
       await env.ESTADO.put(claveUltima(chat), valor);
       expect(await leerUltima(env, chat, AHORA)).toEqual([]);
     }

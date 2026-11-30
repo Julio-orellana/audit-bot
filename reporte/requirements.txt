@@ -5,10 +5,13 @@ reportlab==5.1.2
 httpx==0.29.0
 pytest==8.4.2
 pypdf==7.2.0  # solo para leer el texto del PDF en las pruebas
+cryptography==50.0.2  # cifra la lista de productos conocidos que va a la caché (004-a)
 # Indirectas (fijadas para que CI y el flujo diario instalen lo mismo)
 psycopg-binary==3.2.13
 typing-extensions==4.15.0
 pillow==13.0.0
+cffi==2.1.1
+pycparser==3.12
 charset-normalizer==3.5.3
 anyio==4.14.2  # las 4.15 y 4.16 piden typing-extensions 4.16 y CI fija 4.15.0
 certifi==2026.11.20

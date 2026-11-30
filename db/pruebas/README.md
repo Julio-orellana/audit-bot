@@ -50,6 +50,7 @@ La base se arma como en Neon: el dueño de las tablas (`audit_app_dueno`) **no e
 | `test_consultas_datos.py` | 002-T6: las tres comprobaciones de `reporte/datos.py` (rol, solo lectura y versión) y la conexión |
 | `test_consultas_registros_tardios.py` | 002 CA-14: ventana de `registros_tardios` y que no cambia las cifras del día |
 | `test_reporte_pdf.py` | 002 CA-1 a CA-5, CA-8, CA-10, CA-12 y CA-14: el PDF diario de punta a punta, con Telegram simulado. Con `GUARDAR_MUESTRAS=1` guarda las 3 muestras de `reporte/muestras/` |
+| `test_catalogo_db.py` | 004 CA-1 a CA-3 y R3: la detección de cambios del catálogo como `reportes_lector`, con Telegram simulado. Confirma sus productos de prueba y los borra al terminar |
 
 El traductor de parámetros y la ventana de registros tardíos, que no necesitan base, se prueban en `reporte/pruebas/test_consultas.py`; los textos, el PDF, Telegram y `generar.py`, en el resto de `reporte/pruebas/`.
 

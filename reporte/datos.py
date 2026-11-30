@@ -39,6 +39,13 @@ TIEMPO_LIMITE = "15s"  # 002 plan §2; el rol lector ya lo tiene, esto lo repite
 INTENTOS = 3  # el cómputo de Neon puede estar dormido
 ESPERA_BASE_S = 2  # 2 s y luego 4 s entre intentos
 
+# El catálogo completo para la detección de cambios (004-a, `reporte/catalogo.py`).
+CONSULTA_PRODUCTOS = (
+    "SELECT producto_id, nombre, nombre_busqueda, categoria, activo, es_derivado,"
+    " producto_base_id, producto_base, factor"
+    " FROM reportes.productos() ORDER BY producto_id"
+)
+
 
 class ErrorDatos(RuntimeError):
     """No se pudo leer la base. El mensaje nunca trae datos de conexión."""
@@ -122,6 +129,14 @@ class Datos:
         if self._con.closed:
             raise ErrorDatos("La conexión ya se cerró.")
         return ejecutar(self._con, nombre, **valores)
+
+    def productos(self) -> list[dict]:
+        """El catálogo completo, activos e inactivos, con las mismas comprobaciones de `abrir()`."""
+        if self._con.closed:
+            raise ErrorDatos("La conexión ya se cerró.")
+        with self._con.cursor(row_factory=dict_row) as cur:
+            cur.execute(CONSULTA_PRODUCTOS)
+            return cur.fetchall()
 
     def una(self, nombre: str, **valores: object) -> dict:
         """Para las consultas que devuelven siempre una fila (resumen, corte...)."""

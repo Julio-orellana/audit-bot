@@ -30,6 +30,11 @@ error (código 1). Un reporte que falla no impide enviar los otros.
 R6 y R7 (repositorio público): el registro solo dice pasos, la fecha, el
 tipo y si salió bien. Nunca el token, la URL de la base, los chats, cifras,
 nombres de productos o de personas, ni texto del PDF.
+
+La detección de cambios del catálogo (004-a) es `reporte/catalogo.py` y corre
+en un paso aparte del flujo, después de este. Usa de aquí el registro y las
+causas seguras; **este módulo no la importa**, para que ninguna falla suya
+llegue al envío del reporte.
 """
 
 from __future__ import annotations

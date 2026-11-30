@@ -6,7 +6,8 @@
  *        El cuerpo se lee con un tope de bytes (`MAX_CUERPO_BYTES`) antes de interpretarlo.
  *     2. Solo chats privados y de la lista blanca (TELEGRAM_CHAT_IDS + TELEGRAM_CHAT_ID_ADMIN) → si no, 200 sin hacer nada.
  *     3. 200 inmediato; el resto corre en ctx.waitUntil (003 plan §2):
- *        duplicado por update_id (KV `upd:<id>`, 24 h) → topes → «escribiendo…» →
+ *        admisión: duplicado por update_id (KV `upd:<id>`, 24 h) y topes del chat, leídos a la
+ *        vez; con el cupo ya cerrado no se escribe nada → «escribiendo…» →
  *        ¿respuesta a una aclaración? (KV `aclaracion:<chat>`, 10 min) → modelo con
  *        herramientas → guarda de cifras → envío (partido si pasa de 4096) → gasto y registro.
  *        Si se acaba el tiempo con resultados en mano (no solo de buscar_productos), se
@@ -22,7 +23,7 @@ import { responderPregunta, type OpcionesPregunta } from "./pregunta";
 import { hashChat, registrar, type Evento, type Registro } from "./registro";
 import { enviarEscribiendo, enviarMensaje, esUpdate, type Mensaje, type Plazo } from "./telegram";
 import { TEXTOS } from "./textos";
-import { contarMensaje, hayPresupuesto, leerTopes } from "./topes";
+import { anotarMensaje, cupoCerrado, hayPresupuesto, leerCupo, leerTopes } from "./topes";
 
 export const RUTA_WEBHOOK = "/telegram";
 export const ENCABEZADO_SECRETO = "X-Telegram-Bot-Api-Secret-Token";
@@ -150,20 +151,34 @@ export async function procesar(
   try {
     chat = await hashChat(chatId, env.TELEGRAM_WEBHOOK_SECRET);
 
+    // Admisión (A2-04 y A2-15). Una sola ida a KV para leer la marca del update y los
+    // contadores del chat; después, y solo si el mensaje se va a contar, una sola ida para
+    // escribir, con la marca del update entre lo primero que se escribe. Antes de esa
+    // escritura no se llama a Telegram ni al modelo.
     const clave = claveDuplicado(updateId);
-    if ((await env.ESTADO.get(clave)) !== null) {
+    const [marca, cupo] = await Promise.all([env.ESTADO.get(clave), leerCupo(env, chat, ahora)]);
+    if (marca !== null) {
       registrar({ evento: "duplicado", chat });
       return;
     }
-    await env.ESTADO.put(clave, "1", { expirationTtl: TTL_DUPLICADO_S });
 
     const topes = leerTopes(env);
     if (topes.configInvalida) registrar({ evento: "error", codigo_error: "config_invalida" });
 
-    const cupo = await contarMensaje(env, chat, ahora, topes);
-    if (!cupo.permitido) {
-      registrar({ evento: cupo.motivo === "dia" ? "tope_mensajes_dia" : "tope_mensajes_minuto", chat });
-      if (cupo.avisar) await responder(env, chatId, cupo.motivo === "dia" ? TEXTOS.topeDia : TEXTOS.topeMinuto, chat, plazo);
+    // Cupo ya cerrado y aviso ya dado: se descarta sin escribir nada, ni la marca del update.
+    const cerrado = cupoCerrado(cupo, topes);
+    if (cerrado !== null) {
+      registrar({ evento: cerrado === "dia" ? "tope_mensajes_dia" : "tope_mensajes_minuto", chat });
+      return;
+    }
+
+    const [, admision] = await Promise.all([
+      env.ESTADO.put(clave, "1", { expirationTtl: TTL_DUPLICADO_S }),
+      anotarMensaje(env, cupo, topes),
+    ]);
+    if (!admision.permitido) {
+      registrar({ evento: admision.motivo === "dia" ? "tope_mensajes_dia" : "tope_mensajes_minuto", chat });
+      await responder(env, chatId, admision.motivo === "dia" ? TEXTOS.topeDia : TEXTOS.topeMinuto, chat, plazo);
       return;
     }
 

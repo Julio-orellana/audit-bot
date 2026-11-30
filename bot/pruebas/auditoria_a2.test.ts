@@ -13,6 +13,7 @@ import leeme from "../README.md";
 import { leerOpciones, opcionesParaGuardar, type Opcion } from "../src/aclaracion";
 import * as guarda from "../src/guarda_cifras";
 import { afirmaUnDato, cifrasConRespaldo, extraerCifras, revisarCifras } from "../src/guarda_cifras";
+import type { Env } from "../src/env";
 import { crearContexto, ejecutarHerramienta, HERRAMIENTAS } from "../src/herramientas";
 import { MAX_CUERPO_BYTES, MAX_PREGUNTA, PLAZO_ENTREGA_MS, procesar } from "../src/index";
 import { textoVisible } from "../src/pregunta";
@@ -20,11 +21,44 @@ import { depurar, FUNCION_DESCONOCIDA, FUNCIONES_INTERNAS, hashChat } from "../s
 import { claveUltima, consultasParaRecordar, guardarUltima, leerUltima } from "../src/seguimiento";
 import { enviarMensaje, esUpdate, TIEMPO_ENVIO_MS } from "../src/telegram";
 import { TEXTOS } from "../src/textos";
+import { claves, momentoGuatemala } from "../src/topes";
 import { DUENO, SECRETO, clavesKv, env, interceptarRed, llamar, periodo, solicitud, update } from "./utiles";
 
 const AHORA = new Date("2026-11-29T18:00:00Z");
 const mensajeDe = (text: string) => ({ message_id: 1, chat: { id: DUENO, type: "private" as const }, text });
 let siguienteUpdate = 900_000;
+
+/**
+ * Un KV en memoria que anota cada operación, para comprobar QUÉ se escribe y EN QUÉ ORDEN.
+ * No tiene latencia de réplica: es el caso más favorable para KV.
+ */
+function kvEnMemoria() {
+  const datos = new Map<string, { valor: string; metadata?: unknown }>();
+  const operaciones: string[] = [];
+  const kv = {
+    async get(clave: string) {
+      operaciones.push(`get ${clave}`);
+      return datos.get(clave)?.valor ?? null;
+    },
+    async put(clave: string, valor: string, opciones?: { metadata?: unknown }) {
+      operaciones.push(`put ${clave}`);
+      datos.set(clave, { valor, metadata: opciones?.metadata });
+    },
+    async delete(clave: string) {
+      operaciones.push(`delete ${clave}`);
+      datos.delete(clave);
+    },
+    async list(opciones: { prefix?: string } = {}) {
+      operaciones.push(`list ${opciones.prefix ?? ""}`);
+      const keys = [...datos].filter(([clave]) => clave.startsWith(opciones.prefix ?? ""))
+        .map(([name, { metadata }]) => ({ name, metadata }));
+      return { keys, list_complete: true, cacheStatus: null };
+    },
+  };
+  const entorno: Env = { ...env, ESTADO: kv as unknown as KVNamespace };
+  const escrituras = () => operaciones.filter((o) => !o.startsWith("get ") && !o.startsWith("list "));
+  return { datos, operaciones, escrituras, entorno };
+}
 
 beforeEach(async () => {
   await reset();
@@ -515,5 +549,62 @@ describe("A2-07 · una opción de aclaración solo se guarda si es ejecutable y 
     ]);
     expect(await guardables([deVentas(1, "ayer"), deVentas(2, "hoy")], encontrados)).toBeNull();
     expect(await guardables([deVentas(1, "mes"), deVentas(2, "mes")], encontrados)).toBeNull(); // «mes» sin decir cuál
+  });
+});
+
+// ------------------------------------------------------------------ A2-15
+
+describe("A2-15 · con el cupo agotado, un mensaje descartado no deja estado", () => {
+  test("cupo del día cerrado y aviso ya dado: ni la marca del update ni contadores", async () => {
+    const { datos, escrituras, entorno } = kvEnMemoria();
+    const chat = await hashChat(DUENO, SECRETO);
+    datos.set(claves.mensajesDia(chat, momentoGuatemala(AHORA).dia), { valor: "41" }); // tope de producción: 40
+    const red = interceptarRed();
+    const antes = datos.size;
+    for (const texto of ["/ayuda", "¿cuánto se vendió ayer?", "hola"]) {
+      await procesar(entorno, siguienteUpdate++, mensajeDe(texto), AHORA);
+    }
+    expect(datos.size).toBe(antes);
+    expect(escrituras()).toEqual([]);
+    expect(red.espia).not.toHaveBeenCalled();
+  });
+
+  test("cupo del minuto cerrado y aviso ya dado: tampoco se escribe", async () => {
+    const { datos, escrituras, entorno } = kvEnMemoria();
+    const chat = await hashChat(DUENO, SECRETO);
+    const { dia, minuto } = momentoGuatemala(AHORA);
+    datos.set(claves.mensajesMinuto(chat, dia, minuto), { valor: "7" }); // tope de producción: 6
+    const red = interceptarRed();
+    await procesar(entorno, siguienteUpdate++, mensajeDe("/ayuda"), AHORA);
+    expect(escrituras()).toEqual([]);
+    expect(red.espia).not.toHaveBeenCalled();
+  });
+
+  test("el mensaje que agota el cupo sí se cuenta y recibe el aviso, una sola vez", async () => {
+    const { datos, escrituras, entorno } = kvEnMemoria();
+    const chat = await hashChat(DUENO, SECRETO);
+    const claveDia = claves.mensajesDia(chat, momentoGuatemala(AHORA).dia);
+    datos.set(claveDia, { valor: "40" });
+    const red = interceptarRed();
+    const primero = siguienteUpdate++;
+    await procesar(entorno, primero, mensajeDe("/ayuda"), AHORA);
+    expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.topeDia]);
+    expect(datos.get(claveDia)?.valor).toBe("41");
+    // Ese sí fue admitido para el aviso: su marca queda y una segunda entrega no avisa otra vez.
+    const escritas = escrituras().length;
+    await procesar(entorno, primero, mensajeDe("/ayuda"), AHORA);
+    await procesar(entorno, siguienteUpdate++, mensajeDe("/ayuda"), AHORA);
+    expect(red.enviados).toHaveLength(1);
+    expect(escrituras()).toHaveLength(escritas);
+  });
+
+  test("lo que un chat puede dejar en KV en un día queda acotado por su tope", async () => {
+    const { datos, entorno } = kvEnMemoria();
+    interceptarRed();
+    const limitado: Env = { ...entorno, LIMITE_MENSAJES_DIA: "3", LIMITE_MENSAJES_MINUTO: "100" };
+    for (let i = 0; i < 50; i++) await procesar(limitado, siguienteUpdate++, mensajeDe("/ayuda"), AHORA);
+    // 3 atendidos + el del aviso: 4 marcas de update y los dos contadores. Los otros 46, nada.
+    expect([...datos.keys()].filter((clave) => clave.startsWith("upd:"))).toHaveLength(4);
+    expect(datos.size).toBe(6);
   });
 });

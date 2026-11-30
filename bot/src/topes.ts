@@ -7,8 +7,9 @@
  *   min:<hash chat>:<AAAA-MM-DD>T<HH:MM>  contador del minuto    TTL 120 s (el mínimo de KV es 60 s)
  *   gasto:<AAAA-MM-DD>                    millonésimas de USD    TTL 3 días
  *
- * KV no tiene incrementos atómicos: dos mensajes simultáneos pueden contar uno solo.
- * A esta escala, en el peor caso el tope se pasa por un mensaje (003 plan §6).
+ * KV no tiene incrementos atómicos: dos mensajes simultáneos del mismo chat pueden contar
+ * uno solo. Es el riesgo residual de la auditoría A2-04, aceptado para el MVP y escrito en
+ * 003 plan §6; la solución con Durable Objects está en tasks.md (sprint 2).
  */
 import type { Env } from "./env";
 
@@ -80,30 +81,66 @@ async function leerEntero(kv: KVNamespace, clave: string): Promise<number> {
 }
 
 export type ResultadoMensajes =
-  | { permitido: true }
+  /** `secuencia`: cuántos mensajes del chat van hoy contando este. Sirve para saber después si llegó otro (A2-08). */
+  | { permitido: true; secuencia: number }
   /** `avisar` es true solo con el primer mensaje que pasa el tope: los siguientes no reciben respuesta. */
   | { permitido: false; motivo: "dia" | "minuto"; avisar: boolean };
 
-/**
- * Cuenta un mensaje del chat y dice si se puede atender.
- * Pasado el tope del día ya no se escribe en KV, para que un chat insistente
- * no gaste las escrituras diarias del plan gratuito.
- */
-export async function contarMensaje(env: Env, chat: string, ahora: Date, topes = leerTopes(env)): Promise<ResultadoMensajes> {
+/** Los contadores del chat tal como estaban al llegar el mensaje. */
+export interface Cupo {
+  claveDia: string;
+  claveMinuto: string;
+  enDia: number;
+  enMinuto: number;
+}
+
+/** Lee los dos contadores del chat a la vez. No escribe nada. */
+export async function leerCupo(env: Env, chat: string, ahora: Date): Promise<Cupo> {
   const { dia, minuto } = momentoGuatemala(ahora);
   const claveDia = claves.mensajesDia(chat, dia);
   const claveMinuto = claves.mensajesMinuto(chat, dia, minuto);
   const [enDia, enMinuto] = await Promise.all([leerEntero(env.ESTADO, claveDia), leerEntero(env.ESTADO, claveMinuto)]);
+  return { claveDia, claveMinuto, enDia, enMinuto };
+}
 
-  if (enDia > topes.mensajesDia) return { permitido: false, motivo: "dia", avisar: false };
-  await env.ESTADO.put(claveDia, String(enDia + 1), { expirationTtl: TTL_DIA_S });
-  if (enDia + 1 > topes.mensajesDia) return { permitido: false, motivo: "dia", avisar: true };
+/**
+ * ¿El cupo ya estaba cerrado y el aviso ya se dio? Entonces el mensaje se descarta SIN
+ * ESCRIBIR NADA en KV (A2-15): ni contadores ni la marca del update. Un chat que insiste
+ * después de agotar su cupo no gasta las escrituras del plan, y el estado que deja un chat
+ * queda acotado por su tope del día y del minuto.
+ */
+export function cupoCerrado(cupo: Cupo, topes: Topes): "dia" | "minuto" | null {
+  if (cupo.enDia > topes.mensajesDia) return "dia";
+  if (cupo.enMinuto > topes.mensajesMinuto) return "minuto";
+  return null;
+}
 
-  if (enMinuto > topes.mensajesMinuto) return { permitido: false, motivo: "minuto", avisar: false };
-  await env.ESTADO.put(claveMinuto, String(enMinuto + 1), { expirationTtl: TTL_MINUTO_S });
-  if (enMinuto + 1 > topes.mensajesMinuto) return { permitido: false, motivo: "minuto", avisar: true };
+/**
+ * Cuenta el mensaje (con el cupo todavía abierto) y dice si se puede atender. Los dos
+ * contadores se escriben a la vez, en una sola ida a KV después de la lectura: es lo más
+ * corta que puede ser la ventana entre leer y escribir sin una operación atómica (A2-04).
+ */
+export async function anotarMensaje(env: Env, cupo: Cupo, topes: Topes): Promise<ResultadoMensajes> {
+  await Promise.all([
+    env.ESTADO.put(cupo.claveDia, String(cupo.enDia + 1), { expirationTtl: TTL_DIA_S }),
+    env.ESTADO.put(cupo.claveMinuto, String(cupo.enMinuto + 1), { expirationTtl: TTL_MINUTO_S }),
+  ]);
+  if (cupo.enDia + 1 > topes.mensajesDia) return { permitido: false, motivo: "dia", avisar: true };
+  if (cupo.enMinuto + 1 > topes.mensajesMinuto) return { permitido: false, motivo: "minuto", avisar: true };
+  return { permitido: true, secuencia: cupo.enDia + 1 };
+}
 
-  return { permitido: true };
+/** Lee, decide y cuenta un mensaje del chat: `leerCupo` → `cupoCerrado` → `anotarMensaje`. */
+export async function contarMensaje(env: Env, chat: string, ahora: Date, topes = leerTopes(env)): Promise<ResultadoMensajes> {
+  const cupo = await leerCupo(env, chat, ahora);
+  const cerrado = cupoCerrado(cupo, topes);
+  if (cerrado !== null) return { permitido: false, motivo: cerrado, avisar: false };
+  return anotarMensaje(env, cupo, topes);
+}
+
+/** Cuántos mensajes del chat van hoy (el mismo número que `secuencia`). */
+export async function mensajesDelDia(env: Env, chat: string, ahora: Date): Promise<number> {
+  return leerEntero(env.ESTADO, claves.mensajesDia(chat, momentoGuatemala(ahora).dia));
 }
 
 /** Gasto acumulado del día de Guatemala, en USD. */

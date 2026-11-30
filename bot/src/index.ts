@@ -3,6 +3,7 @@
  *
  *   POST /telegram
  *     1. Secreto: X-Telegram-Bot-Api-Secret-Token contra TELEGRAM_WEBHOOK_SECRET, en tiempo constante → si no, 401.
+ *        El cuerpo se lee con un tope de bytes (`MAX_CUERPO_BYTES`) antes de interpretarlo.
  *     2. Solo chats privados y de la lista blanca (TELEGRAM_CHAT_IDS + TELEGRAM_CHAT_ID_ADMIN) → si no, 200 sin hacer nada.
  *     3. 200 inmediato; el resto corre en ctx.waitUntil (003 plan §2):
  *        duplicado por update_id (KV `upd:<id>`, 24 h) → topes → «escribiendo…» →
@@ -55,9 +56,53 @@ export function chatsAutorizados(env: Env): Set<string> {
 
 const vacia = (status: number) => new Response(null, { status });
 
+/**
+ * Tope del cuerpo de un update (A2-09). Un mensaje de texto de Telegram tiene como mucho
+ * 4096 caracteres; con todo escapado, sus entidades y un mensaje citado no llega a 128 KB.
+ */
+export const MAX_CUERPO_BYTES = 128 * 1024;
+
+/**
+ * El cuerpo como JSON, o `undefined` si no se puede usar. El tamaño se limita ANTES de
+ * interpretar nada: si el encabezado declara más del tope, el cuerpo ni se lee; y al
+ * leerlo se cuentan los bytes de verdad, por si el encabezado falta o miente.
+ */
+export async function leerCuerpo(request: Request): Promise<unknown> {
+  const declarado = request.headers.get("content-length");
+  if (declarado !== null && !(/^\d{1,9}$/.test(declarado) && Number(declarado) <= MAX_CUERPO_BYTES)) return undefined;
+  if (request.body === null) return undefined;
+  const lector = request.body.getReader();
+  const trozos: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await lector.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_CUERPO_BYTES) {
+        await lector.cancel().catch(() => undefined);
+        return undefined;
+      }
+      trozos.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let lugar = 0;
+    for (const trozo of trozos) {
+      bytes.set(trozo, lugar);
+      lugar += trozo.byteLength;
+    }
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes)) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
 async function registrarChat(evento: Evento, chatId: number, env: Env): Promise<void> {
   registrar({ evento, chat: await hashChat(chatId, env.TELEGRAM_WEBHOOK_SECRET) });
 }
+
+/** Largo máximo de una pregunta que se le pasa al modelo, en caracteres. */
+export const MAX_PREGUNTA = 1000;
 
 const COMANDO = /^\/(start|ayuda|help)(?:@\w+)?(?:\s|$)/i;
 
@@ -67,6 +112,8 @@ function respuestaFija(mensaje: Mensaje): { funcion: string; texto: string } | n
   const comando = COMANDO.exec(mensaje.text.trim())?.[1]?.toLowerCase();
   if (comando === "start") return { funcion: "start", texto: TEXTOS.saludo };
   if (comando) return { funcion: "ayuda", texto: TEXTOS.ayuda };
+  // Una pregunta de verdad es corta: lo demás no se le entrega al modelo (A2-09).
+  if (mensaje.text.length > MAX_PREGUNTA) return { funcion: "muy_largo", texto: TEXTOS.muyLargo };
   return null;
 }
 
@@ -154,13 +201,7 @@ export default {
 
     // Con el secreto correcto el cuerpo viene de Telegram; si algo no se entiende se
     // contesta 200 igual, para que Telegram no lo reintente sin fin.
-    let cuerpo: unknown;
-    try {
-      cuerpo = await request.json();
-    } catch {
-      registrar({ evento: "update_invalido" });
-      return vacia(200);
-    }
+    const cuerpo = await leerCuerpo(request);
     if (!esUpdate(cuerpo)) {
       registrar({ evento: "update_invalido" });
       return vacia(200);

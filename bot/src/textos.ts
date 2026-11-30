@@ -18,6 +18,8 @@ export const TEXTOS = {
     "Por ejemplo: «¿cuántos Gallos se vendieron esta semana?» o «¿qué se está acabando?». " +
     "Solo consulto: para registrar o corregir algo, use Audit App. El reporte llega cada mañana a las 7:00.",
   soloTexto: "Por ahora solo entiendo mensajes de texto",
+  /** El mensaje pasa del largo de una pregunta: no se le entrega al modelo. */
+  muyLargo: "Ese mensaje es muy largo. Escríbame la pregunta en pocas palabras, por ejemplo: «¿cuánto se vendió ayer?».",
   topeDia: "Por hoy ya no puedo contestar más preguntas. Mañana a las 7:00 llega el reporte de siempre",
   topeMinuto: "Recibí muchos mensajes seguidos. Espere un minuto y vuelva a preguntar.",
   falla: "No pude consultar los datos en este momento. Intente en unos minutos",

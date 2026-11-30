@@ -10,8 +10,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import gitignore from "../../.gitignore?raw";
 import paquete from "../package.json";
 import leeme from "../README.md";
+import { MAX_CUERPO_BYTES, MAX_PREGUNTA } from "../src/index";
 import { esUpdate } from "../src/telegram";
-import { DUENO } from "./utiles";
+import { TEXTOS } from "../src/textos";
+import { DUENO, clavesKv, interceptarRed, llamar, solicitud, update } from "./utiles";
 
 beforeEach(async () => {
   await reset();
@@ -64,5 +66,61 @@ describe("A2-14 · el validador de un update exige el mensaje completo", () => {
     ["texto más largo de lo que deja Telegram", { ...mensaje, text: "a".repeat(4097) }],
   ])("%s → no es un update válido", (_caso, message) => {
     expect(esUpdate({ update_id: 1, message })).toBe(false);
+  });
+});
+
+// ------------------------------------------------------------------ A2-09
+
+describe("A2-09 · el cuerpo se limita antes de interpretarlo", () => {
+  test("un tamaño declarado excesivo se descarta sin leer el cuerpo", async () => {
+    const red = interceptarRed();
+    const req = solicitud(update());
+    req.headers.set("content-length", "100000000");
+    const json = vi.spyOn(req, "json");
+    const respuesta = await llamar(req);
+    expect(respuesta.status).toBe(200);
+    expect(json).not.toHaveBeenCalled();
+    expect(req.bodyUsed).toBe(false);
+    expect(red.espia).not.toHaveBeenCalled();
+    expect(await clavesKv()).toEqual([]);
+  });
+
+  test.each(["-1", "1e3", "muchos", ""])("un tamaño declarado ilegible (%j) también se descarta", async (declarado) => {
+    const red = interceptarRed();
+    const req = solicitud(update());
+    req.headers.set("content-length", declarado);
+    expect((await llamar(req)).status).toBe(200);
+    expect(red.espia).not.toHaveBeenCalled();
+  });
+
+  test("sin el encabezado se cuentan los bytes reales: un cuerpo que pasa del tope no se interpreta", async () => {
+    const red = interceptarRed();
+    const enorme = JSON.stringify({ ...update(), relleno: "x".repeat(MAX_CUERPO_BYTES) });
+    const flujo = new ReadableStream<Uint8Array>({
+      start(control) {
+        control.enqueue(new TextEncoder().encode(enorme));
+        control.close();
+      },
+    });
+    const base = solicitud(update());
+    const req = new Request(base.url, { method: "POST", headers: base.headers, body: flujo, duplex: "half" } as RequestInit);
+    expect(req.headers.get("content-length")).toBeNull();
+    expect((await llamar(req)).status).toBe(200);
+    expect(red.espia).not.toHaveBeenCalled();
+    expect(await clavesKv()).toEqual([]);
+  });
+
+  test("un cuerpo normal por debajo del tope se atiende", async () => {
+    const red = interceptarRed();
+    await llamar(solicitud(update({ texto: "/ayuda" })));
+    expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.ayuda]);
+  });
+
+  test("una «pregunta» más larga que una pregunta no se le entrega al modelo", async () => {
+    const red = interceptarRed();
+    await llamar(solicitud(update({ texto: "¿cuánto se vendió ayer? ".repeat(60) })));
+    expect("¿cuánto se vendió ayer? ".repeat(60).length).toBeGreaterThan(MAX_PREGUNTA);
+    expect(red.peticiones).toEqual([]);
+    expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.muyLargo]);
   });
 });

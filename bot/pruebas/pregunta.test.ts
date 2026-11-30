@@ -564,6 +564,17 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     expect(JSON.parse((await env.ESTADO.get(claveUltima(chat)))!).consultas).toEqual([{ funcion: "ventas", parametros: OPCION_VENTAS.parametros }]);
   });
 
+  test("un bloque de opciones junto a una respuesta con datos no la convierte en pregunta", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    const { textos, registros } = await preguntar("¿cuántos gallos se vendieron ayer?", [
+      { llamadas: [BUSCAR_GALLO] }, { llamadas: [VENTAS_GALLO] },
+      { texto: `${RESPUESTA_VENTAS}\n<opciones>${JSON.stringify(OPCIONES)}</opciones>` },
+    ], { entorno });
+    expect(textos).toEqual([RESPUESTA_VENTAS]);
+    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(registros.map((r) => r.evento)).toEqual(["herramienta", "herramienta", "aclaracion_invalida", "mensaje"]);
+  });
+
   test("aclaración: «los dos» ejecuta las dos opciones", async () => {
     const chat = await hashChat(DUENO, SECRETO);
     await guardarAclaracion(env, chat, OPCIONES, AHORA);

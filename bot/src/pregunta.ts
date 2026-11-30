@@ -289,6 +289,11 @@ export async function responderPregunta(
 
   await recordar();
 
+  // Si el modelo ya consultó datos (algo más que buscar productos), su texto es una
+  // respuesta y no una pregunta: el bloque se ignora y la respuesta sigue su camino.
+  const hayDatos = conversacion.ejecuciones.some((e) => e.nombre !== "buscar_productos" && codigoDeError(e.resultado) === undefined);
+  if (aclaracion && hayDatos) aclaracion = null;
+
   // ---- Aclaración con opciones válidas: la pregunta la escribe el SERVIDOR con las mismas
   // opciones que se van a guardar (A2-07 y A2-16). Del texto del modelo no sale nada.
   if (aclaracion) {

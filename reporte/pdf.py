@@ -4,18 +4,18 @@ A4 vertical, márgenes de 40 pt y **siempre 4 páginas**: Resumen, Ventas,
 Inventario y pérdidas, Para revisar. El estilo sale de la plantilla de Canva
 que eligió Julio (azul marino, verde menta, Montserrat, tarjetas con barra
 de color, líneas onduladas), pero nada se copia de ella: las líneas
-onduladas, la dona y el gráfico se dibujan aquí.
+onduladas y las gráficas de barras se dibujan aquí.
 
 El texto llega ya escrito en un `textos.Contenido`. **Aquí no se calcula
 ninguna cifra del negocio (R1):** solo se miden textos y se ubican cosas.
-Las únicas cuentas son de geometría (el ángulo de cada porción de la dona,
-la escala del gráfico).
+Las únicas cuentas son de geometría: el largo de cada barra, en proporción
+a la más larga. Los montos que se escriben junto a las barras llegan hechos.
 
 Antes de dibujar se mide: cada página se recorre sin pintar con un
 `_Lienzo` sin canvas, que anota la caja de todo lo que se dibujaría. Lo que
 puede crecer se ajusta a lo que cabe (plan §3):
 
-* página 1: el gráfico toma el alto que queda; si ni así cabe, «Lo más
+* página 1: el gráfico de barras toma el alto que queda; si ni así cabe, «Lo más
   importante» muestra menos frases (todas siguen en la página 4);
 * página 3: las pérdidas que quepan, con «Y N más: …»;
 * página 4: hasta 25 frases de «Para revisar», las que quepan, con «Y N más: …».
@@ -38,7 +38,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
-from reporte.textos import MENOS, Contenido, Fila, dinero, resto
+from reporte.textos import BAJA, MENOS, SUBE, Contenido, Fila, resto
 
 W, H = A4  # 595.28 × 841.89 pt
 M = 40  # margen en los cuatro lados (CA-2)
@@ -56,9 +56,8 @@ ROJO_SUAVE = HexColor("#FBEAE8")
 TENUE = HexColor("#585A8C")  # texto secundario, azul marino apagado
 REJILLA = HexColor("#D9DAEC")
 AMBAR = HexColor("#B7791F")  # solo el sello de «MUESTRA»
-PORCIONES = (MENTA, AZUL, NAVY, HexColor("#8FF9DC"), HexColor("#9CC8DF"), HexColor("#8B8CC0"),
-             HexColor("#C5C6E3"), HexColor("#CDEFE5"))
-GRIS_PORCION = HexColor("#BDBDC6")  # las categorías que no caben en la leyenda
+NAVY_SUAVE = HexColor("#8B8CC0")  # las barras de los días que no se resaltan
+VERDE = HexColor("#0E8A5F")  # ▲ cuando subió (el menta no se lee como texto sobre blanco)
 
 # Fuentes: Montserrat (OFL), en reporte/fuentes/ con su licencia.
 FUENTES = Path(__file__).resolve().parent / "fuentes"
@@ -71,7 +70,7 @@ MAX_MAS_VENDIDO = 10  # spec §3, página 2
 MAX_MENOS_VENDIDO = 5
 MAX_SE_ACABA = 10  # página 3
 MAX_REVISAR = 25  # página 4
-MAX_CATEGORIAS = 8  # filas de la leyenda, una por color (todas van en la dona)
+MAX_CATEGORIAS = 8  # barras de «Ventas por categoría»; las demás, en «Y N más»
 MAX_IMPORTANTE = 3
 ALTO_MINIMO_GRAFICO = 110
 ELIPSIS = "…"
@@ -462,6 +461,24 @@ def _franja_sin_ventas(l: _Lienzo, k: Contenido, y: float) -> float:
     return y - alto - 14
 
 
+# ▲ y ▼ de Montserrat miden 0.43 em de alto: al tamaño del texto casi no se ven.
+TAMANO_FLECHA = 14
+HOLGURA_FLECHA = 3  # lo que la flecha grande ocupa de más al partir la línea
+
+
+def _linea_con_flecha(l: _Lienzo, x: float, y: float, linea: str, size: float, font: str) -> None:
+    """Una línea en azul marino; la flecha, si la hay, más grande y en verde (▲) o en rojo (▼)."""
+    for flecha, color in ((SUBE, VERDE), (BAJA, ROJO)):
+        antes, hay, despues = linea.partition(flecha)
+        if hay:
+            l.texto(x, y, antes, size, font, NAVY)
+            x += _ancho(antes, font, size)
+            l.texto(x, y, flecha, TAMANO_FLECHA, font, color)
+            l.texto(x + _ancho(flecha, font, TAMANO_FLECHA), y, despues, size, font, NAVY)
+            return
+    l.texto(x, y, linea, size, font, NAVY)
+
+
 def _tarjetas(l: _Lienzo, k: Contenido, y: float) -> float:
     hueco = 14
     cw = (ANCHO - 2 * hueco) / 3
@@ -478,8 +495,11 @@ def _tarjetas(l: _Lienzo, k: Contenido, y: float) -> float:
         l.rect(x, y - 92, cw, 62, GRIS_CLARO)
         size = _tamano_que_cabe(t.valor, NORMAL, 25, cw - 20, 14)
         l.texto(x + cw / 2, y - 68, t.valor, size, NORMAL, ROJO if t.rojo else NAVY, "center")
-        # Línea de apoyo.
-        yy = l.parrafo(x, y - 106, t.nota, cw, 9.5, SEMI, NAVY, leading=12)
+        # Línea de apoyo, con ▲ verde o ▼ roja si la comparación la trae.
+        yy = y - 106
+        for linea in _lineas(t.nota, cw - HOLGURA_FLECHA, 9.5, SEMI):
+            _linea_con_flecha(l, x, yy, linea, 9.5, SEMI)
+            yy -= 12
         bajo = min(bajo, yy + 12 - 9.5 * 0.25)
     return bajo - 16
 
@@ -507,70 +527,97 @@ def _cuenta(l: _Lienzo, k: Contenido, y: float) -> float:
     return l.parrafo(M, y, k.gastos, ANCHO, 9, NORMAL, TENUE) - 4
 
 
-def _escala(valores: list[float]) -> tuple[float, float, float]:
-    """Mínimo, máximo y paso «redondos» del eje del gráfico (geometría, no cifras del negocio)."""
-    bajo, alto = min(0.0, *valores), max(0.0, *valores)
-    if alto - bajo <= 0:
-        return 0.0, 100.0, 25.0
-    crudo = (alto - bajo) / 4
-    magnitud = 10 ** math.floor(math.log10(crudo))
-    paso = next(m * magnitud for m in (1, 2, 2.5, 5, 10) if m * magnitud >= crudo)
-    return math.floor(bajo / paso) * paso, math.ceil(alto / paso) * paso, paso
+def _proporcion(valor: Decimal, maximo: Decimal) -> float:
+    """Qué parte del largo total le toca a una barra (geometría, no una cifra del negocio)."""
+    return float(valor) / float(maximo) if maximo > 0 and valor > 0 else 0.0
 
 
-def _etiqueta_eje(valor: float) -> str:
-    return dinero(Decimal(str(round(valor, 2))))
+BARRA_MINIMA = 2.0  # un día o una categoría en Q0 se ve igual, como una raya
+
+
+def _encabezado_grafico(l: _Lienzo, x: float, y: float, ancho: float, titulo: str) -> float:
+    l.rect(x, y - 26, ancho, 26, MENTA)
+    l.texto(x + 12, y - 17, titulo, 10.5, NORMAL, NAVY)
+    return y - 26
+
+
+def _barras_dias(l: _Lienzo, k: Contenido, arriba: float, abajo: float) -> None:
+    """Diario y semanal: una barra horizontal por día, sin ejes, cuadrícula ni leyenda.
+
+    El día a la izquierda («Mié 18») y lo que vendió al final de la barra. El
+    día del reporte (diario) o el mejor día (semanal) va en menta.
+    """
+    puntos = k.grafico
+    alto_fila = min((arriba - abajo - 8) / len(puntos), 24)
+    grueso = min(alto_fila * 0.62, 14)
+    x_barra = M + max(_ancho(p.etiqueta, SEMI, 9.5) for p in puntos) + 10
+    ancho_monto = max(_ancho(p.monto, SEMI, 9.5) for p in puntos) + 8
+    largo_total = W - M - ancho_monto - x_barra
+    maximo = max(p.vendio for p in puntos)
+    y = arriba - 8
+    for p in puntos:
+        centro = y - alto_fila / 2
+        fuente = SEMI if p.resaltado else NORMAL
+        l.texto(M, centro - 3.2, p.etiqueta, 9.5, fuente, NAVY)
+        largo = max(BARRA_MINIMA, largo_total * _proporcion(p.vendio, maximo))
+        l.rect(x_barra, centro - grueso / 2, largo, grueso, MENTA if p.resaltado else NAVY_SUAVE, radio=2)
+        l.texto(x_barra + largo + 6, centro - 3.2, p.monto, 9.5, SEMI, NAVY)
+        y -= alto_fila
+
+
+def _columnas_mes(l: _Lienzo, k: Contenido, arriba: float, abajo: float) -> None:
+    """Mensual: una columna por día, sin números encima, salvo el mejor y el peor día.
+
+    Esos dos llevan su monto y su fecha en una franja de arriba, con una
+    raya fina hasta su columna. Abajo, solo los días 1, 8, 15, 22 y 29.
+    """
+    puntos = k.grafico
+    franja = 26  # dos líneas de 9 pt
+    y_base, y_techo = abajo + 14, arriba - 8 - franja
+    paso = ANCHO / len(puntos)
+    grueso = paso * 0.66
+    maximo = max(p.vendio for p in puntos)
+
+    def centro(i: int) -> float:
+        return M + paso * (i + 0.5)
+
+    for i, p in enumerate(puntos):
+        alto = max(1.5, (y_techo - y_base) * _proporcion(p.vendio, maximo))
+        l.rect(centro(i) - grueso / 2, y_base, grueso, alto, MENTA if p.resaltado else NAVY_SUAVE)
+        if p.etiqueta:
+            l.texto(centro(i), abajo + 2.5, p.etiqueta, 9, NORMAL, NAVY, "center")
+
+    marcados = [(i, p) for i, p in enumerate(puntos) if p.nota]
+    anchos = [max(_ancho(p.monto, SEMI, 9), _ancho(p.nota, NORMAL, 9)) for _, p in marcados]
+    xs = [min(max(centro(i), M + a / 2), W - M - a / 2) for (i, _), a in zip(marcados, anchos)]
+    if len(xs) == 2:  # si quedan encimados, se separan
+        (xa, xb), (aa, ab) = sorted(zip(xs, anchos))
+        falta = (aa + ab) / 2 + 8 - (xb - xa)
+        if falta > 0:
+            xa, xb = xa - falta / 2, xb + falta / 2
+            if xa - aa / 2 < M:
+                xa, xb = M + aa / 2, xb + (M + aa / 2 - xa)
+            if xb + ab / 2 > W - M:
+                xa, xb = xa - (xb + ab / 2 - (W - M)), W - M - ab / 2
+        orden = sorted(range(2), key=lambda n: xs[n])
+        xs[orden[0]], xs[orden[1]] = xa, xb
+    for ((i, p), x) in zip(marcados, xs):
+        l.texto(x, arriba - 8 - 9, p.monto, 9, SEMI, NAVY, "center")
+        l.texto(x, arriba - 8 - 20, p.nota, 9, NORMAL, TENUE, "center")
+        tope = y_base + max(1.5, (y_techo - y_base) * _proporcion(p.vendio, maximo))
+        if y_techo + 1 - tope > 2:
+            l.raya(centro(i), y_techo + 1, centro(i), tope + 2, TENUE, 0.5)
 
 
 def _grafico(l: _Lienzo, k: Contenido, arriba: float, abajo: float) -> None:
-    """Gráfico de línea de `resumen_por_dia`: lo que vendió y la ganancia de cada día."""
-    # Encabezado menta con la leyenda.
-    l.rect(M, arriba - 26, ANCHO, 26, MENTA)
-    l.texto(M + 12, arriba - 17, k.grafico_titulo, 10.5, NORMAL, NAVY)
-    x = W - M - 12
-    for nombre, color in (("Ganancia", AZUL), ("Vendió", NAVY)):
-        ancho = _ancho(nombre, SEMI, 9)
-        l.texto(x, arriba - 17, nombre, 9, SEMI, NAVY, "right")
-        l.raya(x - ancho - 22, arriba - 14, x - ancho - 6, arriba - 14, color, 2)
-        x -= ancho + 34
-    puntos = k.grafico
-    if not puntos:
+    """Lo que vendió cada día (`resumen_por_dia`): barras en el diario y el semanal, columnas en el mensual."""
+    arriba = _encabezado_grafico(l, M, arriba, ANCHO, k.grafico_titulo)
+    if not k.grafico:
         return
-    valores = [float(p.vendio) for p in puntos] + [float(p.ganancia) for p in puntos]
-    minimo, maximo, paso = _escala(valores)
-    marcas = [minimo + i * paso for i in range(int(round((maximo - minimo) / paso)) + 1)]
-    ancho_eje = max(_ancho(_etiqueta_eje(v), NORMAL, 9) for v in marcas) + 8
-    x0, x1 = M + ancho_eje, W - M - 4
-    y_alto, y_bajo = arriba - 26 - 16, abajo + 16  # deja lugar a los días abajo
-
-    def y_de(v: float) -> float:
-        return y_bajo + (v - minimo) / (maximo - minimo) * (y_alto - y_bajo)
-
-    paso_x = (x1 - x0) / len(puntos)
-
-    def x_de(i: int) -> float:
-        return x0 + paso_x * (i + 0.5)
-
-    for i, p in enumerate(puntos):  # el día del reporte, resaltado en menta
-        if p.resaltado:
-            l.rect(x_de(i) - paso_x * 0.32, y_bajo, paso_x * 0.64, y_alto - y_bajo + 4, MENTA, radio=3)
-    for v in marcas:
-        l.raya(x0, y_de(v), x1, y_de(v), NAVY if v == 0 else REJILLA, 0.9 if v == 0 else 0.6)
-        l.texto(x0 - 6, y_de(v) - 3, _etiqueta_eje(v), 9, NORMAL, TENUE, "right")
-    for i, p in enumerate(puntos):
-        fuente = SEMI if p.resaltado else NORMAL
-        l.texto(x_de(i), abajo + 2.5, p.etiqueta, 9, fuente, NAVY, "center")
-    lado = 5 if len(puntos) <= 10 else 3.6
-    for serie, color in (("ganancia", AZUL), ("vendio", NAVY)):
-        coordenadas = [(x_de(i), y_de(float(getattr(p, serie)))) for i, p in enumerate(puntos)]
-        for (xa, ya), (xb, yb) in zip(coordenadas, coordenadas[1:]):
-            l.raya(xa, ya, xb, yb, color, 1.6)
-        for (xp, yp), p in zip(coordenadas, puntos):
-            if serie == "vendio":
-                grande = lado + 2 if p.resaltado else lado
-                l.rect(xp - grande / 2, yp - grande / 2, grande, grande, NAVY)
-            else:
-                l.circulo(xp, yp, lado / 2.2, AZUL)
+    if k.tipo == "mensual":
+        _columnas_mes(l, k, arriba, abajo)
+    else:
+        _barras_dias(l, k, arriba, abajo)
 
 
 def _contenido_importante(k: Contenido, n: int) -> list[tuple[str, str]]:
@@ -631,50 +678,39 @@ def _pagina_resumen(l: _Lienzo, k: Contenido, d: Disposicion) -> None:
 COLUMNAS_VENTAS = [Columna("Producto", None), Columna("Cantidad", 78, "right", 1), Columna("Vendió", 96, "right", 1)]
 
 
-def _color_porcion(i: int) -> Color:
-    return PORCIONES[i] if i < len(PORCIONES) else GRIS_PORCION
+def _categorias(l: _Lienzo, k: Contenido, x: float, y: float, ancho: float) -> float:
+    """Recuadro «Ventas por categoría»: barras de mayor a menor con el monto de la consulta (R1).
 
-
-def _dona(l: _Lienzo, k: Contenido, x: float, y: float, ancho: float) -> float:
-    """Recuadro «Ventas por categoría»: encabezado menta, dona y montos de la consulta (R1)."""
+    Sin porcentajes. Cada categoría lleva su nombre arriba y su barra con el
+    monto al final.
+    """
     l.rect(x, y - 28, ancho, 28, MENTA)
     l.texto(x + ancho / 2, y - 18, "Ventas por categoría", 10.5, NORMAL, NAVY, "center")
     porciones = k.categorias
-    total = float(k.categorias_total)
-    if not porciones or total <= 0:
+    if not porciones or porciones[0].valor <= 0:
         alto = 28 + 50
         l.rect(x, y - alto, ancho, alto - 28, GRIS_CLARO)
         l.parrafo(x + 12, y - 52, k.categorias_vacio, ancho - 24, 9.5, NORMAL, TENUE)
         return y - alto
     visibles = porciones[:MAX_CATEGORIAS]
-    radio = 54
-    alto = 28 + 16 + 2 * radio + 18 + len(visibles) * 14.5 + (14.5 if len(porciones) > len(visibles) else 0) + 8
+    mas = resto(len(porciones), len(visibles))
+    lineas_mas = _lineas(mas, ancho - 28, 9) if mas else []
+    alto_fila = 29
+    alto = 28 + 12 + len(visibles) * alto_fila + len(lineas_mas) * 12 + 6
     l.rect(x, y - alto, ancho, alto - 28, GRIS_CLARO)
-    cx, cy = x + ancho / 2, y - 28 - 16 - radio
-    l.caja.incluir(cx - radio, cy - radio, cx + radio, cy + radio)
-    if l.c is not None:
-        inicio = 90.0
-        for i, p in enumerate(porciones):
-            extension = -360 * float(p.valor) / total  # en el sentido del reloj, desde arriba
-            l.c.setFillColor(_color_porcion(i))
-            l.c.setStrokeColor(GRIS_CLARO)
-            l.c.setLineWidth(1.2)
-            if len(porciones) == 1:
-                l.c.circle(cx, cy, radio, stroke=0, fill=1)
-            else:
-                l.c.wedge(cx - radio, cy - radio, cx + radio, cy + radio, inicio, extension, stroke=1, fill=1)
-            inicio += extension
-    l.circulo(cx, cy, radio * 0.56, GRIS_CLARO)
-    yy = cy - radio - 22
-    for i, p in enumerate(visibles):
-        l.rect(x + 14, yy, 8, 8, _color_porcion(i))
-        ancho_monto = _ancho(p.monto, SEMI, 9)
-        l.texto(x + 28, yy, _cortar(p.categoria, ancho - 52 - ancho_monto, 9), 9, NORMAL, NAVY)
-        l.texto(x + ancho - 14, yy, p.monto, 9, SEMI, NAVY, "right")
-        yy -= 14.5
-    if len(porciones) > len(visibles):
-        l.rect(x + 14, yy, 8, 8, GRIS_PORCION)
-        l.texto(x + 28, yy, f"Y {len(porciones) - len(visibles)} más, en gris en la dona.", 9, NORMAL, TENUE)
+    ancho_monto = max(_ancho(p.monto, SEMI, 9) for p in visibles) + 6
+    largo_total = ancho - 28 - ancho_monto
+    maximo = porciones[0].valor  # vienen de mayor a menor
+    yy = y - 28 - 12
+    for p in visibles:
+        l.texto(x + 14, yy - 9, _cortar(p.categoria, ancho - 28, 9), 9, NORMAL, NAVY)
+        largo = max(BARRA_MINIMA, largo_total * _proporcion(p.valor, maximo))
+        l.rect(x + 14, yy - 23, largo, 9, AZUL, radio=2)
+        l.texto(x + 14 + largo + 6, yy - 21.5, p.monto, 9, SEMI, NAVY)
+        yy -= alto_fila
+    for linea in lineas_mas:
+        l.texto(x + 14, yy - 9, linea, 9, NORMAL, TENUE)
+        yy -= 12
     return y - alto
 
 
@@ -683,12 +719,12 @@ def _pagina_ventas(l: _Lienzo, k: Contenido, _d: Disposicion) -> None:
     y = _titulo_seccion(l, y, "Ventas")
     y = _subtitulo(l, y, "Lo que más se vendió") - 8
     y = _tabla(l, M, y, ANCHO, COLUMNAS_VENTAS, k.mas_vendido[:MAX_MAS_VENDIDO], k.mas_vendido_vacio) - 26
-    ancho_dona = 212
-    ancho_tabla = ANCHO - ancho_dona - 20
+    ancho_cajon = 212
+    ancho_tabla = ANCHO - ancho_cajon - 20
     yy = _subtitulo(l, y, "Lo que menos se vendió") - 8
     columnas = [Columna("Producto", None), Columna("Cantidad", 70, "right", 1), Columna("Vendió", 78, "right", 1)]
     _tabla(l, M, yy, ancho_tabla, columnas, k.menos_vendido[:MAX_MENOS_VENDIDO], k.menos_vendido_vacio)
-    _dona(l, k, W - M - ancho_dona, y + 12, ancho_dona)
+    _categorias(l, k, W - M - ancho_cajon, y + 12, ancho_cajon)
     _pie(l, k)
 
 

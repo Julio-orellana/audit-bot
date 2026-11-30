@@ -23,7 +23,7 @@ Cada mañana, cada dueño recibe en su chat privado de Telegram un PDF de **4 p�
 
 **Estilo** (tomado de la plantilla de Canva, sin copiar sus recursos gráficos):
 
-- Colores: azul marino `#16177B` (títulos, cifras y encabezados de tabla); verde menta `#00F4B2` (barras de las tarjetas, encabezados de gráfico y día resaltado); azul `#2D8BBA` (segundo color de los gráficos); gris `#EDEDED` y `#F4F4F4` (fondos de tarjetas y recuadros); rojo `#C0392B` (pérdidas y ganancia negativa).
+- Colores: azul marino `#16177B` (títulos, cifras y encabezados de tabla); verde menta `#00F4B2` (barras de las tarjetas, encabezados de gráfico y día resaltado); azul marino suave `#8B8CC0` (las barras de los días que no se resaltan); azul `#2D8BBA` (barras de las categorías); verde oscuro `#0E8A5F` (solo la flecha ▲, porque el menta no se lee como texto); gris `#EDEDED` y `#F4F4F4` (fondos de tarjetas y recuadros); rojo `#C0392B` (pérdidas y ganancia negativa).
 - Tipografía Montserrat (licencia OFL, en `reporte/fuentes/` con su licencia): Light en mayúsculas para los títulos grandes; Regular y SemiBold para lo demás. Se incrusta solo el subconjunto de letras usadas. Ningún texto mide menos de 9 pt.
 - **En cada página:** encabezado con la marca «AY LUPITA» en texto, líneas onduladas en la esquina de arriba a la derecha, por encima de la línea fina del título y sin cruzar el título grande (dibujadas por código; son el único adorno que llega al borde de la hoja) y «Página N de 4»; de la página 2 en adelante, también el nombre del reporte y su período. Pie con «Datos registrados en el sistema hasta las 2:15 a. m. del jueves 19 de noviembre», tomado de `reportes.corte_datos`.
 
@@ -32,17 +32,20 @@ Cada mañana, cada dueño recibe en su chat privado de Telegram un PDF de **4 p�
 1. Título en mayúsculas finas con una línea fina debajo: «REPORTE DEL DÍA» (diario), «REPORTE DE LA SEMANA» o «REPORTE DEL MES». Debajo, el período: «Miércoles 18 de noviembre de 2026», «Del lunes 16 al domingo 22 de noviembre de 2026» o «Noviembre de 2026».
 2. **Día sin ventas:** «No hay ventas registradas para el martes 17. Si el bar abrió, puede que las ventas no hayan llegado al sistema», en una franja roja suave (en los resúmenes, «para la semana del…» o «para noviembre»). El PDF se envía igual.
 3. **Tres tarjetas** como las de la plantilla (barra menta con el título, cifra grande sobre gris):
-   - «Vendió en total». Debajo: los productos vendidos y la comparación con el período anterior («17 productos · Q900 más que el miércoles pasado (+12%)»; «…que la semana anterior»; «…que en octubre»). Si el período anterior vendió Q0: «El miércoles pasado no hubo ventas registradas» (revisión del 29/11/2026).
+   - «Vendió en total». Debajo: los productos vendidos y la comparación con el período anterior («17 productos · Q900 más que el miércoles pasado (+12%)»; «…que la semana anterior»; «…que en octubre»). Si el período anterior vendió Q0: «El miércoles pasado no hubo ventas registradas» (revisión del 29/11/2026). Antes del monto va una flecha ▲ verde si vendió más o ▼ roja si vendió menos (revisión de Julio del 29/11/2026). Sin flecha si vendió igual o si el período anterior no tuvo ventas. La flecha sale del signo de `vendio_dif` de la consulta; Python no resta nada.
    - «Ganancia del día» (de la semana, del mes). Debajo: «ya restado lo perdido». Si es negativa, la cifra va en rojo con el signo menos.
    - «Pérdida del día» (de la semana, del mes), en rojo si no es cero. Debajo: «producto quebrado o faltante».
 4. **Franja «Así se calculó la ganancia»:** lo que vendió − lo que le costó − lo que se perdió = ganancia, en una sola línea. Abajo, siempre: «No incluye sueldos, alquiler, luz ni otros gastos del negocio».
-5. **Gráfico de línea** con `resumen_por_dia` (lo que vendió y la ganancia de cada día; encabezado menta): el diario muestra los últimos 7 días con el día del reporte resaltado en menta; el semanal, sus 7 días; el mensual, todos los días del mes.
+5. **Gráfico de lo que vendió cada día** con `resumen_por_dia` y encabezado menta. Solo «vendió»: la ganancia ya está en la tarjeta y en la cuenta. Rediseño del 29/11/2026: la línea con dos series no se entendía de un vistazo.
+   - **Diario y semanal:** una barra horizontal por día. El día a la izquierda («Mié 18») y lo que vendió escrito al final de la barra. Sin ejes, sin cuadrícula y sin leyenda. El día del reporte (diario) o el mejor día (semanal) en menta; los demás en azul marino suave. Un día en Q0 lleva una barra mínima y «Q0». El diario muestra los últimos 7 días; el semanal, sus 7 días.
+   - **Mensual:** una columna por día del mes, sin número sobre cada una. Solo el mejor y el peor día llevan encima su monto y su fecha («Q1,476 / Mié 18»), con una raya fina hasta su columna si no la tocan; el mejor día va en menta. Abajo, solo los días 1, 8, 15, 22 y 29.
+   - El largo de cada barra es proporcional a la del día que más vendió: es geometría, no una cifra (R1).
 6. **Recuadro gris «Lo más importante»:** las 3 primeras frases de «Para revisar» y «Vea los N en la página 4» si hay más de 3; si no hay nada, «Nada pendiente de revisar». En el semanal y el mensual, además, el mejor y el peor día (por lo que se vendió; el peor, entre los días con ventas) y cuántos días no tuvieron ventas registradas.
 
 **Página 2 · Ventas**
 
 1. Tabla **«Lo que más se vendió»**: hasta 10 productos, tal como se vendieron (un cubetazo es un cubetazo), con encabezado azul marino: Producto · Cantidad · Vendió.
-2. Dona **«Ventas por categoría»** con encabezado menta. Cada categoría lleva el monto en quetzales que da la consulta; no se muestran porcentajes (R1).
+2. **«Ventas por categoría»**, con encabezado menta: barras horizontales de mayor a menor, con el nombre de la categoría encima y el monto en quetzales que da la consulta al final de la barra. Sin porcentajes (R1). Caben 8 barras; si hay más categorías: «Y N más: véalos en Audit App». Reemplaza a la dona (29/11/2026).
 3. Tabla **«Lo que menos se vendió»**: 5 productos activos, incluidos los que no vendieron nada. En un período sin ventas no se muestra (todos estarían en cero) y en su lugar va la frase de «no hubo».
 
 **Página 3 · Inventario y pérdidas**
@@ -60,7 +63,7 @@ Cada mañana, cada dueño recibe en su chat privado de Telegram un PDF de **4 p�
 
 - **Semanal** (lunes): de lunes a domingo de la semana anterior, comparado con la semana previa.
 - **Mensual** (día 1): el mes anterior, comparado con el mes previo.
-- Mismo diseño y mismas 4 páginas que el diario, con los cambios de §3: el gráfico tiene los días del período, «Lo más importante» agrega el mejor y el peor día, y «Para revisar» incluye los pendientes que siguen abiertos.
+- Mismo diseño y mismas 4 páginas que el diario, con los cambios de §3: el gráfico tiene los días del período (barras en el semanal, columnas en el mensual, §3), «Lo más importante» agrega el mejor y el peor día, y «Para revisar» incluye los pendientes que siguen abiertos.
 - Cada resumen es un PDF aparte (`semana-AAAA-MM-DD.pdf`, con la fecha del lunes, o `mes-AAAA-MM.pdf`), se envía después del diario y tiene su propia marca de «ya enviado» (R4).
 - Pedido a mano con `--tipo semanal` o `mensual` y una fecha, sale el último período **completo** hasta esa fecha: nunca una semana o un mes a medias.
 

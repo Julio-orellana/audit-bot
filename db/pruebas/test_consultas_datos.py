@@ -22,7 +22,7 @@ def _reemplazar_info(con, version: str) -> None:
     con.execute(
         f"""CREATE OR REPLACE FUNCTION reportes.info()
             RETURNS TABLE (version text, zona text, hora_corte_jornada integer)
-            LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public
+            LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
             AS $$ SELECT '{version}'::text, 'America/Guatemala'::text, 0 $$"""
     )
     # Pasar a solo lectura a mitad de la transacción sí se puede (al revés no).
@@ -34,7 +34,7 @@ def _reemplazar_info(con, version: str) -> None:
 
 def test_con_el_lector_pasa_y_lee(entorno):
     with datos.abrir(entorno.lector, LECTOR) as abiertos:
-        assert abiertos.info["version"] == "1.0.0"
+        assert abiertos.info["version"] == "1.1.0"
         assert abiertos.una("resumen", desde=DIA_D, hasta=DIA_D)["ganancia"] == 146
         con = abiertos._con
         assert con.execute("SHOW transaction_read_only").fetchone()[0] == "on"

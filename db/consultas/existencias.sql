@@ -8,16 +8,11 @@
 --   orden 'menos' o 'mas' = solo productos base, activos y con inventario,
 --   por existencias ↑ o ↓ (desempate producto, producto_id).
 --
--- con_inventario. El contrato lo define como «su producto base tiene al
--- menos una compra registrada», pero ninguna función de reportes expone
--- las compras (duda abierta en el PR de 001-T9). Mientras tanto se
--- reconstruye con la misma regla de existencias(), que es
---   existencias = compras − salidas (ventas, pérdidas y sobrantes)
--- así que existencias + ventas + pérdidas de toda la historia, en
--- unidades base, es compras + sobrantes confirmados. Es mayor que 0
--- exactamente cuando hubo compras, salvo un producto SIN compras que
--- tenga un sobrante confirmado (un conteo que encontró de más): ese caso
--- sale como con_inventario = verdadero.
+-- con_inventario es la columna `con_compras` de reportes.existencias()
+-- (contrato 1.1.0): el producto base tiene al menos un lote de compra con
+-- cantidad mayor que 0. Lo mira la función directamente en los lotes,
+-- también para los derivados. Aquí ya no se deduce de las existencias
+-- ni se recorre el historial de ventas y pérdidas (auditoría A1, A05).
 WITH catalogo AS (
   SELECT p.producto_id,
          p.categoria_id,
@@ -36,32 +31,17 @@ inventario AS (
          e.alcanza_para,
          e.ultimo_conteo_fecha,
          e.ultimo_conteo_cantidad,
-         e.ultimo_conteo_ocurrido_en
+         e.ultimo_conteo_ocurrido_en,
+         e.con_compras
     FROM reportes.existencias() AS e
-),
-vendido AS (
-  SELECT v.producto_base_id,
-         sum(v.unidades_base)::bigint AS unidades
-    FROM reportes.ventas('-infinity'::date, 'infinity'::date) AS v
-   GROUP BY v.producto_base_id
-),
-perdido AS (
-  SELECT p.producto_base_id,
-         sum(p.cantidad::bigint * c.factor)::bigint AS unidades
-    FROM reportes.perdidas('-infinity'::date, 'infinity'::date) AS p
-    JOIN catalogo AS c ON c.producto_id = p.producto_id
-   GROUP BY p.producto_base_id
 ),
 bases AS (
   SELECT i.producto_id,
          i.existencias,
          i.ultimo_conteo_fecha,
          i.ultimo_conteo_cantidad,
-         i.ultimo_conteo_ocurrido_en,
-         (i.existencias + COALESCE(v.unidades, 0) + COALESCE(p.unidades, 0)) > 0 AS con_inventario
+         i.ultimo_conteo_ocurrido_en
     FROM inventario AS i
-    LEFT JOIN vendido AS v ON v.producto_base_id = i.producto_id
-    LEFT JOIN perdido AS p ON p.producto_base_id = i.producto_id
    WHERE NOT i.es_derivado
 ),
 filas AS (
@@ -73,9 +53,9 @@ filas AS (
          i.activo,
          i.es_derivado,
          c.factor,
-         COALESCE(b.con_inventario, false) AS con_inventario,
+         i.con_compras       AS con_inventario,
          i.existencias,
-         b.existencias                     AS existencias_base,
+         b.existencias       AS existencias_base,
          i.alcanza_para,
          b.ultimo_conteo_fecha,
          b.ultimo_conteo_cantidad,
@@ -87,7 +67,7 @@ filas AS (
            OR i.producto_id = ANY (:producto_ids::bigint[])
            OR c.categoria_id = ANY (:categoria_ids::bigint[]))
      AND (   :orden::text IS NULL
-          OR (NOT i.es_derivado AND i.activo AND COALESCE(b.con_inventario, false)))
+          OR (NOT i.es_derivado AND i.activo AND i.con_compras))
 )
 SELECT f.producto_id,
        f.producto_base_id,

@@ -2,7 +2,7 @@
 
 | Campo | Valor |
 | --- | --- |
-| Versión del contrato | **1.0.0** (la que devuelve `reportes.info()`) |
+| Versión del contrato | **1.1.0** (la que devuelve `reportes.info()`). Historial en §7. |
 | Estado | Propuesto el 25/11/2026 para congelar. Después se cambia solo con un PR propio (`roadmap.md`). |
 | Fuentes | 001 `plan.md` §3 y §4 · 003 `spec.md` §4 · `banco-preguntas.md` §10 |
 | Lo cumplen | `db/reportes.sql` (funciones), `db/consultas/*.sql` (día 2), `reporte/` y `bot/src/herramientas/` |
@@ -66,7 +66,9 @@ Quitar la «s» final de los plurales («gallos» → «gallo») es trabajo de q
 
 ## 2. Funciones del esquema `reportes` (lo que leen las consultas)
 
-Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_catalog, public`, cuerpo en texto y dueño `reportes_definidor`. El lector (`reportes_lector`) solo tiene `EXECUTE`.
+Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_catalog, pg_temp`, cuerpo en texto y dueño `reportes_definidor`. El lector (`reportes_lector`) solo tiene `EXECUTE`, dado función por función.
+
+**Ruta de búsqueda (1.1.0, auditoría A1 · A01).** El esquema temporal va nombrado y al final: si no se nombra, Postgres lo mira antes que `pg_catalog` para tablas y tipos. `public` no está en la ruta, así que dentro de las funciones toda tabla de Audit App se escribe `public.tabla` y toda función propia `reportes.función`; sin su esquema, la función no se puede crear. La comprobación final de `db/reportes.sql` y CA-8 exigen la ruta exacta en las nueve.
 
 | Función | Devuelve |
 | --- | --- |
@@ -84,7 +86,7 @@ Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_cata
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
-| `version` | `text` | Semver del contrato: `1.0.0` |
+| `version` | `text` | Semver del contrato: `1.1.0` |
 | `zona` | `text` | `America/Guatemala` |
 | `hora_corte_jornada` | `integer` | `0` (D1 = A) |
 
@@ -180,10 +182,14 @@ Misma regla que `Producto.stock_teorico()` sin argumentos (todo lo registrado ha
 | `es_derivado` | `boolean` | |
 | `producto_base_id` | `bigint` | Como en `productos()` |
 | `existencias` | `bigint` | Base: compras − salidas propias − Σ(salidas de cada derivado × su factor actual). **Nulo en derivados.** |
-| `alcanza_para` | `bigint` | Derivado: `floor(existencias de su base ÷ factor)`, redondeando hacia abajo también con negativos. Nulo en productos base y si el factor es 0. |
+| `alcanza_para` | `bigint` | Derivado: cociente entero de las existencias de su base entre el factor, redondeando hacia abajo también con negativos (el `//` de Python). Es exacto con cualquier tamaño: se calcula con `div` y `mod`, no con una división decimal (1.1.0, A13). Nulo en productos base y si el factor es 0. |
 | `ultimo_conteo_fecha` | `date` | Último conteo físico del producto (por `fecha`, `ocurrido_en`, `id`). Nulo en derivados y si nunca se contó. |
 | `ultimo_conteo_cantidad` | `integer` | |
 | `ultimo_conteo_ocurrido_en` | `timestamptz` | |
+
+**Columna nueva en 1.1.0 (A05), la última:** `con_compras`, de tipo `boolean`. Su producto base (el propio, si es base) tiene al menos un lote de compra con `cantidad > 0`. Se mira en los lotes; no se deduce de las existencias. Nunca es nula.
+
+> Va descrita aquí y no como fila de la tabla a propósito: `bot/pruebas/campos.test.ts` exige que cada columna de estas tablas tenga un tipo en `bot/src/campos.ts`, y el PR de las correcciones de A1 no toca `bot/`. Ninguna consulta le entrega `con_compras` al bot (`existencias.sql` la devuelve como `con_inventario`). Cuando el bot la clasifique (`con_compras: "otro"`), pasa a ser la última fila de la tabla.
 
 `stock_teorico()` de Audit App = `coalesce(existencias, alcanza_para)`.
 
@@ -225,6 +231,10 @@ Devuelve los elementos cuyo `dia` está entre `desde` y `hasta` y, si `incluir_a
 - **Cambio (revisión del PR #2).** `faltante_descartado` usa la diferencia vigente porque `descartar_discrepancia()` de Audit App no borra `diferencia_recalculada`: un faltante de 3 recalculado a 0 y luego descartado no aparece. En su `detalle`, `diferencia` sigue siendo la original (no se pidió cambiarla).
 - Para ubicar el producto base de un derivado se siguen como máximo 5 niveles de `producto_base`, para que un ciclo en los datos no cuelgue la función. Audit App no deja encadenar derivados: en datos válidos hay 1 nivel.
 - Un dato dañado dentro de una corrección (una cantidad que no es número, por ejemplo) deja nulos `cantidad` y `monto`; nunca hace fallar la función.
+- **Correcciones de un conteo (1.1.0, A06).** Audit App guarda la cantidad de un conteo como `cantidad_contada`. En las correcciones de `ConteoFisico` se lee como `cantidad` en `antes` y en `despues`: la columna `cantidad`, el `detalle` y `cambios` la muestran igual que en una venta o una compra (editar un conteo de 8 a 5 da `cantidad = 8` y `cambios = ["cantidad"]`).
+- **Clase de valor de cada clave del detalle (1.1.0, A07).** `tipo`, `fecha`, `producto_nombre` y `registrado_por_username` solo admiten un texto; `cantidad`, solo un número; `precio_venta_unitario` y `costo_unitario_snapshot`, un número o un texto con forma de número (Audit App guarda los precios como texto, `"35.00"`). Cualquier otro valor (un objeto, una lista, un texto donde va un número) sale como nulo en `antes` y `despues`, y la columna `producto` no se arma con él. Las demás claves de la corrección se conservan.
+- **Cantidad de una corrección (1.1.0, A12).** La columna `cantidad` toma cualquier entero que quepa en `integer` (de −2 147 483 648 a 2 147 483 647). Fuera de ese rango, o si no es un entero, queda nula.
+- **`faltante_reducido` no dice quién redujo (A09).** Compara lo confirmado con la diferencia del conteo **original**. Si antes de resolver llegaron registros atrasados y la diferencia se recalculó, la «reducción» puede venir de ese recálculo y no de una decisión de quien lo cerró; Audit App borra la diferencia recalculada al resolver, así que la base no distingue los dos casos. Las frases que usen este tipo dicen lo que faltaba y lo que se confirmó al cerrarlo y, aparte, quién lo cerró. La regla no cambia en 1.1.0.
 
 Claves de `detalle`:
 
@@ -238,7 +248,7 @@ Claves de `detalle`:
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
-| `ultimo_en_servidor` | `timestamptz` | El mayor entre `max(creado_en)` de salidas, compras y conteos y `max(fecha)` de correcciones. Nulo si no hay nada. |
+| `ultimo_en_servidor` | `timestamptz` | El mayor entre `max(creado_en)` de salidas, compras y conteos, `max(fecha)` de correcciones y `max(resuelta_en)` de las discrepancias. Nulo si no hay nada. **1.1.0 (A08):** se agrega `resuelta_en`, porque descartar o confirmar un faltante sale en `para_revisar` y, sin esto, el corte podía quedar antes de algo que el mismo reporte muestra. |
 | `ultimo_ocurrido_en` | `timestamptz` | `max(ocurrido_en)` de salidas, compras y conteos, **sin** los que tienen `reloj_sospechoso` |
 
 ## 3. Consultas compartidas (`db/consultas/*.sql`)
@@ -440,6 +450,7 @@ Faltantes confirmados cuyo **día de confirmación** (Guatemala) cae en la venta
 - Una lista **vacía** (`{}`) no es lo mismo que nulo: no coincide con nada. Con `:producto_ids = {}` y `:categoria_ids` nulo, el resultado no tiene filas.
 - Con `:orden` nulo: base y derivados, orden `categoria`, `producto`.
 - Con `:orden`: **solo productos base, activos y con al menos una compra registrada** (`con_inventario`), por `existencias` ↑ (`menos`) o ↓ (`mas`). Es la lista de «qué se está acabando».
+- `con_inventario` es la columna `con_compras` de `reportes.existencias()` (§2.6). **1.1.0 (A05):** antes se deducía de existencias + ventas + pérdidas de toda la historia, y un producto sin compras con un sobrante confirmado salía como si llevara inventario. Una compra registrada es un lote con `cantidad > 0`.
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
@@ -447,7 +458,7 @@ Faltantes confirmados cuyo **día de confirmación** (Guatemala) cae en la venta
 | `producto`, `categoria`, `producto_base` | `text` | |
 | `activo`, `es_derivado` | `boolean` | |
 | `factor` | `integer` | |
-| `con_inventario` | `boolean` | Su producto base tiene al menos una compra registrada |
+| `con_inventario` | `boolean` | Su producto base tiene al menos una compra registrada (un lote con `cantidad > 0`): `con_compras` de §2.6 |
 | `existencias` | `bigint` | Nulo en derivados (§2.6) |
 | `existencias_base` | `bigint` | Las de su producto base (en un base, las propias) |
 | `alcanza_para` | `bigint` | Solo en derivados |
@@ -859,6 +870,7 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 - Quitar o renombrar una función, un parámetro o una columna, o cambiar su tipo o su significado: versión **mayor**.
 - Agregar una columna al final, una función o una consulta: versión **menor**.
 - Las consultas piden las columnas por nombre (nunca `SELECT *` de una función), para que una columna nueva no rompa a nadie.
+- **Orden al subir de versión menor.** El código anterior funciona con la base nueva, pero una consulta que usa una columna nueva no funciona con la base anterior (`existencias.sql` 1.1.0 lee `con_compras`). Por eso primero se migra la base (`db/migraciones/<versión>.sql`) y después se publica el código; al revertir, al revés. Las piezas solo comprueban la versión mayor.
 
 ## 6. Cambios respecto a las specs (para que Julio los apruebe al congelar)
 
@@ -878,3 +890,10 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 | 12 | Respuestas de las herramientas (29/11/2026): campo `ajustes` (§4.5), y coincidencia directa y campo `sinonimos` en `buscar_productos` (§4.6). En `ventas`, productos ganan sobre categorías. Aprobado por Julio, con los dos efectos de los sinónimos | Un parámetro que no aplica no gasta una de las 3 rondas del modelo, y el habla del bar («chelas») llega a su producto o categoría diciendo qué se tradujo. No cambia ningún esquema de §4.3, ninguna función ni ninguna consulta |
 | 13 | `buscar_productos`: con al menos una coincidencia directa devuelve **solo** las directas (§4.6, 29/11/2026). Aprobado por Julio. Antes devolvía todas las filas de la consulta | Evita el ruido de letras a media palabra («ron» en «corona»), que el modelo podía sumar o listar como si fuera lo pedido. No cambia ningún esquema de §4.3, ninguna función ni ninguna consulta |
 | 14 | `ventas` acepta en `producto_ids` cualquier id de `buscar_productos` y lo pasa a su producto base; motivo `presentacion_cambiada_por_su_base` en `ajustes` (§4.4, §4.5; 29/11/2026). Cambia la descripción de `producto_ids` en `ventas` (§4.3) | En el banco, el modelo barato confundía `producto_base_id` (ventas) con `producto_id` (existencias). Quitar la distinción en el servidor sale más barato que subir de modelo. No cambia ninguna función ni ninguna consulta |
+
+## 7. Historial de versiones
+
+| Versión | Fecha | Qué cambió |
+| --- | --- | --- |
+| 1.0.0 | 25/11/2026 | Primera versión, en producción desde ese día. |
+| 1.1.0 | 29/11/2026 | Correcciones de la auditoría A1 (`spec/features/001-vistas-reportes/auditoria-a1.md`). **Columna nueva:** `existencias().con_compras`, al final (A05). **Endurecimiento sin cambio de firmas:** ruta `pg_catalog, pg_temp` en las nueve funciones (A01); en `para_revisar`, la cantidad de los conteos corregidos (A06), la clase de valor de cada clave del detalle (A07) y las cantidades de diez dígitos (A12); `corte_datos().ultimo_en_servidor` cuenta `resuelta_en` (A08); `alcanza_para` con cociente entero exacto (A13). `existencias.sql` toma `con_inventario` de `con_compras`. Se aplica con `db/migraciones/1.1.0.sql`. Versión menor (§5): ninguna función, parámetro ni columna se quita, se renombra ni cambia de tipo. |

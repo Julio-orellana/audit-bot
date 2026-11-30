@@ -236,7 +236,7 @@ def test_caso_9_faltante_descartado(lector):
     assert descartado["quien"] == "Ana López"
     assert descartado["motivo"] == "Se contó mal: sí estaban las 19."
     assert descartado["abierto"] is False
-    assert descartado["momento"] == dt.datetime(2026, 11, 18, 23, 50, tzinfo=GT)
+    assert descartado["momento"] == dt.datetime(2026, 11, 18, 23, 40, tzinfo=GT)
     # No suma a la pérdida y no mueve las existencias.
     assert all(p["producto"] != "Gallo lata" for p in _perdidas(lector))
 
@@ -270,7 +270,7 @@ def test_corte_de_datos(lector):
 
 def test_info_y_catalogo(lector):
     info = lector.execute("SELECT * FROM reportes.info()").fetchall()
-    assert info == [{"version": "1.0.0", "zona": "America/Guatemala", "hora_corte_jornada": 0}]
+    assert info == [{"version": "1.1.0", "zona": "America/Guatemala", "hora_corte_jornada": 0}]
 
     productos = {p["nombre"]: p for p in lector.execute("SELECT * FROM reportes.productos()").fetchall()}
     assert len(productos) == 4

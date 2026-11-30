@@ -329,7 +329,7 @@ def test_registro_editado_dice_que_cambio(dueno):
         ("MovimientoSalida", {"tipo": "ajuste", "cantidad": -2, "costo_unitario_snapshot": "12.00"},
          "registro_eliminado", "ajuste", -2, None),
         ("LoteCompra", {"cantidad": 100, "costo_unitario": "12.00"}, "registro_eliminado", "compra", 100, None),
-        ("ConteoFisico", {"cantidad_contada": 67}, "registro_eliminado", "conteo", None, None),
+        ("ConteoFisico", {"cantidad_contada": 67}, "registro_eliminado", "conteo", 67, None),
         ("MovimientoSalida", {"tipo": "venta", "cantidad": 3}, "venta_eliminada", "venta", 3, None),
         # Datos dañados: no deben tumbar el reporte.
         ("MovimientoSalida", {"tipo": "venta", "cantidad": "tres", "precio_venta_unitario": "caro"},
@@ -526,7 +526,7 @@ def test_con_la_base_vacia_ninguna_funcion_falla(dueno):
         f"SELECT * FROM reportes.para_revisar('{DIA_D}', '{DIA_D}')",
     ):
         assert dueno.execute(consulta).fetchall() == [], consulta
-    assert dueno.execute("SELECT version FROM reportes.info()").fetchone()["version"] == "1.0.0"
+    assert dueno.execute("SELECT version FROM reportes.info()").fetchone()["version"] == "1.1.0"
 
 
 # ---------------------------------------------------------------- cambios pedidos en la revisión del PR #2

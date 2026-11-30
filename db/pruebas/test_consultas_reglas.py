@@ -140,12 +140,8 @@ def test_con_inventario_cuenta_las_ventas_y_perdidas_de_los_derivados(dueno):
     assert (fila["existencias"], fila["con_inventario"]) == (0, True)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Duda del PR de 001-T9: ninguna función de reportes expone las compras, así que "
-    "con_inventario se reconstruye y un sobrante confirmado sin compras cuenta como inventario.",
-)
 def test_un_producto_sin_compras_con_un_sobrante_confirmado_no_lleva_inventario(dueno):
+    """Auditoría A1, A05: antes era un fallo esperado, porque `con_inventario` se deducía de las existencias."""
     plato = ayuda.producto(dueno, "Plato contado", PREPARADAS)
     ayuda.salida(dueno, plato, D, "ajuste", -2, costo="0.00")  # el conteo encontró 2 de más
     assert _existencias(dueno, producto_ids=[plato])[0]["con_inventario"] is False

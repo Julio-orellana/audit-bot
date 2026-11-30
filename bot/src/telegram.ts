@@ -20,7 +20,16 @@ export interface Update {
   message?: Mensaje;
 }
 
-/** Valida la forma mínima de un update sin confiar en el resto del cuerpo. */
+/** Límite de Telegram para un mensaje de texto (recibido o enviado), en unidades UTF-16 (lo que mide `String.length`). */
+export const LIMITE_MENSAJE = 4096;
+
+const TIPOS_DE_CHAT: ReadonlySet<string> = new Set(["private", "group", "supergroup", "channel"]);
+
+/**
+ * Valida la forma mínima de un update sin confiar en el resto del cuerpo. Un mensaje tiene
+ * que cumplir entero el tipo `Mensaje`: su `message_id`, un chat con id y un tipo de los
+ * que existen, y, si trae texto, de no más de lo que Telegram deja escribir (A2-14).
+ */
 export function esUpdate(valor: unknown): valor is Update {
   if (typeof valor !== "object" || valor === null) return false;
   const u = valor as Record<string, unknown>;
@@ -28,14 +37,13 @@ export function esUpdate(valor: unknown): valor is Update {
   if (u.message === undefined) return true;
   if (typeof u.message !== "object" || u.message === null) return false;
   const m = u.message as Record<string, unknown>;
+  if (!Number.isSafeInteger(m.message_id)) return false;
   if (typeof m.chat !== "object" || m.chat === null) return false;
   const c = m.chat as Record<string, unknown>;
-  return Number.isSafeInteger(c.id) && typeof c.type === "string" &&
-    (m.text === undefined || typeof m.text === "string");
+  return Number.isSafeInteger(c.id) && typeof c.type === "string" && TIPOS_DE_CHAT.has(c.type) &&
+    (m.text === undefined || (typeof m.text === "string" && m.text.length <= LIMITE_MENSAJE));
 }
 
-/** Límite de Telegram para `sendMessage`, en unidades UTF-16 (lo que mide `String.length`). */
-export const LIMITE_MENSAJE = 4096;
 
 /** Dónde se puede cortar: espacio, tabulador o salto de línea. El espacio duro (U+00A0) no. */
 const ES_CORTE = /[ \t\r\n]/;

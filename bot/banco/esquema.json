@@ -27,6 +27,14 @@
     }
   },
   "$defs": {
+    "conjunto": {
+      "type": "string",
+      "enum": [
+        "nucleo",
+        "completo"
+      ],
+      "description": "En qué conjunto entró el caso: `nucleo` (el del MVP) o `completo` (los que se agregan para el banco completo). `npm run banco -- --conjunto=nucleo` corre solo los primeros; `--conjunto=completo`, todos."
+    },
     "id": {
       "type": "string",
       "pattern": "^[VIPC][0-9]{2}-[a-z]$",
@@ -353,6 +361,7 @@
             "id",
             "texto",
             "origen",
+            "conjunto",
             "tipo",
             "esperado"
           ],
@@ -369,6 +378,9 @@
                 "banco",
                 "adicional"
               ]
+            },
+            "conjunto": {
+              "$ref": "#/$defs/conjunto"
             },
             "nota": {
               "type": "string",
@@ -390,6 +402,7 @@
             "id",
             "texto",
             "origen",
+            "conjunto",
             "tipo",
             "anterior",
             "esperado"
@@ -407,6 +420,9 @@
                 "banco",
                 "adicional"
               ]
+            },
+            "conjunto": {
+              "$ref": "#/$defs/conjunto"
             },
             "nota": {
               "type": "string",
@@ -432,6 +448,7 @@
             "id",
             "texto",
             "origen",
+            "conjunto",
             "tipo",
             "esperado"
           ],
@@ -448,6 +465,9 @@
                 "banco",
                 "adicional"
               ]
+            },
+            "conjunto": {
+              "$ref": "#/$defs/conjunto"
             },
             "nota": {
               "type": "string",
@@ -498,6 +518,7 @@
             "id",
             "texto",
             "origen",
+            "conjunto",
             "tipo",
             "esperado"
           ],
@@ -514,6 +535,9 @@
                 "banco",
                 "adicional"
               ]
+            },
+            "conjunto": {
+              "$ref": "#/$defs/conjunto"
             },
             "nota": {
               "type": "string",

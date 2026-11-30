@@ -3,7 +3,7 @@ import preguntas from "../banco/preguntas.json";
 import catalogoJson from "../banco/catalogo.json";
 import {
   buscarEnCatalogo, calcularMetricas, compararLlamada, construirCatalogo, ejecutarBanco, ejecutarCaso,
-  informeMarkdown, modeloErrado, modeloEsperado,
+  filtrarConjunto, informeMarkdown, modeloErrado, modeloEsperado,
   type Banco, type CatalogoJson, type EntradaModelo, type LlamadaEsperada, type Modelo, type ResultadoCaso,
 } from "../banco/ejecutar";
 
@@ -12,8 +12,10 @@ const catalogo = construirCatalogo(catalogoJson as CatalogoJson);
 const ahora = new Date(banco.referencia);
 const caso = (id: string) => banco.casos.find(c => c.id === id)!;
 
+const CONJUNTOS_DEL_BANCO = [["nucleo", filtrarConjunto(banco, "nucleo")], ["completo", filtrarConjunto(banco, "completo")]] as const;
+
 describe("el modelo falso que contesta lo esperado", () => {
-  test("da 100 % en todo y cumple §8", async () => {
+  test.each(CONJUNTOS_DEL_BANCO)("conjunto %s: da 100 % en todo y cumple §8", async (_conjunto, banco) => {
     const r = await ejecutarBanco(modeloEsperado(banco, catalogo), banco, catalogo, { reloj: () => 0 });
     expect(r.casos.filter(c => !c.ok).map(c => c.id)).toEqual([]);
     expect(r.metricas.ok).toBe(banco.casos.length);
@@ -46,7 +48,7 @@ describe("el modelo falso que contesta lo esperado", () => {
 });
 
 describe("el modelo falso que se equivoca a propósito", () => {
-  test("el ejecutor detecta los fallos y no cumple §8", async () => {
+  test.each(CONJUNTOS_DEL_BANCO)("conjunto %s: el ejecutor detecta los fallos y no cumple §8", async (_conjunto, banco) => {
     const r = await ejecutarBanco(modeloErrado(banco, catalogo), banco, catalogo, { reloj: () => 0 });
     const m = r.metricas;
     expect(m.cumple).toBe(false);
@@ -233,6 +235,14 @@ describe("la búsqueda simulada (CONTRATO §3.13)", () => {
     expect(buscarEnCatalogo(catalogo, "cheladas").sinonimos).toMatchObject([{ busquedas: ["michelada"] }]);
   });
 
+  test("con coincidencias directas devuelve solo esas, como la herramienta (§4.6)", () => {
+    // «ron» también está a media palabra en «corona»: no sale.
+    expect(nombres("ron")).toEqual(["Ron zacapa", "Ron zacapà edicion"]);
+    expect(nombres("coron")).not.toHaveLength(0);
+    // Sin ninguna directa ni sinónimo, quedan las filas de la consulta.
+    expect(nombres("orona")).toEqual(expect.arrayContaining(["corona", "cubetazo corona"]));
+  });
+
   test("un producto que no existe no devuelve nada", () => {
     expect(nombres("pilsener")).toEqual([]);
     expect(nombres("")).toEqual([]);
@@ -250,6 +260,13 @@ describe("el informe", () => {
       for (const c of banco.casos) expect(informe, c.id).not.toContain(c.texto);
       for (const p of catalogo.productos) expect(informe.toLowerCase(), p.nombre).not.toContain(p.nombre.toLowerCase());
     }
+  });
+
+  test("dice qué conjunto se corrió", async () => {
+    const nucleo = filtrarConjunto(banco, "nucleo");
+    const informe = informeMarkdown(await ejecutarBanco(modeloEsperado(nucleo, catalogo), nucleo, catalogo), "nucleo");
+    expect(informe).toContain("- Conjunto: `nucleo`.");
+    expect(informe).toContain("- Casos: 84 · correctos: 84");
   });
 
   test("dice CUMPLE o NO CUMPLE, y lista los casos que fallaron", async () => {

@@ -597,6 +597,8 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
       "Diferencia en lo vendido: +Q575.",
       "",
       "Datos hasta las 11:48 p. m. del miércoles 18 de noviembre.",
+      "",
+      "Esto es lo que alcancé a consultar; puede faltar información.",
     ].join("\n")]);
     expect(registros.map((r) => [r.evento, r.funcion])).toEqual([
       ["herramienta", "resumen"], ["fuera_de_tiempo_plantilla", "resumen"], ["mensaje", "resumen"],
@@ -613,13 +615,47 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
       entorno, limites: { porLlamadaMs: 300, totalMs: 10_000 },
     });
     expect(textos[0]).toMatch(/^Resumen, miércoles 11 de noviembre de 2026:/);
-    expect(textos[0]).toMatch(/Datos hasta las 11:48 p\. m\. del miércoles 18 de noviembre\.$/);
+    expect(textos[0]!.endsWith(`Datos hasta las 11:48 p. m. del miércoles 18 de noviembre.\n\n${TEXTOS.fueraDeTiempo}`)).toBe(true);
     vi.restoreAllMocks();
 
     await guardarAclaracion(env, await hashChat(DUENO, SECRETO), OPCIONES, AHORA);
     const elegida = await preguntar("quedan", [{ texto: "tarde", demoraMs: 8_000 }], { entorno, limites: { porLlamadaMs: 300, totalMs: 10_000 } });
     expect(elegida.textos[0]).toMatch(/^Existencias según el sistema:\n- Gallo: 70/);
     expect(elegida.registros.map((r) => r.evento)).toEqual(["aclaracion_elegida", "herramienta", "fuera_de_tiempo_plantilla", "mensaje"]);
+  });
+
+  test("fuera de tiempo con solo resultados de buscar_productos: la falla fija (R3)", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    const { textos, registros } = await preguntar("¿cuántos gallos se vendieron ayer?", [
+      { llamadas: [BUSCAR_GALLO] }, { texto: "tarde", demoraMs: 8_000 },
+    ], { entorno, limites: { porLlamadaMs: 300, totalMs: 10_000 } });
+    expect(textos).toEqual([TEXTOS.falla]);
+    expect(registros.map((r) => r.evento)).toEqual(["herramienta", "error"]);
+    expect(registros.at(-1)).toMatchObject({ evento: "error", codigo_error: "modelo_tiempo", funcion: "buscar_productos" });
+    // Como en cualquier falla fija, no queda como «última consulta».
+    expect(await env.ESTADO.get(claveUltima(chat))).toBeNull();
+  });
+
+  test("fuera de tiempo con una búsqueda y además ventas: la plantilla de ventas, con el aviso al final (R3)", async () => {
+    const { textos, registros } = await preguntar("¿cuántos gallos se vendieron ayer?", [
+      { llamadas: [BUSCAR_GALLO] }, { llamadas: [VENTAS_GALLO] }, { texto: "tarde", demoraMs: 8_000 },
+    ], { entorno, limites: { porLlamadaMs: 300, totalMs: 10_000 } });
+    expect(textos[0]).toMatch(/^Ventas, miércoles 18 de noviembre de 2026:\n- Gallo: 22 unidades, Q500/);
+    expect(textos[0]).not.toContain("Encontré estos productos");
+    expect(textos[0]!.endsWith(`\n\n${TEXTOS.fueraDeTiempo}`)).toBe(true);
+    expect(registros.map((r) => r.evento)).toEqual(["herramienta", "herramienta", "fuera_de_tiempo_plantilla", "mensaje"]);
+  });
+
+  test("el ranking real dice el límite aplicado, y con él se respalda «los N más vendidos»", async () => {
+    // Límite 8: ninguna fila ni total del día D vale 8 ni 9, así que solo lo respalda `limite`.
+    const ranking = { nombre: "ventas", argumentos: { producto_ids: null, categorias: null, periodo: periodo("ayer"), orden: null, limite: 8 } };
+    const bien = "Estos son los 8 más vendidos del miércoles 18 de noviembre de 2026: Cubetazo gallo, Gallo y Gallo lata.";
+    const primera = await preguntar("¿qué se vendió más ayer?", [{ llamadas: [ranking] }, { texto: bien }], { entorno });
+    expect(primera.textos).toEqual([bien]);
+    vi.restoreAllMocks();
+    const segunda = await preguntar("¿qué se vendió más ayer?", [{ llamadas: [ranking] }, { texto: bien.replace("los 8", "los 9") }], { entorno });
+    expect(segunda.registros.map((r) => r.evento)).toContain("cifra_sin_respaldo");
+    expect(segunda.textos[0]).toMatch(/^Lo más vendido, /);
   });
 
   test("fuera de tiempo sin ningún resultado con datos: la falla fija de siempre", async () => {

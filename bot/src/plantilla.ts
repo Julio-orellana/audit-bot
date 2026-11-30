@@ -3,7 +3,9 @@
  * envía en dos casos:
  *   - la guarda de cifras bloqueó la respuesta del modelo (spec R1, plan §5): el texto
  *     del modelo se descarta entero;
- *   - se acabó el tiempo y el modelo no llegó a redactar, pero ya había resultados (spec R3).
+ *   - se acabó el tiempo y el modelo no llegó a redactar, pero ya había resultados de
+ *     algo más que `buscar_productos`; lleva al final el aviso de que puede faltar
+ *     información (spec R3).
  *
  * No interpreta la pregunta ni calcula nada: copia las cifras tal como salieron de la
  * base, con los términos de CONTEXTO §4.
@@ -12,6 +14,7 @@
  * algo no tiene la forma esperada, esa línea no sale, pero nunca se inventa un valor.
  */
 import { diaAnterior, dinero, entero, fechaCorta, horaYDia } from "./formato";
+import { TEXTOS } from "./textos";
 
 export interface ResultadoDeHerramienta {
   nombre: string;
@@ -273,9 +276,8 @@ function corte(resultados: readonly ResultadoDeHerramienta[], hoy: string, siemp
   const ayer = diaAnterior(hoy);
   for (const { nombre, resultado } of resultados) {
     const cuando = horaYDia(resultado.datos_hasta);
-    if (!cuando) continue;
+    if (!cuando || nombre === "buscar_productos") continue;
     if (siempre) return `Datos hasta las ${cuando}.`;
-    if (nombre === "buscar_productos") continue;
     const periodo = resultado.periodo_resuelto;
     // spec §3: se dice hasta qué hora hay datos si el período incluye hoy o ayer.
     // Las existencias y lo que hay para revisar son «a este momento»: siempre.
@@ -283,6 +285,17 @@ function corte(resultados: readonly ResultadoDeHerramienta[], hoy: string, siemp
     if (hasta === null || hasta >= ayer) return `Datos hasta las ${cuando}.`;
   }
   return null;
+}
+
+export interface OpcionesPlantilla {
+  /**
+   * La respuesta de «fuera de tiempo» (spec R3). Como nadie redactó:
+   *   - solo sale si hay datos de algo más que `buscar_productos`: una lista de productos
+   *     sola no contesta la pregunta, y un error suelto tampoco (devuelve `null`);
+   *   - «Datos hasta las…» va sea cual sea el período;
+   *   - la última línea avisa que puede faltar información.
+   */
+  fueraDeTiempo?: boolean;
 }
 
 /**
@@ -293,20 +306,14 @@ function corte(resultados: readonly ResultadoDeHerramienta[], hoy: string, siemp
  * `buscar_productos` solo se muestra si fue lo único que se consultó (preguntas de
  * precio): cuando hay ventas o existencias, la búsqueda fue un paso intermedio.
  */
-export interface OpcionesPlantilla {
-  /**
-   * «Datos hasta las…» va siempre que algún resultado lo traiga, sea cual sea el período.
-   * Lo usa la respuesta de «fuera de tiempo»: como nadie redactó, se dice hasta dónde llegan los datos.
-   */
-  corteSiempre?: boolean;
-}
-
 export function armarPlantilla(
   resultados: readonly ResultadoDeHerramienta[], hoy: string, opciones: OpcionesPlantilla = {},
 ): string | null {
   const validos = resultados.filter((r) => esObjeto(r.resultado) && Object.hasOwn(SECCIONES, r.nombre));
   const conDatos = validos.filter((r) => !esObjeto(r.resultado.error));
   const datos = conDatos.filter((r) => r.nombre !== "buscar_productos");
+  const fueraDeTiempo = opciones.fueraDeTiempo === true;
+  if (fueraDeTiempo && datos.length === 0) return null;
   const elegidos = datos.length > 0 ? datos : conDatos;
 
   const vistos = new Set<string>();
@@ -320,13 +327,15 @@ export function armarPlantilla(
   }
 
   if (secciones.length === 0) {
+    if (fueraDeTiempo) return null;
     for (const r of validos) {
       const mensaje = esObjeto(r.resultado.error) ? deError(r.resultado.error) : null;
       if (mensaje) return mensaje;
     }
     return null;
   }
-  const datosHasta = corte(elegidos, hoy, opciones.corteSiempre === true);
+  const datosHasta = corte(elegidos, hoy, fueraDeTiempo);
   if (datosHasta) secciones.push(datosHasta);
+  if (fueraDeTiempo) secciones.push(TEXTOS.fueraDeTiempo);
   return secciones.join("\n\n");
 }

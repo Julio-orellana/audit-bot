@@ -295,7 +295,7 @@ describe("validación del servidor (§4.4)", () => {
     });
     // Sin filas no se vendió nada: los totales son cero y el período por defecto (antes de las 6 p. m.) es ayer.
     expect(resultado).toMatchObject({
-      modo: "ranking", productos: [], total_productos: 0, total_importe: "0.00",
+      modo: "ranking", limite: 5, productos: [], total_productos: 0, total_importe: "0.00",
       periodo_resuelto: { desde: "2026-11-18", hasta: "2026-11-18" },
       datos_hasta: "2026-11-18T23:48:00-06:00",
     });

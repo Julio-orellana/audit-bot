@@ -58,8 +58,8 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
   - La base se lee con el rol `reportes_lector` vía Hyperdrive.
   - El proveedor del modelo es configurable (`MODELO_PROVEEDOR` = `openai` | `anthropic`, `MODELO_ID`); se elige con el banco entre `gpt-6-luna` y Haiku 5.5. Con OpenAI van con `store: false`. Siempre con herramientas de esquema estricto, tope de tokens de salida y tiempo límite.
 - **R3. Respuesta inmediata.** El Worker responde 200 a Telegram antes de procesar (`ctx.waitUntil`). Todo el proceso dura menos de 25 s, y cada petición al modelo, menos de 15 s. Si se acaba el tiempo:
-  - **con al menos un resultado de una función ya en mano**, se responde con la plantilla armada con esos resultados (la misma de R1), con el período y «datos hasta», y se registra `fuera_de_tiempo_plantilla`;
-  - **sin ningún resultado**, se envía la respuesta fija de falla.
+  - **con datos de alguna función que no sea `buscar_productos`**, se responde con la plantilla armada con esos resultados (la de R1), con el período y «datos hasta». Su última línea es fija: «Esto es lo que alcancé a consultar; puede faltar información.» Se registra `fuera_de_tiempo_plantilla`;
+  - **sin ningún resultado, o solo con resultados de `buscar_productos`**, se envía la respuesta fija de falla: una lista de productos sola no contesta la pregunta.
 - **R4. Topes.**
   - Gasto diario en USD (`PRESUPUESTO_DIARIO_USD`), calculado con los tokens que informa OpenAI y los precios en variables.
   - Mensajes por chat por día y por minuto.

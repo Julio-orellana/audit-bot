@@ -21,6 +21,8 @@ export const TEXTOS = {
   topeDia: "Por hoy ya no puedo contestar más preguntas. Mañana a las 7:00 llega el reporte de siempre",
   topeMinuto: "Recibí muchos mensajes seguidos. Espere un minuto y vuelva a preguntar.",
   falla: "No pude consultar los datos en este momento. Intente en unos minutos",
+  /** Última línea de la plantilla cuando se acabó el tiempo (spec R3). */
+  fueraDeTiempo: "Esto es lo que alcancé a consultar; puede faltar información.",
   soloConsulta: "Solo puedo consultar. Para registrar o corregir algo, use Audit App",
   /** La guarda bloqueó una respuesta y no hay resultados con qué armar otra. */
   sinDato:

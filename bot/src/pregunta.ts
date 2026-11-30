@@ -7,7 +7,8 @@
  *
  *   - si el mensaje es la respuesta corta a una aclaración pendiente (`aclaracion.ts`), el
  *     servidor ejecuta la opción elegida y el modelo solo redacta con los resultados;
- *   - si se acaba el tiempo con resultados en mano, se responde con la plantilla (spec R3).
+ *   - si se acaba el tiempo con resultados en mano (que no sean solo búsquedas de
+ *     productos), se responde con la plantilla y su aviso (spec R3).
  *
  * No envía nada a Telegram ni escribe el registro final: devuelve el texto y los datos
  * del registro, y de eso se encarga `index.ts`. Nunca lanza.
@@ -208,11 +209,11 @@ export async function responderPregunta(
   const recordar = () => guardarUltima(env, chat, conversacion.ejecuciones, ahora).catch(fallaDeKv);
 
   if (conversacion.error !== undefined) {
-    // Fuera de tiempo con al menos un resultado: la plantilla con lo ya consultado, con su
-    // período y «datos hasta», en lugar de la falla fija (spec R3).
-    const hayDatos = resultados.some((r) => codigoDeError(r.resultado) === undefined);
-    const plantilla = FUERA_DE_TIEMPO.has(conversacion.error) && hayDatos
-      ? armarPlantilla(resultados, hoy, { corteSiempre: true })
+    // Fuera de tiempo con datos en mano: la plantilla con lo ya consultado, con su período,
+    // «datos hasta» y el aviso de que puede faltar información. Sin datos, o si solo se
+    // alcanzó a buscar productos, `armarPlantilla` da `null` y sale la falla fija (spec R3).
+    const plantilla = FUERA_DE_TIEMPO.has(conversacion.error)
+      ? armarPlantilla(resultados, hoy, { fueraDeTiempo: true })
       : null;
     if (plantilla !== null) {
       registrar({ evento: "fuera_de_tiempo_plantilla", chat, funcion: registro.funcion! });

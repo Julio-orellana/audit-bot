@@ -299,7 +299,7 @@ describe.skipIf(!CON_BASE)("contra Postgres", () => {
       expect(mas.productos.map((p: any) => [p.puesto, p.producto, p.cantidad, p.importe])).toEqual([
         [1, "Cubetazo gallo", 2, "300.00"], [2, "Gallo", 10, "200.00"],
       ]);
-      expect(mas).toMatchObject({ orden: "mas", total_productos: 3, total_cantidad: 17, total_importe: "575.00", recortado: true });
+      expect(mas).toMatchObject({ orden: "mas", limite: 2, total_productos: 3, total_cantidad: 17, total_importe: "575.00", recortado: true });
 
       const menos = await herramienta("ventas", {
         producto_ids: null, categorias: null, periodo: periodo("ayer"), orden: "menos", limite: null,

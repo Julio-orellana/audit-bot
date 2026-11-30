@@ -56,8 +56,8 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   dias_con_datos: "cantidad", dias_con_datos_ant: "cantidad", dias_con_datos_anterior: "cantidad",
   // `detalle` de «Para revisar» (§2.7). `diferencia` dentro de una medida toma el tipo de la medida.
   contado: "cantidad", diferencia: "cantidad", diferencia_original: "cantidad", cantidad_confirmada: "cantidad",
-  // El puesto en «lo más vendido» (1, 2, 3…): respalda «los 5 más vendidos», como hasta ahora.
-  puesto: "cantidad",
+  // Cuántos puestos se pidieron en «lo más vendido»: respalda «los 5 más vendidos».
+  limite: "cantidad",
   // Límites que acompañan a un error («de 1 a 20»).
   minimo: "cantidad", maximo: "cantidad",
 
@@ -100,8 +100,9 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   // ---- interno
   producto_id: "interno", producto_base_id: "interno", categoria_id: "interno", movimiento_id: "interno",
   discrepancia_id: "interno", ids_no_encontrados: "interno", referencia: "interno",
-  // La posición y el tipo de un elemento de «Para revisar» (1, 2, 3…): respaldarían cualquier cantidad pequeña.
-  orden: "interno", prioridad: "interno",
+  // Posiciones (el `puesto` del ranking; el `orden` y la `prioridad` de «Para revisar»):
+  // son 1, 2, 3… y respaldarían cualquier cantidad pequeña.
+  puesto: "interno", orden: "interno", prioridad: "interno",
   hora_corte_jornada: "interno",
 
   // ---- otro

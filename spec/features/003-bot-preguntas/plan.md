@@ -40,7 +40,7 @@ bot/
 7. Modelo con las 6 herramientas. Hasta 3 rondas de llamadas, que pueden ser en paralelo. 15 s máximo por llamada y 25 s en total.
    - **Antes de llamar al modelo** se mira si hay una aclaración pendiente (`aclaracion:<chat>`, §6). Si el mensaje tiene 4 palabras o menos y nombra una sola opción (o «los dos»), el servidor ejecuta esa llamada y el modelo recibe solo los resultados, con las herramientas cerradas: el texto del dueño no se le pasa. Si no coincide, la aclaración se borra y el mensaje sigue como pregunta nueva.
    - **Si el modelo pide una aclaración**, agrega al final de su texto un bloque `<opciones>` con la llamada de cada opción. El servidor lo quita del texto, lo valida y lo guarda (§6).
-   - **Fuera de tiempo** (15 s de una petición o 25 s en total): si alguna herramienta ya respondió con datos, se envía la plantilla de `plantilla.ts` con esos resultados —con su período y «datos hasta», aunque el período sea viejo— y se registra `fuera_de_tiempo_plantilla`. Vale también para lo que alcanzó a responder en una ronda a medias. Sin ningún resultado con datos, la respuesta fija de falla.
+   - **Fuera de tiempo** (15 s de una petición o 25 s en total): si alguna herramienta que no sea `buscar_productos` ya respondió con datos, se envía la plantilla de `plantilla.ts` con esos resultados —con su período, «datos hasta» aunque el período sea viejo, y el aviso de §5— y se registra `fuera_de_tiempo_plantilla`. Vale también para lo que alcanzó a responder en una ronda a medias. Sin ningún resultado con datos, o solo con resultados de `buscar_productos`, la respuesta fija de falla.
 8. Guarda de cifras (R1).
 9. Envío de la respuesta, partida si pasa de 4096 caracteres.
 10. Se suma el costo (tokens de `usage` × precios) en KV y se escribe el registro técnico.
@@ -80,9 +80,11 @@ Límite de la plataforma: Cloudflare cancela lo que sigue pendiente en `waitUnti
   | «N días» | Los días que abarca un período resuelto, o un campo de cantidad |
 
 - El tipo de cada campo está en un solo lugar, `bot/src/campos.ts`, armado con las columnas de CONTRATO §2 y §3 y las claves de las seis herramientas (§4.3). **Un campo sin tipo no respalda nada**, y `pruebas/campos.test.ts` falla si una columna del contrato o una clave de un resultado queda sin clasificar.
-- Los textos de la base (nombres, motivos, etiquetas) respaldan las cifras que traen escritas, con el tipo con que están escritas. Los ids y la posición de un elemento de «Para revisar» no respaldan nada.
+- Los textos de la base (nombres, motivos, etiquetas) respaldan las cifras que traen escritas, con el tipo con que están escritas.
+- Los ids y las posiciones no respaldan nada: ni el `puesto` del ranking de ventas ni el `orden` y la `prioridad` de «Para revisar» (son 1, 2, 3… y respaldarían cualquier cantidad pequeña). «Los 5 más vendidos» lo respalda el `limite` que el ranking de ventas devuelve (el que aplicó el servidor: 5 si el modelo no pidió otro) o un total de filas (`total_productos`, `total_filas`) que valga 5. El número de una lista al empezar el renglón no se revisa: ordena, no es una cifra del negocio.
 - La pregunta del dueño respalda por valor, con cualquier tipo: repetirle un número que él escribió no es inventar.
 - Si alguna cifra no tiene respaldo, se registra `cifra_sin_respaldo` (sin el texto) y se responde con una plantilla armada con los resultados de las herramientas.
+- La misma plantilla responde cuando se acaba el tiempo (§2, paso 7), con dos diferencias: si solo hay resultados de `buscar_productos` no sale (va la respuesta fija de falla), y su última línea es fija: «Esto es lo que alcancé a consultar; puede faltar información.» La plantilla de la guarda no lleva ese aviso.
 
 ## 6. Estado en KV (un namespace, `ESTADO`)
 

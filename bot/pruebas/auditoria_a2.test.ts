@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import gitignore from "../../.gitignore?raw";
 import paquete from "../package.json";
 import leeme from "../README.md";
+import { afirmaUnDato, cifrasConRespaldo, extraerCifras, revisarCifras } from "../src/guarda_cifras";
 import { HERRAMIENTAS } from "../src/herramientas";
 import { MAX_CUERPO_BYTES, MAX_PREGUNTA, PLAZO_ENTREGA_MS, procesar } from "../src/index";
 import { depurar, FUNCION_DESCONOCIDA, FUNCIONES_INTERNAS } from "../src/registro";
@@ -213,5 +214,110 @@ describe("A2-06 · `funcion` del registro es una lista cerrada", () => {
     expect(registros.leer()).toContainEqual(expect.objectContaining({
       evento: "herramienta", funcion: FUNCION_DESCONOCIDA, error_herramienta: "herramienta_desconocida",
     }));
+  });
+});
+
+// ------------------------------------------------------------------ A2-01
+
+describe("A2-01 · la pregunta solo respalda el mismo dato, con su tipo; los errores, nada", () => {
+  const RESUMEN = { vendio: { actual: "575.00" }, productos_vendidos: { actual: 67 } };
+  const VENTAS = { productos_base: [{ producto_base: "Gallo", base_unidades: 22, base_importe: "500.00" }] };
+  const revisar = (respuesta: string, pregunta: string, resultados: unknown[] = []) =>
+    revisarCifras(respuesta, { resultados, pregunta });
+
+  test("una cantidad pedida no certifica ventas en quetzales", () => {
+    expect(revisar("Ventas: Q3.", "Muestre los 3 productos principales").ok).toBe(false);
+    expect(revisar("El total fue de Q3.", "Muestre los 3 productos principales").sinRespaldo).toEqual(["q:3"]);
+  });
+
+  test("los límites de un error de validación no son cantidades del negocio", () => {
+    const error = { error: { codigo: "limite_fuera_de_rango", minimo: 1, maximo: 20 } };
+    const respaldo = cifrasConRespaldo({ pregunta: "", resultados: [error] });
+    expect(respaldo.cantidad.size).toBe(0);
+    expect(revisar("Quedan 20 Gallos.", "", [error]).ok).toBe(false);
+  });
+
+  test("ningún metadato de un error respalda una cifra: ni los nombres que repite ni un campo con nombre de dato", () => {
+    const errores = [
+      { error: { codigo: "categoria_desconocida", desconocidas: ["oferta 2x1 a 40"], validas: ["Cervezas", "Tragos 3x100"] } },
+      { error: { codigo: "demasiados_productos", maximo: 20, importe: "999.00", cantidad: 15, porcentaje: 12 } },
+    ];
+    const respaldo = cifrasConRespaldo({ pregunta: "", resultados: errores });
+    for (const tipo of ["dinero", "cantidad", "porcentaje", "dias"] as const) expect(respaldo[tipo].size, tipo).toBe(0);
+    expect(respaldo.fechas).toEqual([]);
+    for (const respuesta of ["Se vendieron 40.", "Hay 100 tragos.", "Vendió Q999.", "Subió 12%.", "Puedo mostrar hasta 20."]) {
+      expect(revisar(respuesta, "", errores).ok, respuesta).toBe(false);
+    }
+  });
+
+  test("un error junto a un resultado bueno: el bueno respalda; el error, no", () => {
+    const error = { error: { codigo: "limite_fuera_de_rango", minimo: 1, maximo: 20 } };
+    expect(revisar("De Gallo se vendieron 22 (Q500).", "", [error, VENTAS]).ok).toBe(true);
+    expect(revisar("De Gallo se vendieron 20.", "", [error, VENTAS]).sinRespaldo).toEqual(["c:20"]);
+  });
+
+  test("el texto que se buscó es un eco de la conversación: no respalda cifras", () => {
+    const busqueda = { texto_buscado: "gallo 40", productos: [{ producto_id: 1, nombre: "Gallo", precio_venta_actual: "20.00" }] };
+    expect(revisar("Gallo cuesta Q20.", "", [busqueda]).ok).toBe(true);
+    expect(revisar("Hay 40 Gallos.", "", [busqueda]).ok).toBe(false);
+  });
+
+  test("el mismo dato que escribió el dueño, con su tipo, sí pasa", () => {
+    expect(revisar("Estos son los 5 más vendidos.", "dame el top cinco").ok).toBe(true);
+    expect(revisar("Estos son los 5 más vendidos.", "dame los 5 más vendidos").ok).toBe(true);
+    expect(revisar("Todavía no llega a Q1,000: vendió Q575.", "¿ya llegamos a Q1,000?", [RESUMEN]).ok).toBe(true);
+    expect(revisar("Sí, ya pasó de Q500: vendió Q575.", "¿ya pasamos de 500 quetzales?", [RESUMEN]).ok).toBe(true);
+    expect(revisar("No tengo datos de hace 400 días.", "¿y hace 400 días?").ok).toBe(true);
+    expect(revisar("No tengo datos de los últimos 400 días.", "¿y los últimos 400?").ok).toBe(true);
+    expect(revisar("No encuentro ventas del 15 de noviembre.", "¿cuánto se vendió el 15 de noviembre?").ok).toBe(true);
+  });
+
+  test.each([
+    ["una cantidad como importe", "Vendió Q5 en total.", "dame el top 5"],
+    ["un importe como cantidad", "Se vendieron 1,000 cervezas.", "¿ya llegamos a Q1,000?"],
+    ["un importe como porcentaje", "Subió 1,000%.", "¿ya llegamos a Q1,000?"],
+    ["unos días como cantidad", "Se vendieron 400.", "¿y hace 400 días?"],
+    ["el día de una fecha como cantidad", "Se vendieron 15 cervezas.", "¿cuánto se vendió el 15 de noviembre?"],
+    ["el año de una fecha como importe", "Vendió Q2,026.", "¿cómo nos fue en noviembre de 2026?"],
+    ["una hora como cantidad", "Quedan 7 cervezas.", "¿y a las 7:00?"],
+  ])("el número de la pregunta no cambia de tipo: %s", (_caso, respuesta, pregunta) => {
+    expect(revisar(respuesta, pregunta, [VENTAS]).ok).toBe(false);
+  });
+
+  test.each([
+    ["lo vendido", "Sí, ya vendió Q1,000.", "¿ya llegamos a Q1,000?"],
+    ["lo vendido, en unidades", "Sí, se vendieron 40 Gallos.", "¿se vendieron 40 gallos ayer?"],
+    ["lo vendido, con la medida detrás", "Sí: 40 Gallos vendidos.", "¿se vendieron 40 gallos ayer?"],
+    ["las existencias", "Quedan 24 cervezas.", "¿quedan las 24 que compramos?"],
+    ["las existencias, con «hay»", "Sí, hay 24.", "¿quedan las 24 que compramos?"],
+    ["las existencias, con la medida detrás", "Son 24 en bodega.", "¿quedan las 24 que compramos?"],
+    ["la ganancia", "La ganancia fue de Q300.", "¿ganamos Q300?"],
+    ["la ganancia, con la medida detrás", "Sí: Q300 de ganancia.", "¿ganamos Q300?"],
+    ["un total", "El total es Q1,000.", "¿ya llegamos a Q1,000?"],
+    ["lo que se lleva", "Llevan Q1,000.", "¿ya llegamos a Q1,000?"],
+  ])("un número de la pregunta nunca vale como dato del negocio: %s", (_caso, respuesta, pregunta) => {
+    // Los resultados no traen esa cifra: solo estaba en la pregunta.
+    expect(revisar(respuesta, pregunta, [RESUMEN, VENTAS]).ok).toBe(false);
+  });
+
+  test("si los resultados SÍ traen la cifra, afirmarla es correcto", () => {
+    expect(revisar("Sí, se vendieron 22 Gallos.", "¿se vendieron 22 gallos ayer?", [VENTAS]).ok).toBe(true);
+    expect(revisar("No: se vendieron 22, no 40.", "¿se vendieron 40 gallos ayer?", [VENTAS]).ok).toBe(true);
+    expect(revisar("Sí, ya vendió Q575.", "¿ya llegamos a Q575?", [RESUMEN]).ok).toBe(true);
+  });
+
+  test("`afirmaUnDato` mira solo las palabras pegadas a la cifra, dentro de su frase", () => {
+    const afirma = (frase: string, cual = 0) => {
+      const { analizado, lugares } = extraerCifras(frase);
+      return afirmaUnDato(analizado, lugares[cual]![0], lugares[cual]![1]);
+    };
+    for (const frase of ["Se vendieron 40.", "Quedan 40", "hay 40", "Vendió Q40", "40 vendidos", "40 unidades vendidas", "Q40 de ganancia", "Ventas: Q40"]) {
+      expect(afirma(frase), frase).toBe(true);
+    }
+    for (const frase of ["Estos son los 5 más vendidos.", "El top 5 de ayer", "Todavía no llega a Q1,000", "Ya pasó de Q500", "No tengo datos de hace 400 días"]) {
+      expect(afirma(frase), frase).toBe(false);
+    }
+    // La coma corta la frase: en «se vendieron 22, no 40» solo el 22 va afirmado.
+    expect([afirma("Se vendieron 22, no 40.", 0), afirma("Se vendieron 22, no 40.", 1)]).toEqual([true, false]);
   });
 });

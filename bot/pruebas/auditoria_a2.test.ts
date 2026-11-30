@@ -10,9 +10,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import gitignore from "../../.gitignore?raw";
 import paquete from "../package.json";
 import leeme from "../README.md";
+import * as guarda from "../src/guarda_cifras";
 import { afirmaUnDato, cifrasConRespaldo, extraerCifras, revisarCifras } from "../src/guarda_cifras";
 import { crearContexto, ejecutarHerramienta, HERRAMIENTAS } from "../src/herramientas";
 import { MAX_CUERPO_BYTES, MAX_PREGUNTA, PLAZO_ENTREGA_MS, procesar } from "../src/index";
+import { textoVisible } from "../src/pregunta";
 import { depurar, FUNCION_DESCONOCIDA, FUNCIONES_INTERNAS, hashChat } from "../src/registro";
 import { claveUltima, consultasParaRecordar, guardarUltima, leerUltima } from "../src/seguimiento";
 import { enviarMensaje, esUpdate, TIEMPO_ENVIO_MS } from "../src/telegram";
@@ -411,5 +413,35 @@ describe("A2-03 · el seguimiento guarda solo parámetros efectivos", () => {
     const guardado = (await env.ESTADO.get(claveUltima(chat)))!;
     expect(guardado).not.toMatch(/dueño|palabras|extra/);
     expect(JSON.parse(guardado)).toEqual({ v: 2, en: AHORA.getTime(), consultas: [{ funcion: "ventas", parametros: { ...BASE, periodo: null } }] });
+  });
+});
+
+// ------------------------------------------------------------------ A2-02
+
+describe("A2-02 · la guarda revisa exactamente el texto que llega al chat", () => {
+  test("lo revisado y lo enviado son el mismo texto, ya sin markdown", async () => {
+    const revision = vi.spyOn(guarda, "revisarCifras");
+    const red = interceptarRed([
+      { llamadas: [{ nombre: "resumen", argumentos: { periodo: "no es un período" } }] },
+      { texto: "**No pude** consultar `eso`." },
+    ]);
+    await procesar(env, siguienteUpdate++, mensajeDe("¿cómo nos fue ayer?"), AHORA);
+    expect(red.enviados.map((e) => e.text)).toEqual(["No pude consultar eso."]);
+    expect(revision).toHaveBeenCalledTimes(1);
+    expect(revision.mock.calls[0]![0]).toBe(red.enviados[0]!.text);
+  });
+
+  test("una cifra que solo aparece al quitar el markdown se revisa como va a salir", async () => {
+    // «1`2» son un 1 y un 2 (los dos escritos por el dueño); sin las comillas es un 12 que nadie escribió.
+    expect(textoVisible("Solo veo 1`2 productos.")).toBe("Solo veo 12 productos.");
+    expect(revisarCifras("Solo veo 1`2 productos.", { resultados: [], pregunta: "¿el 1 o el 2?" }).ok).toBe(true);
+    const red = interceptarRed([
+      { llamadas: [{ nombre: "resumen", argumentos: { periodo: "no es un período" } }] },
+      { texto: "Solo veo 1`2 productos." },
+    ]);
+    const registros = capturarRegistros();
+    await procesar(env, siguienteUpdate++, mensajeDe("¿el 1 o el 2?"), AHORA);
+    expect(registros.leer().map((r) => r.evento)).toContain("cifra_sin_respaldo");
+    expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.sinDato]);
   });
 });

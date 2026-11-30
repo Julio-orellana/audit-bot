@@ -102,6 +102,15 @@ export function productosEncontrados(conversacion: Pick<Conversacion, "ejecucion
   return encontrados;
 }
 
+/**
+ * El texto del modelo tal como lo vería el dueño: sin las marcas de markdown (Telegram
+ * las mostraría escritas) y sin las palabras que el PDF no usa. Es el único texto del
+ * modelo que se revisa y el único que se envía.
+ */
+export function textoVisible(textoDelModelo: string): string {
+  return sinPalabrasProhibidas(sinMarkdown(textoDelModelo));
+}
+
 /** La herramienta con datos que respondió la pregunta (la última), para el registro. */
 function funcionPrincipal(conversacion: Conversacion): string {
   const nombres = conversacion.ejecuciones.map((e) => e.nombre);
@@ -251,15 +260,20 @@ export async function responderPregunta(
 
   await recordar();
 
+  // Lo que de verdad se le enviaría al dueño. Se limpia UNA vez, y ese mismo texto es el
+  // que revisa la guarda y el que sale: quitar las marcas de markdown puede juntar dos
+  // cifras («1`2» → «12») y lo revisado no puede ser distinto de lo enviado (A2-02).
+  const visible = textoVisible(texto);
+
   // Pedido de escritura: la respuesta fija, letra por letra (spec §3, CA-6).
-  if (conversacion.ejecuciones.length === 0 && esSoloConsulta(texto)) {
+  if (conversacion.ejecuciones.length === 0 && esSoloConsulta(visible)) {
     return { texto: TEXTOS.soloConsulta, registro: { ...registro, funcion: "solo_consulta" } };
   }
 
   const deRespaldo = () => armarPlantilla(resultados, hoy) ?? TEXTOS.sinDato;
 
   // El modelo no escribió nada: con resultados, la plantilla; sin ellos, no hay qué decir.
-  if (texto === "") {
+  if (visible === "") {
     if (aclaracion !== undefined) registrar({ evento: "aclaracion_invalida", chat, funcion: registro.funcion! });
     if (resultados.length === 0) {
       return { texto: TEXTOS.falla, registro: { ...registro, evento: "error", codigo_error: "modelo_respuesta" } };
@@ -269,7 +283,7 @@ export async function responderPregunta(
 
   // Guarda de cifras (R1): cada cifra de la respuesta tiene que estar, con su tipo, en los
   // resultados o en la pregunta. Si no, el texto del modelo no se envía.
-  const revision = revisarCifras(texto, { resultados: resultados.map((r) => r.resultado), pregunta });
+  const revision = revisarCifras(visible, { resultados: resultados.map((r) => r.resultado), pregunta });
   if (!revision.ok) {
     registrar({ evento: "cifra_sin_respaldo", chat, funcion: registro.funcion! });
     return { texto: sinPalabrasProhibidas(deRespaldo()), registro };
@@ -283,5 +297,5 @@ export async function responderPregunta(
     });
     registrar({ evento: guardada ? "aclaracion_guardada" : "aclaracion_invalida", chat, funcion: registro.funcion! });
   }
-  return { texto: sinPalabrasProhibidas(sinMarkdown(texto)), registro };
+  return { texto: visible, registro };
 }

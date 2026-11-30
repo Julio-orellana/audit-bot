@@ -579,6 +579,56 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
   });
 
+  test("aclaración entre productos: «la lata» ejecuta la de Gallo lata; en KV solo ids y nombres del catálogo", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    const opcion = (id: number) => ({
+      herramienta: "existencias", parametros: { producto_ids: [id], categorias: null, orden: null, limite: null }, producto_id: id,
+    });
+    const pregunta = "¿Gallo o Gallo lata?";
+    // 1. buscar_productos trae Gallo (1), Gallo lata (2) y Cubetazo gallo (3); el modelo pregunta cuál.
+    const primera = await preguntar("¿cuántos gallos quedan?", [
+      { llamadas: [BUSCAR_GALLO] }, { texto: `${pregunta}\n<opciones>${JSON.stringify([opcion(1), opcion(2)])}</opciones>` },
+    ], { entorno });
+    expect(primera.textos).toEqual([pregunta]);
+    expect(primera.registros.map((r) => r.evento)).toEqual(["herramienta", "aclaracion_guardada", "mensaje"]);
+    const crudo = (await env.ESTADO.get(claveAclaracion(chat)))!;
+    expect(JSON.parse(crudo).opciones).toEqual([{ ...opcion(1), nombre: "gallo" }, { ...opcion(2), nombre: "gallo lata" }]);
+    expect(crudo).not.toMatch(/quedan|\?/);
+    vi.restoreAllMocks();
+
+    // 2. «la lata»: el servidor ejecuta existencias de Gallo lata y el modelo solo redacta.
+    const respuesta = "Quedan 19 Gallo lata. Datos hasta las 11:48 p. m. del miércoles 18 de noviembre.";
+    const segunda = await preguntar("la lata", [{ texto: respuesta }], { entorno, ahora: new Date(AHORA.getTime() + 60_000) });
+    expect(segunda.textos).toEqual([respuesta]);
+    expect(segunda.peticiones).toHaveLength(1);
+    expect(herramientasAbiertas(segunda.peticiones[0]!)).toBe(false);
+    const mensaje = mensajeRecibido(segunda.peticiones[0]!);
+    expect(mensaje).toContain(`- existencias ${JSON.stringify(opcion(2).parametros)}`);
+    expect(mensaje).not.toMatch(/la lata|mensaje_del_dueno/);
+    expect(segunda.registros.map((r) => [r.evento, r.funcion])).toEqual([
+      ["aclaracion_elegida", "existencias"], ["herramienta", "existencias"], ["mensaje", "existencias"],
+    ]);
+    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(JSON.stringify(await env.ESTADO.get(claveUltima(chat)))).not.toMatch(/la lata/);
+  });
+
+  test("aclaración entre productos con un producto_id que no salió en la conversación: no se guarda", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    const opcion = (id: number) => ({
+      herramienta: "existencias", parametros: { producto_ids: [id], categorias: null, orden: null, limite: null }, producto_id: id,
+    });
+    const bloque = `¿Gallo o Gallo lata?\n<opciones>${JSON.stringify([opcion(1), opcion(99)])}</opciones>`;
+    const conBusqueda = await preguntar("¿cuántos gallos quedan?", [{ llamadas: [BUSCAR_GALLO] }, { texto: bloque }], { entorno });
+    expect(conBusqueda.textos).toEqual(["¿Gallo o Gallo lata?"]);
+    expect(conBusqueda.registros.map((r) => r.evento)).toEqual(["herramienta", "aclaracion_invalida", "mensaje"]);
+    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    vi.restoreAllMocks();
+    // Sin buscar_productos en esa conversación, ni siquiera los ids buenos valen.
+    const sinBusqueda = await preguntar("¿cuántos gallos quedan?", [{ texto: bloque.replaceAll("99", "2") }], { entorno });
+    expect(sinBusqueda.registros.map((r) => r.evento)).toEqual(["aclaracion_invalida", "mensaje"]);
+    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+  });
+
   test.each([
     ["15 s de una petición", { porLlamadaMs: 300, totalMs: 10_000 }, "modelo_tiempo"],
     ["25 s en total", { porLlamadaMs: 5_000, totalMs: 2_500 }, "tiempo_total"],

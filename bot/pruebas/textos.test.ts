@@ -134,7 +134,8 @@ describe("instrucciones del modelo (plan §3)", () => {
 
   test("el tamaño: cabe de sobra y no crece sin que se note", () => {
     expect(texto.length).toBeGreaterThan(3_000);
-    expect(texto.length).toBeLessThan(10_000);
+    // 11 000 desde las aclaraciones entre productos (con su ejemplo) y la regla A09 del faltante reducido.
+    expect(texto.length).toBeLessThan(11_000);
   });
 });
 

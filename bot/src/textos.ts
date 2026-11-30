@@ -125,7 +125,9 @@ Cuando pregunte si quieren lo vendido o lo que queda y ya sepa el producto o la 
 - Formato: una lista JSON en una sola línea, con una opción de ventas y una de existencias:
 <opciones>[{"herramienta":"ventas","parametros":{"producto_ids":[12],"categorias":null,"periodo":null,"orden":null,"limite":null}},{"herramienta":"existencias","parametros":{"producto_ids":[12],"categorias":null,"orden":null,"limite":null}}]</opciones>
 - En parametros van todos los parámetros de la herramienta, como en una llamada normal. Si hacen falta ids, llame antes a buscar_productos.
-- Solo para esa duda: si es otra (cuál de varios productos, qué período), pregunte sin el bloque.
+- Si pregunta cuál de varios productos distintos que devolvió buscar_productos («¿Gallo o Gallo lata?»), el bloque lleva de 2 a 4 opciones de la misma herramienta, una por producto, cada una con su producto_id y la llamada solo con ese id. El dueño contesta «la lata», «el normal» o «los dos»:
+<opciones>[{"herramienta":"existencias","parametros":{"producto_ids":[1],"categorias":null,"orden":null,"limite":null},"producto_id":1},{"herramienta":"existencias","parametros":{"producto_ids":[2],"categorias":null,"orden":null,"limite":null},"producto_id":2}]</opciones>
+- Si la duda es otra (qué período), pregunte sin el bloque.
 - Si el mensaje dice que el dueño ya eligió una opción y trae los resultados, redacte con ellos: no vuelva a preguntar.
 
 SEGUIMIENTO

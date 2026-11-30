@@ -5,7 +5,7 @@
 | Estado | Borrador para aprobar |
 | Fase | 2 (y la prueba de la fase 3) |
 | Depende de | 001-vistas-reportes |
-| Diseño aprobado | Rediseño del 29/11/2026: A4 de 4 páginas, a partir de la plantilla «A4 Informe de Ventas Moderno Azul y Verde» de Canva (`referencias/plantilla-canva.png`, solo como referencia de estilo y fuera del repositorio). Muestras en `reporte/muestras/`. Reemplaza al diseño de una página de `referencias/reporte-diario-ejemplo.pdf`. |
+| Diseño aprobado | Rediseño del 29/11/2026: A4 de 4 páginas, a partir de la plantilla «A4 Informe de Ventas Moderno Azul y Verde» de Canva (`referencias/plantilla-canva.png`, solo como referencia de estilo y fuera del repositorio). Muestras en `reporte/muestras/`. Reemplaza al diseño de una página. |
 
 ## 1. Objetivo
 
@@ -25,7 +25,7 @@ Cada mañana, cada dueño recibe en su chat privado de Telegram un PDF de **4 p�
 
 - Colores: azul marino `#16177B` (títulos, cifras y encabezados de tabla); verde menta `#00F4B2` (barras de las tarjetas, encabezados de gráfico y día resaltado); azul `#2D8BBA` (segundo color de los gráficos); gris `#EDEDED` y `#F4F4F4` (fondos de tarjetas y recuadros); rojo `#C0392B` (pérdidas y ganancia negativa).
 - Tipografía Montserrat (licencia OFL, en `reporte/fuentes/` con su licencia): Light en mayúsculas para los títulos grandes; Regular y SemiBold para lo demás. Se incrusta solo el subconjunto de letras usadas. Ningún texto mide menos de 9 pt.
-- **En cada página:** encabezado con la marca «AY LUPITA» en texto, líneas onduladas arriba a la derecha (dibujadas por código; son el único adorno que llega al borde de la hoja) y «Página N de 4»; de la página 2 en adelante, también el nombre del reporte y su período. Pie con «Datos registrados en el sistema hasta las 2:15 a. m. del jueves 19 de noviembre», tomado de `reportes.corte_datos`.
+- **En cada página:** encabezado con la marca «AY LUPITA» en texto, líneas onduladas en la esquina de arriba a la derecha, por encima de la línea fina del título y sin cruzar el título grande (dibujadas por código; son el único adorno que llega al borde de la hoja) y «Página N de 4»; de la página 2 en adelante, también el nombre del reporte y su período. Pie con «Datos registrados en el sistema hasta las 2:15 a. m. del jueves 19 de noviembre», tomado de `reportes.corte_datos`.
 
 **Página 1 · Resumen**
 

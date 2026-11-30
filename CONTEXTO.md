@@ -4,7 +4,7 @@ Documento de arranque del proyecto nuevo. Resume lo que se decidió el 19/11/202
 
 ## 1. La idea en una frase
 
-Cada mañana, los dueños del bar (un matrimonio) reciben en Telegram un **PDF de una página, en lenguaje sencillo**, con la ganancia y la pérdida del día anterior y lo que hay que revisar. Además pueden **preguntarle al bot** cosas como «¿cuántas cervezas hay?» o «¿cuántos Gallos se vendieron esta semana?».
+Cada mañana, los dueños del bar (un matrimonio) reciben en Telegram un **PDF A4 de 4 páginas (diseño del 29/11/2026), en lenguaje sencillo**, con la ganancia y la pérdida del día anterior y lo que hay que revisar. Además pueden **preguntarle al bot** cosas como «¿cuántas cervezas hay?» o «¿cuántos Gallos se vendieron esta semana?».
 
 ## 2. Para quién y por qué
 

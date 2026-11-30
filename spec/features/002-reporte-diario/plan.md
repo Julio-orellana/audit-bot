@@ -44,7 +44,7 @@ Dependencias fijadas en `reporte/requirements.txt`: `psycopg[binary]`, `reportla
   - Página 2: 10 + 5 filas y la dona caben siempre; un nombre largo se parte en dos líneas y, si aun así no cabe, se corta con «…».
   - Página 3: «Se está acabando» (10 filas) y después todas las pérdidas que quepan, con «Y N más: véalos en Audit App».
   - Página 4: hasta 25 frases, las que quepan; el resto se cuenta en «Y N más: véalos en Audit App».
-- Las líneas onduladas son curvas de Bézier calculadas en `pdf.py` (sin imágenes) y quedan fuera de la zona de texto.
+- Las líneas onduladas son curvas calculadas en `pdf.py` (sin imágenes). Lo que se ve queda en la esquina de arriba a la derecha: desde x = 428 pt y por encima de la línea fina del título; debajo de ellas solo está «Página N de 4», con fondo blanco. Lo comprueba una prueba.
 - `pdf.dibujar(contenido)` devuelve los bytes del PDF: mismo contenido → mismos bytes (`invariant=1`).
 
 ## 4. Frases de «Para revisar» (`textos.py`)

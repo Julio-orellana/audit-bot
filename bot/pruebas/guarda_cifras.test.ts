@@ -559,6 +559,25 @@ describe("plantilla de respaldo", () => {
     expect(pendientes).toContain("Datos hasta las 11:48 p. m.");
   });
 
+  test("un faltante confirmado solo en parte no se atribuye a nadie (auditoría A1, A09)", () => {
+    const reducido = (cantidad_confirmada: number) => ({
+      ...PENDIENTES, total_filas: 1,
+      elementos: [{
+        orden: 1, prioridad: 2, tipo: "faltante_reducido", dia: "2026-11-18", momento: "2026-11-18T10:00:00-06:00",
+        producto: "Gallo", cantidad: 6, monto: "48.00", quien: "Ana", motivo: "se recalculó", abierto: false,
+        detalle: { fecha_conteo: "2026-11-16", contado: 4, diferencia: -6, costo_unitario: "12.00", cantidad_confirmada },
+        referencia: "discrepancia:9",
+      }],
+    });
+    const texto = armarPlantilla([{ nombre: "pendientes_revision", resultado: reducido(2) }], HOY)!;
+    expect(texto).toContain("- En el conteo del lunes 16 de noviembre faltaban 6 Gallo; al cerrarlo se confirmaron 2.");
+    expect(texto).not.toMatch(/Ana|se recalculó|Q48/);
+    expect(armarPlantilla([{ nombre: "pendientes_revision", resultado: reducido(1) }], HOY))
+      .toContain("al cerrarlo se confirmó 1.");
+    expect(armarPlantilla([{ nombre: "pendientes_revision", resultado: reducido(0) }], HOY))
+      .toContain("faltaban 6 Gallo; al cerrarlo no se confirmó ninguno.");
+  });
+
   test("ranking, categorías y precios", () => {
     expect(armarPlantilla([{ nombre: "ventas", resultado: RANKING }], HOY)).toContain("Lo más vendido, miércoles 18 de noviembre de 2026:\n1. Gallo: 9, Q225\n2. Cubetazo gallo: 1, Q350");
     const categoria = armarPlantilla([{ nombre: "ventas", resultado: CATEGORIA }], HOY)!;

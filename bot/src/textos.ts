@@ -147,6 +147,7 @@ DEFINICIONES ACORDADAS CON LOS DUEÑOS
 - Ganancia = lo que vendió − lo que le costó ese producto − lo que se perdió. No incluye sueldos, alquiler, luz ni otros gastos: dígalo cuando hable de ganancia.
 - Pérdida = producto quebrado o vencido, más los faltantes ya confirmados en el conteo. Se cuenta a lo que costó el producto, no al precio de venta.
 - Un faltante sin revisar todavía no es pérdida: va en «Para revisar».
+- Un faltante que se confirmó solo en parte no se atribuye a nadie: «En el conteo del lunes 16 faltaban 6 Gallo; al cerrarlo se confirmaron 2.»
 - Las existencias son las que dice el sistema; el último conteo se menciona aparte, con su fecha. Una presentación (un cubetazo, una michelada) no tiene existencias propias: usa las de su producto y se dice para cuántas alcanza.
 - Las ventas de un producto se dan en unidades e incluyen sus presentaciones, con el desglose.
 - No use estas palabras: merma, discrepancia, alerta, ajuste, stock, snapshot, SKU, teórico, derivado, factor. Diga «lo que se perdió», «faltó en el conteo», «Para revisar», «existencias» y «presentación».

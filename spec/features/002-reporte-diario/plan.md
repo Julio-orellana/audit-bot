@@ -27,7 +27,7 @@ Dependencias fijadas en `reporte/requirements.txt`: `psycopg[binary]`, `reportla
   - `resumen_comparado`: el día contra el mismo día de la semana anterior; la semana contra la anterior; el mes contra el anterior.
   - `resumen_por_dia`: los últimos 7 días (diario) o los días del período (semanal y mensual), para el gráfico y para el mejor y el peor día.
   - `ventas_por_producto`: `:orden` = `mas` con límite 10 y `menos` con límite 5.
-  - `categorias` y luego `ventas_por_categoria` con todas sus categorías y sin límite, para la dona (se toma `categoria_importe` de cada una).
+  - `categorias` y luego `ventas_por_categoria` con todas sus categorías y sin límite, para las barras de categorías (se toma `categoria_importe` de cada una).
   - `existencias`: `:orden` = `menos`, límite 10, sin filtros.
   - `perdidas`, `confirmadas_despues` (D3 = A, con el período como ventana de confirmación), `para_revisar`, `registros_tardios` y `corte`.
   - **Ventana de `registros_tardios`** para el reporte del día D: `:antes_de` = D, `:desde_registro` = D a las 6:45 a. m. y `:hasta_registro` = D+1 a las 6:45 a. m. (Guatemala). Las ventanas de días seguidos no se traslapan, así que cada registro atrasado sale en un solo reporte. Las 6:45 es un poco antes del primer horario de envío (6:47); si ese envío falla y sale el de las 7:27, un registro hecho entre las 6:45 y las 7:27 puede aparecer en los dos reportes. Se acepta.
@@ -41,9 +41,15 @@ Dependencias fijadas en `reporte/requirements.txt`: `psycopg[binary]`, `reportla
 - **Dibujo propio con el `canvas`**, no platypus: cada página tiene un lugar fijo y no se pasa contenido de una a otra, así que basta medir antes de dibujar. Cada bloque recibe la `y` y devuelve la nueva. Un `_Lienzo` sin canvas mide sin pintar y anota la caja de todo lo dibujado por página.
 - **Qué cabe:**
   - Página 1: tarjetas, franja de la cuenta, «Lo más importante» y pie van primero; el gráfico toma el alto que queda (como mínimo 110 pt).
-  - Página 2: 10 + 5 filas y la dona caben siempre; un nombre largo se parte en dos líneas y, si aun así no cabe, se corta con «…».
+  - Página 2: 10 + 5 filas y hasta 8 barras de categorías caben siempre; un nombre largo se parte en dos líneas y, si aun así no cabe, se corta con «…».
   - Página 3: «Se está acabando» (10 filas) y después todas las pérdidas que quepan, con «Y N más: véalos en Audit App».
   - Página 4: hasta 25 frases, las que quepan; el resto se cuenta en «Y N más: véalos en Audit App».
+- **Gráficas** (rediseño del 29/11/2026), todas dibujadas con rectángulos y texto, sin ejes ni leyenda:
+  - Días del diario y del semanal: barras horizontales; el alto de cada fila es el que queda dividido entre 7 (como máximo 24 pt). La barra más larga es la del día que más vendió; un día en Q0 lleva una barra de 2 pt.
+  - Días del mensual: columnas; arriba, una franja de dos líneas para el monto y la fecha del mejor y del peor día. Si quedan encimados se separan, sin salirse de los márgenes. Abajo, los días 1, 8, 15, 22 y 29.
+  - Categorías: una barra por categoría con el nombre encima, en el recuadro de 212 pt junto a «Lo que menos se vendió».
+  - `textos.py` decide qué día se resalta y cuáles llevan nota (el mejor y el peor día, con la misma regla de «Lo más importante») y escribe cada monto con el formato de §5 del spec. `pdf.py` solo mide el largo de las barras.
+  - Las flechas ▲ y ▼ de la tarjeta «Vendió en total» son glifos de Montserrat (las tres variantes los tienen; lo comprueba una prueba). Se dibujan a 14 pt porque a 9.5 pt miden 4 pt de alto.
 - Las líneas onduladas son curvas calculadas en `pdf.py` (sin imágenes). Lo que se ve queda en la esquina de arriba a la derecha: desde x = 428 pt y por encima de la línea fina del título; debajo de ellas solo está «Página N de 4», con fondo blanco. Lo comprueba una prueba.
 - `pdf.dibujar(contenido)` devuelve los bytes del PDF: mismo contenido → mismos bytes (`invariant=1`).
 

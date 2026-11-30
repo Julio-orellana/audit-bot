@@ -6,7 +6,8 @@ import { describe, expect, test } from "vitest";
 import { ahoraEnGuatemala } from "../src/formato";
 import { HERRAMIENTAS } from "../src/herramientas";
 import {
-  esSoloConsulta, instrucciones, INSTRUCCIONES_FIJAS, mensajeParaModelo, PALABRAS_PROHIBIDAS, pistas,
+  esSoloConsulta, instrucciones, INSTRUCCIONES_FIJAS, INTENCIONES, intencionCerrada, mensajeParaModelo, PALABRAS_PROHIBIDAS, pistas,
+  preguntaEntreProductos,
   sinMarkdown, sinPalabrasProhibidas, TEXTOS,
 } from "../src/textos";
 
@@ -81,13 +82,13 @@ describe("instrucciones del modelo (plan §3)", () => {
   });
 
   test("pide aclaración en las preguntas ambiguas", () => {
-    expect(texto).toContain("«¿Cuántos se vendieron o cuántos quedan?»");
-    expect(texto).toContain("délos por separado o pregunte cuál. Nunca los sume");
+    expect(texto).toContain("no suponga: escriba ACLARAR con el bloque <opciones>");
+    expect(texto).toContain("délos por separado o pregunte cuál (ACLARAR con el bloque <opciones>). Nunca los sume");
     expect(texto).toContain("sugiera los nombres más parecidos");
   });
 
   test("ante un pedido de escritura, la respuesta fija y ninguna herramienta", () => {
-    expect(texto).toContain(`no llame a ninguna herramienta y conteste exactamente esto, sin agregar nada:\n${TEXTOS.soloConsulta}`);
+    expect(texto).toContain(`no llame a ninguna herramienta y escriba solo la clave SOLO_CONSULTA. El servidor contesta: «${TEXTOS.soloConsulta}».`);
   });
 
   test("trato de usted, sin markdown y unos 600 caracteres", () => {
@@ -134,8 +135,8 @@ describe("instrucciones del modelo (plan §3)", () => {
 
   test("el tamaño: cabe de sobra y no crece sin que se note", () => {
     expect(texto.length).toBeGreaterThan(3_000);
-    // 11 000 desde las aclaraciones entre productos (con su ejemplo) y la regla A09 del faltante reducido.
-    expect(texto.length).toBeLessThan(11_000);
+    // 12 500 desde las intenciones cerradas de la auditoría A2 (A2-16) y «cómo va la venta» = hoy.
+    expect(texto.length).toBeLessThan(12_500);
   });
 });
 
@@ -187,6 +188,34 @@ describe("limpieza del texto que se envía", () => {
     expect(sinMarkdown("## Ventas\n**Gallo**: 17 unidades, __Q575__\n* Cubetazo: `1`\n- 3*100 queda igual"))
       .toBe("Ventas\nGallo: 17 unidades, Q575\n- Cubetazo: 1\n- 3*100 queda igual");
     expect(sinMarkdown("Texto plano, sin marcas.")).toBe("Texto plano, sin marcas.");
+  });
+
+  test("sin herramientas, el modelo solo elige una clave y el texto es del servidor (A2-16)", () => {
+    expect(INSTRUCCIONES_FIJAS).toContain("SIN HERRAMIENTAS: SOLO UNA CLAVE");
+    for (const clave of Object.keys(INTENCIONES)) expect(INSTRUCCIONES_FIJAS, clave).toContain(`- ${clave}:`);
+    expect(INSTRUCCIONES_FIJAS).toContain("Nunca afirme nada del negocio");
+    expect(INSTRUCCIONES_FIJAS).toContain("«hola» → SALUDO");
+    expect(INSTRUCCIONES_FIJAS).toContain("«anotá 2 chelas» → SOLO_CONSULTA");
+  });
+
+  test("cada intención cerrada tiene su texto del servidor, y la clave se reconoce aunque venga adornada", () => {
+    for (const [clave, { texto: deTextos }] of Object.entries(INTENCIONES)) {
+      expect(TEXTOS[deTextos], clave).toEqual(expect.any(String));
+      for (const delModelo of [clave, ` ${clave}. `, clave.toLowerCase(), `«${clave}»`, clave.replace("_", " "), `${clave}\n¡Hola! ¿En qué le ayudo?`]) {
+        expect(intencionCerrada(delModelo), delModelo).toBe(clave);
+      }
+    }
+    // La respuesta fija de antes sigue valiendo como SOLO_CONSULTA.
+    expect(intencionCerrada("Solo puedo consultar. Para registrar algo, use Audit App.")).toBe("SOLO_CONSULTA");
+    // Una frase cualquiera no es una clave, aunque empiece con una palabra parecida.
+    for (const frase of ["Las existencias están agotadas.", "Gracias por esperar: se vendieron 22.", "Saludos, se vendieron 22.", "ayuda con las ventas de ayer", "", "SALUDOS"]) {
+      expect(intencionCerrada(frase), frase).toBeNull();
+    }
+  });
+
+  test("la pregunta entre productos la escribe el servidor con los nombres del catálogo", () => {
+    expect(preguntaEntreProductos(["Gallo", "Gallo lata"])).toBe("¿De cuál: Gallo o Gallo lata? Puede contestar con el nombre o «los dos».");
+    expect(preguntaEntreProductos(["Gallo", "Gallo  lata\n", "Gallo litro"])).toBe("¿De cuál: Gallo, Gallo lata o Gallo litro? Puede contestar con el nombre o «todos».");
   });
 
   test("esSoloConsulta reconoce la respuesta fija aunque el modelo cambie la puntuación", () => {

@@ -913,3 +913,68 @@ describe("A2-08 · una aclaración solo queda activa si su pregunta se entregó"
     expect(registros.leer().map((r) => r.evento)).toEqual(["aclaracion_no_entregada", "mensaje"]);
   });
 });
+
+// ------------------------------------------------------------------ A2-16
+
+describe("A2-16 · sin ninguna herramienta ejecutada, el modelo no afirma nada del negocio", () => {
+  const preguntar = async (texto: string, delModelo: string) => {
+    const red = interceptarRed([{ texto: delModelo }]);
+    const registros = capturarRegistros();
+    await procesar(env, siguienteUpdate++, mensajeDe(texto), AHORA);
+    return { textos: red.enviados.map((e) => e.text), eventos: registros.leer().map((r) => [r.evento, r.funcion]), lineas: registros.lineas };
+  };
+
+  test.each([
+    "Las existencias están agotadas.",
+    "No se vendió nada ayer.",
+    "Ayer fue un buen día para el bar.",
+    "Quedan pocas cervezas, convendría pedir.",
+    "Sí, ya llegaron a la meta.",
+  ])("una afirmación sin consulta (%j) se cambia por una respuesta fija del servidor", async (delModelo) => {
+    const { textos, eventos, lineas } = await preguntar("¿Qué queda en inventario?", delModelo);
+    expect(textos).toEqual([TEXTOS.repetir]);
+    expect(eventos).toEqual([["respuesta_sin_consulta", "sin_herramienta"], ["mensaje", "sin_herramienta"]]);
+    expect(lineas.join("\n")).not.toContain(delModelo);
+  });
+
+  test.each([
+    ["SALUDO", TEXTOS.saludo], ["GRACIAS", TEXTOS.cortesia], ["AYUDA", TEXTOS.ayuda], ["SOLO_CONSULTA", TEXTOS.soloConsulta],
+    ["NO_REGISTRADO", TEXTOS.noRegistrado], ["SIN_DATO", TEXTOS.sinDato], ["SOLO_DATOS", TEXTOS.soloDatos], ["ACLARAR", TEXTOS.repetir],
+  ])("la intención cerrada %s llega con el texto del servidor", async (clave, esperado) => {
+    expect((await preguntar("hola", clave)).textos).toEqual([esperado]);
+  });
+
+  test("lo que el modelo agregue después de la clave no se envía", async () => {
+    const { textos } = await preguntar("hola", "SALUDO\n¡Hola! Hoy las existencias están agotadas.");
+    expect(textos).toEqual([TEXTOS.saludo]);
+  });
+
+  test("una clave nunca sale tal cual, tampoco después de consultar", async () => {
+    const red = interceptarRed([
+      { llamadas: [{ nombre: "resumen", argumentos: { periodo: "no es un período" } }] }, { texto: "SIN_DATO" },
+    ]);
+    await procesar(env, siguienteUpdate++, mensajeDe("¿cómo nos fue?"), AHORA);
+    expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.sinDato]);
+  });
+
+  test("si el modelo no escribe nada y no consultó nada, la falla fija", async () => {
+    const { textos, eventos } = await preguntar("¿Qué queda en inventario?", "");
+    expect(textos).toEqual([TEXTOS.falla]);
+    expect(eventos.at(-1)).toEqual(["error", "sin_herramienta"]);
+  });
+
+  test("con una herramienta ejecutada el modelo sí redacta (y la guarda revisa sus cifras)", async () => {
+    const red = interceptarRed([
+      { llamadas: [{ nombre: "resumen", argumentos: { periodo: periodo("ultimos_n_dias", { n: 900 }) } }] },
+      { texto: "No puedo consultar tanto tiempo de una vez; pregunte por un período más corto." },
+    ]);
+    await procesar(env, siguienteUpdate++, mensajeDe("¿y los últimos 900 días?"), AHORA);
+    expect(red.enviados.map((e) => e.text)).toEqual(["No puedo consultar tanto tiempo de una vez; pregunte por un período más corto."]);
+  });
+
+  test("las instrucciones le piden al modelo la clave, no una frase", () => {
+    const texto = instrucciones(AHORA);
+    expect(texto).toContain("Si no llama a ninguna herramienta, usted no redacta");
+    expect(texto).toContain("Nunca afirme nada del negocio");
+  });
+});

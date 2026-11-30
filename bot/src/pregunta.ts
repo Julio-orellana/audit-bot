@@ -3,6 +3,11 @@
  *
  *   modelo + herramientas (por HYPERDRIVE) → guarda de cifras → texto a enviar
  *
+ * Lo que sale del modelo solo se envía si ejecutó alguna herramienta (y pasa la guarda).
+ * Sin ninguna, el modelo elige una intención cerrada —saludo, ayuda, solo consulta,
+ * aclarar…— y el texto lo pone el servidor; cualquier otra cosa se cambia por una respuesta
+ * fija (A2-16). La pregunta de una aclaración con opciones también la escribe el servidor.
+ *
  * y, de paso, el gasto del día, la última consulta del chat y las aclaraciones:
  *
  *   - si el mensaje es la respuesta corta a una aclaración pendiente (`aclaracion.ts`), el
@@ -15,7 +20,7 @@
  * la aclaración se encarga `index.ts`. Nunca lanza.
  */
 import {
-  leerOpciones, opcionesElegidas, opcionesParaGuardar, separarOpciones, tomarAclaracion,
+  esEntreProductos, leerOpciones, opcionesElegidas, opcionesParaGuardar, separarOpciones, tomarAclaracion,
   type Opcion,
 } from "./aclaracion";
 import { abrirLector, type Consultor, type Lector } from "./consultas";
@@ -31,7 +36,8 @@ import { armarPlantilla } from "./plantilla";
 import { registrar, type Registro } from "./registro";
 import { guardarUltima, leerUltima } from "./seguimiento";
 import {
-  esSoloConsulta, instrucciones, mensajeDeOpcionElegida, mensajeParaModelo, sinMarkdown, sinPalabrasProhibidas, TEXTOS,
+  instrucciones, INTENCIONES, intencionCerrada, mensajeDeOpcionElegida, mensajeParaModelo, preguntaEntreProductos,
+  sinMarkdown, sinPalabrasProhibidas, TEXTOS,
 } from "./textos";
 import { costoUsd, liquidarGasto, type Reserva, type Topes } from "./topes";
 
@@ -210,11 +216,11 @@ export async function responderPregunta(
     });
 
     // El bloque <opciones> se quita siempre. Solo se valida si de verdad es una aclaración
-    // nueva: hay una pregunta que enviar y no es la respuesta a otra aclaración.
+    // nueva: no es la respuesta a otra aclaración.
     const separado = separarOpciones(conversacion.texto);
     texto = separado.texto;
     if (separado.bloque !== null && elegidas === null && conversacion.error === undefined) {
-      const leidas = texto === "" ? null : leerOpciones(separado.bloque);
+      const leidas = leerOpciones(separado.bloque);
       // Los nombres de categoría se cambian por los del catálogo: necesita la base, todavía abierta.
       // Entre productos, cada producto_id tiene que haber salido en buscar_productos de esta conversación.
       aclaracion = leidas === null ? null
@@ -283,37 +289,54 @@ export async function responderPregunta(
 
   await recordar();
 
+  // ---- Aclaración con opciones válidas: la pregunta la escribe el SERVIDOR con las mismas
+  // opciones que se van a guardar (A2-07 y A2-16). Del texto del modelo no sale nada.
+  if (aclaracion) {
+    const encontrados = productosEncontrados(conversacion);
+    const delServidor = esEntreProductos(aclaracion)
+      ? sinPalabrasProhibidas(preguntaEntreProductos(aclaracion.map((o) => encontrados.get(o.producto_id!) ?? o.nombre ?? "")))
+      : TEXTOS.aclararVendidoOQueda;
+    return { texto: delServidor, registro: { ...registro, funcion: "aclarar" }, aclaracion };
+  }
+  if (aclaracion === null) registrar({ evento: "aclaracion_invalida", chat, funcion: registro.funcion! });
+
   // Lo que de verdad se le enviaría al dueño. Se limpia UNA vez, y ese mismo texto es el
   // que revisa la guarda y el que sale: quitar las marcas de markdown puede juntar dos
   // cifras («1`2» → «12») y lo revisado no puede ser distinto de lo enviado (A2-02).
   const visible = textoVisible(texto);
 
-  // Pedido de escritura: la respuesta fija, letra por letra (spec §3, CA-6).
-  if (conversacion.ejecuciones.length === 0 && esSoloConsulta(visible)) {
-    return { texto: TEXTOS.soloConsulta, registro: { ...registro, funcion: "solo_consulta" } };
+  // ---- Intención cerrada (A2-16): el modelo eligió una clave y el texto es del servidor.
+  // Una clave nunca se envía tal cual, se haya consultado o no.
+  const intencion = intencionCerrada(visible);
+  if (intencion !== null) {
+    const { texto: clave, funcion } = INTENCIONES[intencion];
+    return { texto: TEXTOS[clave], registro: { ...registro, funcion } };
+  }
+
+  // ---- Sin ninguna herramienta ejecutada, el modelo no tiene datos: lo que haya redactado
+  // (aunque no traiga cifras: «ya no hay existencias») no se envía (A2-16).
+  if (conversacion.ejecuciones.length === 0) {
+    if (visible === "") {
+      return { texto: TEXTOS.falla, registro: { ...registro, evento: "error", codigo_error: "modelo_respuesta" } };
+    }
+    registrar({ evento: "respuesta_sin_consulta", chat, funcion: registro.funcion! });
+    return { texto: TEXTOS.repetir, registro };
   }
 
   const deRespaldo = () => armarPlantilla(resultados, hoy) ?? TEXTOS.sinDato;
 
-  // El modelo no escribió nada: con resultados, la plantilla; sin ellos, no hay qué decir.
+  // El modelo no escribió nada: la plantilla con los resultados.
   if (visible === "") {
-    if (aclaracion !== undefined) registrar({ evento: "aclaracion_invalida", chat, funcion: registro.funcion! });
-    if (resultados.length === 0) {
-      return { texto: TEXTOS.falla, registro: { ...registro, evento: "error", codigo_error: "modelo_respuesta" } };
-    }
     return { texto: sinPalabrasProhibidas(deRespaldo()), registro: { ...registro, codigo_error: "modelo_respuesta" } };
   }
 
   // Guarda de cifras (R1): cada cifra de la respuesta tiene que estar, con su tipo, en los
-  // resultados o en la pregunta. Si no, el texto del modelo no se envía.
+  // resultados; la pregunta solo respalda el mismo dato que escribió el dueño (A2-01). Si
+  // no, el texto del modelo no se envía.
   const revision = revisarCifras(visible, { resultados: resultados.map((r) => r.resultado), pregunta });
   if (!revision.ok) {
     registrar({ evento: "cifra_sin_respaldo", chat, funcion: registro.funcion! });
     return { texto: sinPalabrasProhibidas(deRespaldo()), registro };
   }
-
-  // La aclaración solo vale si su pregunta es lo que de verdad se le envía al dueño, y se
-  // activa después de entregarla: de eso se encarga `index.ts` (A2-08).
-  if (aclaracion === null) registrar({ evento: "aclaracion_invalida", chat, funcion: registro.funcion! });
-  return { texto: visible, registro, ...(aclaracion ? { aclaracion } : {}) };
+  return { texto: visible, registro };
 }

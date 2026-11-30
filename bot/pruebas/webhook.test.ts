@@ -5,8 +5,11 @@ import { TEXTOS } from "../src/textos";
 import { sumarGasto } from "../src/topes";
 import { ADMIN, DUENO, EXTRANO, TOKEN, clavesKv, interceptarTelegram, llamar, solicitud, update, env } from "./utiles";
 
-/** Lo que contesta el modelo simulado cuando la prueba no le da un guion (pruebas/utiles.ts). */
-const DEL_MODELO = "Con gusto.";
+/**
+ * Lo que recibe el dueño cuando la prueba no le da un guion al modelo simulado: el modelo
+ * contesta la clave GRACIAS (pruebas/utiles.ts) y el texto lo pone el servidor (A2-16).
+ */
+const DEL_MODELO = TEXTOS.cortesia;
 
 beforeEach(async () => {
   await reset();

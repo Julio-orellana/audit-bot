@@ -24,6 +24,8 @@ export type Evento =
   | "envio_fallido"
   /** Una herramienta que pidió el modelo (una línea por llamada). */
   | "herramienta"
+  /** El modelo redactó sin haber ejecutado ninguna herramienta: su texto no se envió (A2-16). */
+  | "respuesta_sin_consulta"
   /** La guarda de cifras bloqueó la respuesta del modelo y se envió la plantilla (003 R1). */
   | "cifra_sin_respaldo"
   /** Se acabó el tiempo con resultados en mano y se envió la plantilla con ellos (003 R3). */
@@ -72,7 +74,7 @@ export interface Registro {
 const EVENTOS = new Set<string>([
   "secreto_invalido", "update_invalido", "update_ignorado", "duplicado", "no_autorizado",
   "no_privado", "mensaje", "tope_mensajes_dia", "tope_mensajes_minuto", "tope_gasto", "envio_fallido",
-  "herramienta", "cifra_sin_respaldo", "fuera_de_tiempo_plantilla",
+  "herramienta", "respuesta_sin_consulta", "cifra_sin_respaldo", "fuera_de_tiempo_plantilla",
   "aclaracion_guardada", "aclaracion_invalida", "aclaracion_no_entregada", "aclaracion_elegida", "error",
 ]);
 const CODIGOS = new Set<string>([
@@ -90,6 +92,8 @@ const FUNCION = /^[a-z_]{1,40}$/;
  */
 export const FUNCIONES_INTERNAS = [
   "solo_texto", "start", "ayuda", "muy_largo", "tope", "modelo", "solo_consulta", "sin_herramienta", "las_dos", "todas",
+  // Intenciones cerradas del modelo cuando no consultó nada, y la aclaración que escribe el servidor (A2-16).
+  "saludo", "cortesia", "no_registrado", "sin_dato", "solo_datos", "aclarar",
 ] as const;
 
 /**

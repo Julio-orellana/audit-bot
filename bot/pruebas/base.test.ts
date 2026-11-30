@@ -345,6 +345,22 @@ describe.skipIf(!CON_BASE)("contra Postgres", () => {
       expect(resultado.productos[2]).toMatchObject({ es_derivado: true, producto_base_id: 1, producto_base: "Gallo", factor: 6 });
     });
 
+    // «la» empieza una palabra de «Gallo lata» y en «Michelada» solo está a media palabra.
+    test("con una coincidencia directa, lo que la base encuentra a media palabra no sale (§4.6)", async () => {
+      const deLaBase = await lector.consulta("buscar_productos", { texto: "la" });
+      expect(deLaBase.map((f) => f.nombre)).toEqual(["Gallo lata", "Michelada"]);
+      const resultado = await herramienta("buscar_productos", { texto: "la" }) as Record<string, any>;
+      expect(resultado.productos.map((p: any) => p.nombre)).toEqual(["Gallo lata"]);
+      expect(resultado).not.toHaveProperty("sinonimos");
+    });
+
+    test("sin ninguna coincidencia directa quedan las filas de la base", async () => {
+      const resultado = await herramienta("buscar_productos", { texto: "al" }) as Record<string, any>;
+      expect(resultado.productos.map((p: any) => p.nombre).sort()).toEqual(["Cubetazo gallo", "Gallo", "Gallo lata"]);
+      expect(resultado.productos.every((p: any) => p.coincidencia === "contiene")).toBe(true);
+      expect(resultado).not.toHaveProperty("sinonimos");
+    });
+
     test("buscar un producto que no existe no da filas", async () => {
       expect(await herramienta("buscar_productos", { texto: "whisky" })).toMatchObject({ productos: [] });
     });

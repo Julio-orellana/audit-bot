@@ -10,7 +10,7 @@ import { periodoAnterior, resolverPeriodo } from "../src/fechas";
 import {
   CODIGOS_ERROR, crearContexto, ejecutarHerramienta, HERRAMIENTAS,
 } from "../src/herramientas";
-import { esCoincidenciaDirecta } from "../src/herramientas/busqueda";
+import { esCoincidenciaDirecta, soloDirectas } from "../src/herramientas/busqueda";
 import { errorDeEsquema, horaGuatemala } from "../src/herramientas/comun";
 import { ESQUEMA_PERIODO, type PeriodoModelo } from "../src/herramientas/periodo";
 import { normalizar, sinPlural } from "../src/normalizar";
@@ -542,6 +542,52 @@ describe("buscar_productos y los sinónimos", () => {
     expect(nombres).toEqual(["gallito especial"]);
     expect(buscados).toEqual(["gallito"]);
     expect(resultado).not.toHaveProperty("sinonimos");
+  });
+
+  test("soloDirectas conserva el orden y sale vacía si no hay ninguna", () => {
+    const nombres = ["Ron zacapa", "corona", "cubetazo ron", "michelada marron"];
+    expect(soloDirectas("ron", nombres, (n) => n)).toEqual(["Ron zacapa", "cubetazo ron"]);
+    expect(soloDirectas("on", nombres, (n) => n)).toEqual([]);
+  });
+
+  test("con coincidencias directas devuelve solo esas, en el orden de la base: «ron» no trae «corona»", async () => {
+    const { resultado, buscados, nombres } = await buscar("ron", {
+      ron: [fila(18, "Ron zacapa"), fila(6, "corona"), fila(19, "Ron zacapà edicion"), fila(8, "cubetazo corona")],
+    });
+    expect(nombres).toEqual(["Ron zacapa", "Ron zacapà edicion"]);
+    expect(buscados).toEqual(["ron"]);
+    expect(resultado).not.toHaveProperty("sinonimos");
+  });
+
+  test("una sola directa basta para quitar todo lo demás, aunque vaya al final", async () => {
+    const { nombres } = await buscar("ron", { ron: [fila(6, "corona"), fila(8, "cubetazo corona"), fila(30, "mixto ronero")] });
+    expect(nombres).toEqual(["mixto ronero"]);
+  });
+
+  test("con varias palabras, todas tienen que empezar una palabra del nombre", async () => {
+    const { nombres } = await buscar("gallo li", {
+      "gallo li": [fila(2, "Gallo litro"), fila(7, "gallo michelada especial"), fila(9, "Gallo lima")],
+    });
+    expect(nombres).toEqual(["Gallo litro", "Gallo lima"]);
+  });
+
+  test("sin ninguna directa quedan todas las filas de la base, en su orden", async () => {
+    const { resultado, nombres } = await buscar("on", { on: [fila(6, "corona"), fila(18, "limon")] });
+    expect(nombres).toEqual(["corona", "limon"]);
+    expect(resultado).not.toHaveProperty("sinonimos");
+  });
+
+  test("lo que trae la búsqueda de un sinónimo no se filtra (§4.6)", async () => {
+    const { nombres } = await buscar("cheladas", {
+      michelada: [fila(4, "Michelada gallo"), fila(40, "supermichelada")],
+    });
+    expect(nombres).toEqual(["Michelada gallo", "supermichelada"]);
+  });
+
+  test("CONTRATO.md §4.6 dice que solo salen las directas", () => {
+    const seccion = contrato.slice(contrato.indexOf("### 4.6"), contrato.indexOf("## 5."));
+    expect(seccion).toContain("**Si hay al menos una fila directa, `productos` son solo las directas**");
+    expect(seccion).not.toContain("también las que no son directas");
   });
 
   test("sin coincidencia directa busca el destino y dice qué sinónimo usó", async () => {

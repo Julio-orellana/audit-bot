@@ -56,31 +56,33 @@ Cada entorno tiene su propio KV (el gasto y los topes de las pruebas no se mezcl
 
 ### Preparar un entorno (una sola vez)
 
-Los pasos son los mismos; para producción se agrega `--env produccion` a cada comando. Los ids que devuelven los dos primeros reemplazan los marcadores `MARCADOR_ID_…` de `wrangler.toml`.
+Antes, `npm ci --ignore-scripts` (instala el wrangler del lockfile). Los pasos son los mismos; para producción se agrega `--env produccion` a cada comando. Los ids que devuelven los dos primeros reemplazan los marcadores `MARCADOR_ID_…` de `wrangler.toml`.
 
 ```bash
 cd bot
 
 # 1. KV para el estado (duplicados, topes, gasto, última consulta).
-npx wrangler kv namespace create ESTADO                      # [--env produccion]
+npx --no-install wrangler kv namespace create ESTADO                      # [--env produccion]
 
 # 2. Hyperdrive con el rol reportes_lector y la caché de consultas DESACTIVADA
 #    (para que «datos hasta» sea real). La cadena de conexión se escribe solo en la terminal.
-npx wrangler hyperdrive create aylupita-lector --connection-string="postgres://reportes_lector:…" --caching-disabled
+npx --no-install wrangler hyperdrive create aylupita-lector --connection-string="postgres://reportes_lector:…" --caching-disabled
 
 # 3. Secretos. Nunca van en wrangler.toml ni en el repositorio.
 for secreto in TELEGRAM_BOT_TOKEN TELEGRAM_WEBHOOK_SECRET TELEGRAM_CHAT_IDS TELEGRAM_CHAT_ID_ADMIN OPENAI_API_KEY INTERNO_SECRETO; do
-  npx wrangler secret put "$secreto"                         # [--env produccion]
+  npx --no-install wrangler secret put "$secreto"                         # [--env produccion]
 done
 ```
 
-Con `MODELO_PROVEEDOR = "anthropic"` el secreto es `ANTHROPIC_API_KEY` en lugar de `OPENAI_API_KEY`. Antes de usar un comando de wrangler por primera vez, confirme sus opciones con `--help`: cambian entre versiones.
+Con `MODELO_PROVEEDOR = "anthropic"` el secreto es `ANTHROPIC_API_KEY` en lugar de `OPENAI_API_KEY`.
+
+Wrangler está fijado con versión exacta en `package.json` y en el lockfile (auditoría A2-13). Por eso los comandos llevan `npx --no-install`: usan el que instaló `npm ci` y, si falta, fallan en lugar de bajar otra versión. Para actualizarlo se cambia la versión en `package.json` y se regenera el lockfile en un PR. Antes de usar un comando por primera vez, confirme sus opciones con `--help`: cambian entre versiones.
 
 ### Desplegar
 
 ```bash
-npx wrangler deploy                      # desarrollo
-npx wrangler deploy --env produccion     # producción
+npx --no-install wrangler deploy                      # desarrollo
+npx --no-install wrangler deploy --env produccion     # producción
 ```
 
 Después del primer despliegue se configura el webhook de ese bot (003 plan §7), con los chat id ya obtenidos con `getUpdates`:

@@ -32,6 +32,7 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
   | Falla la base o el modelo | «No pude consultar los datos en este momento. Intente en unos minutos» |
 
 - **Seguimiento:** «¿y la semana pasada?» reutiliza la última consulta del mismo chat si fue hace menos de 15 minutos. Para eso se guardan solo la función y sus parámetros, **nunca el texto**.
+- **Aclaraciones:** cuando el bot pregunta «¿cuántos se vendieron o cuántos quedan?», guarda 10 minutos las dos consultas posibles (función y parámetros, **nunca el texto**). Si el siguiente mensaje del chat es corto (4 palabras o menos) y nombra una sola opción («vendidos», «los que quedan») o las dos («los dos», «ambos»), el servidor ejecuta esa consulta sin pasarle el texto al modelo; el modelo redacta con los resultados y la guarda de cifras revisa la respuesta como siempre. Si no coincide, la aclaración se borra y el mensaje va como pregunta nueva.
 
 ## 4. Funciones fijas (las únicas herramientas del modelo)
 
@@ -50,13 +51,15 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
 
 ## 5. Requisitos
 
-- **R1. Cifras.** Toda cifra de una respuesta viene del resultado de una función o del período resuelto. Antes de enviar, una **guarda de cifras** revisa cada número de la respuesta; si alguno no tiene respaldo, se envía una respuesta armada con plantilla a partir de los resultados, sin el texto del modelo.
+- **R1. Cifras.** Toda cifra de una respuesta viene del resultado de una función o del período resuelto. Antes de enviar, una **guarda de cifras** revisa cada número de la respuesta **según su tipo**: una cifra con «Q» solo la respaldan campos de dinero; una cantidad, campos de cantidad; una fecha o una hora, campos de fecha (el período y «datos hasta»). Si alguna no tiene respaldo, se envía una respuesta armada con plantilla a partir de los resultados, sin el texto del modelo.
 - **R2. Seguridad.**
   - Se rechazan los webhooks sin el encabezado `X-Telegram-Bot-Api-Secret-Token` correcto.
   - Solo se atienden los chats de `TELEGRAM_CHAT_IDS`. A los demás no se les responde nada y no se consulta nada.
   - La base se lee con el rol `reportes_lector` vía Hyperdrive.
   - El proveedor del modelo es configurable (`MODELO_PROVEEDOR` = `openai` | `anthropic`, `MODELO_ID`); se elige con el banco entre `gpt-6-luna` y Haiku 5.5. Con OpenAI van con `store: false`. Siempre con herramientas de esquema estricto, tope de tokens de salida y tiempo límite.
-- **R3. Respuesta inmediata.** El Worker responde 200 a Telegram antes de procesar (`ctx.waitUntil`). Todo el proceso dura menos de 25 s; si no, se envía la respuesta fija de falla.
+- **R3. Respuesta inmediata.** El Worker responde 200 a Telegram antes de procesar (`ctx.waitUntil`). Todo el proceso dura menos de 25 s, y cada petición al modelo, menos de 15 s. Si se acaba el tiempo:
+  - **con al menos un resultado de una función ya en mano**, se responde con la plantilla armada con esos resultados (la misma de R1), con el período y «datos hasta», y se registra `fuera_de_tiempo_plantilla`;
+  - **sin ningún resultado**, se envía la respuesta fija de falla.
 - **R4. Topes.**
   - Gasto diario en USD (`PRESUPUESTO_DIARIO_USD`), calculado con los tokens que informa OpenAI y los precios en variables.
   - Mensajes por chat por día y por minuto.

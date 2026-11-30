@@ -3,10 +3,19 @@
  *
  *   modelo + herramientas (por HYPERDRIVE) → guarda de cifras → texto a enviar
  *
- * y, de paso, el gasto del día y la última consulta del chat. No envía nada a Telegram
- * ni escribe el registro final: devuelve el texto y los datos del registro, y de eso se
- * encarga `index.ts`. Nunca lanza.
+ * y, de paso, el gasto del día, la última consulta del chat y las aclaraciones:
+ *
+ *   - si el mensaje es la respuesta corta a una aclaración pendiente (`aclaracion.ts`), el
+ *     servidor ejecuta la opción elegida y el modelo solo redacta con los resultados;
+ *   - si se acaba el tiempo con resultados en mano, se responde con la plantilla (spec R3).
+ *
+ * No envía nada a Telegram ni escribe el registro final: devuelve el texto y los datos
+ * del registro, y de eso se encarga `index.ts`. Nunca lanza.
  */
+import {
+  guardarAclaracion, leerOpciones, opcionesElegidas, opcionesParaGuardar, separarOpciones, tomarAclaracion,
+  type Opcion,
+} from "./aclaracion";
 import { abrirLector, type Consultor, type Lector } from "./consultas";
 import type { Env } from "./env";
 import { ahoraEnGuatemala, horaYDia } from "./formato";
@@ -19,7 +28,9 @@ import {
 import { armarPlantilla } from "./plantilla";
 import { registrar, type Registro } from "./registro";
 import { guardarUltima, leerUltima } from "./seguimiento";
-import { esSoloConsulta, instrucciones, mensajeParaModelo, sinMarkdown, sinPalabrasProhibidas, TEXTOS } from "./textos";
+import {
+  esSoloConsulta, instrucciones, mensajeDeOpcionElegida, mensajeParaModelo, sinMarkdown, sinPalabrasProhibidas, TEXTOS,
+} from "./textos";
 import { costoUsd, sumarGasto, type Topes } from "./topes";
 
 /**
@@ -57,6 +68,23 @@ export function conTextoDeCorte(resultado: Resultado): Resultado {
   return texto === null ? resultado : { ...resultado, datos_hasta_texto: texto };
 }
 
+/** Fallas por tiempo: 15 s de una petición al modelo o los 25 s de todo el proceso. */
+const FUERA_DE_TIEMPO: ReadonlySet<string> = new Set(["modelo_tiempo", "tiempo_total"]);
+
+/** Espera `promesa` como mucho `ms`; devuelve `null` si no llegó a tiempo o si falló. */
+async function oNada<T>(promesa: Promise<T>, ms: number): Promise<T | null> {
+  if (ms <= 0) return null;
+  let temporizador: ReturnType<typeof setTimeout> | undefined;
+  const limite = new Promise<null>((resolver) => {
+    temporizador = setTimeout(() => resolver(null), ms);
+  });
+  try {
+    return await Promise.race([promesa.catch(() => null), limite]);
+  } finally {
+    clearTimeout(temporizador);
+  }
+}
+
 /** La herramienta con datos que respondió la pregunta (la última), para el registro. */
 function funcionPrincipal(conversacion: Conversacion): string {
   const nombres = conversacion.ejecuciones.map((e) => e.nombre);
@@ -92,13 +120,41 @@ export async function responderPregunta(
   };
   const contexto = crearContexto(consultor, ahora);
 
+  const reloj = opciones.reloj ?? Date.now;
+
+  // ¿Es la respuesta corta a una aclaración pendiente? Leerla la gasta: si el mensaje no
+  // elige una opción, va como pregunta nueva y la aclaración ya no existe.
+  const fallaDeKv = () => registrar({ evento: "error", chat, codigo_error: "kv" });
+  const pendientes = await tomarAclaracion(env, chat, ahora).catch(() => {
+    fallaDeKv();
+    return null;
+  });
+  const elegidas = pendientes === null ? null : opcionesElegidas(pregunta, pendientes);
+  if (elegidas !== null) {
+    registrar({ evento: "aclaracion_elegida", chat, funcion: elegidas.length === 1 ? elegidas[0]!.herramienta : "las_dos" });
+  }
+
   let conversacion: Conversacion;
+  /** El texto del modelo sin el bloque de opciones: lo único que puede llegar al dueño. */
+  let texto = "";
+  /** Las opciones de una aclaración nueva, ya validadas. `undefined`: el modelo no mandó bloque. */
+  let aclaracion: Opcion[] | null | undefined;
   try {
-    const anteriores = await leerUltima(env, chat, ahora).catch(() => []);
+    // Con una opción elegida el modelo no recibe el texto del dueño ni la consulta anterior:
+    // solo las consultas que ejecutó el servidor y sus resultados.
+    const anteriores = elegidas === null ? await leerUltima(env, chat, ahora).catch(() => []) : [];
     conversacion = await conversar({
       adaptador,
       instrucciones: instrucciones(ahora),
-      mensaje: mensajeParaModelo(pregunta, anteriores),
+      mensaje: elegidas === null ? mensajeParaModelo(pregunta, anteriores) : "",
+      ...(elegidas === null ? {} : {
+        iniciales: {
+          llamadas: elegidas.map((o) => ({ nombre: o.herramienta, argumentos: o.parametros })),
+          mensaje: (ejecuciones) => mensajeDeOpcionElegida(
+            ejecuciones.map((e) => ({ funcion: e.nombre, parametros: e.argumentos, resultado: e.resultado })),
+          ),
+        },
+      }),
       herramientas: HERRAMIENTAS,
       ejecutar: async (nombre, argumentos) =>
         conTextoDeCorte((await ejecutarHerramienta(nombre, argumentos, contexto)) as Resultado),
@@ -107,6 +163,16 @@ export async function responderPregunta(
       ...(opciones.limites ? { limites: opciones.limites } : {}),
       ...(opciones.reloj ? { reloj: opciones.reloj } : {}),
     });
+
+    // El bloque <opciones> se quita siempre. Solo se valida si de verdad es una aclaración
+    // nueva: hay una pregunta que enviar y no es la respuesta a otra aclaración.
+    const separado = separarOpciones(conversacion.texto);
+    texto = separado.texto;
+    if (separado.bloque !== null && elegidas === null && conversacion.error === undefined) {
+      const leidas = texto === "" ? null : leerOpciones(separado.bloque);
+      // Los nombres de categoría se cambian por los del catálogo: necesita la base, todavía abierta.
+      aclaracion = leidas === null ? null : await oNada(opcionesParaGuardar(leidas, contexto), vence - reloj());
+    }
   } finally {
     if (lector !== null) {
       const cierre = (lector as Promise<Lector>).then((l) => l.cerrar()).catch(() => undefined);
@@ -125,7 +191,7 @@ export async function responderPregunta(
 
   // El gasto se suma siempre, también si la pregunta terminó en falla: los tokens ya se cobraron.
   const costo = costoUsd(conversacion.uso.entrada, conversacion.uso.salida, topes);
-  await sumarGasto(env, ahora, costo).catch(() => registrar({ evento: "error", chat, codigo_error: "kv" }));
+  await sumarGasto(env, ahora, costo).catch(fallaDeKv);
 
   const registro: Registro = {
     evento: "mensaje",
@@ -137,7 +203,22 @@ export async function responderPregunta(
     peticiones: conversacion.peticiones,
   };
 
+  const resultados = conversacion.ejecuciones.map((e) => ({ nombre: e.nombre, resultado: e.resultado }));
+  const hoy = ahoraEnGuatemala(ahora).dia;
+  const recordar = () => guardarUltima(env, chat, conversacion.ejecuciones, ahora).catch(fallaDeKv);
+
   if (conversacion.error !== undefined) {
+    // Fuera de tiempo con al menos un resultado: la plantilla con lo ya consultado, con su
+    // período y «datos hasta», en lugar de la falla fija (spec R3).
+    const hayDatos = resultados.some((r) => codigoDeError(r.resultado) === undefined);
+    const plantilla = FUERA_DE_TIEMPO.has(conversacion.error) && hayDatos
+      ? armarPlantilla(resultados, hoy, { corteSiempre: true })
+      : null;
+    if (plantilla !== null) {
+      registrar({ evento: "fuera_de_tiempo_plantilla", chat, funcion: registro.funcion! });
+      await recordar();
+      return { texto: sinPalabrasProhibidas(plantilla), registro: { ...registro, codigo_error: conversacion.error } };
+    }
     return {
       texto: TEXTOS.falla,
       registro: {
@@ -148,31 +229,39 @@ export async function responderPregunta(
     };
   }
 
-  await guardarUltima(env, chat, conversacion.ejecuciones, ahora)
-    .catch(() => registrar({ evento: "error", chat, codigo_error: "kv" }));
+  await recordar();
 
   // Pedido de escritura: la respuesta fija, letra por letra (spec §3, CA-6).
-  if (conversacion.ejecuciones.length === 0 && esSoloConsulta(conversacion.texto)) {
+  if (conversacion.ejecuciones.length === 0 && esSoloConsulta(texto)) {
     return { texto: TEXTOS.soloConsulta, registro: { ...registro, funcion: "solo_consulta" } };
   }
 
-  const resultados = conversacion.ejecuciones.map((e) => ({ nombre: e.nombre, resultado: e.resultado }));
-  const deRespaldo = () => armarPlantilla(resultados, ahoraEnGuatemala(ahora).dia) ?? TEXTOS.sinDato;
+  const deRespaldo = () => armarPlantilla(resultados, hoy) ?? TEXTOS.sinDato;
 
   // El modelo no escribió nada: con resultados, la plantilla; sin ellos, no hay qué decir.
-  if (conversacion.texto === "") {
+  if (texto === "") {
+    if (aclaracion !== undefined) registrar({ evento: "aclaracion_invalida", chat, funcion: registro.funcion! });
     if (resultados.length === 0) {
       return { texto: TEXTOS.falla, registro: { ...registro, evento: "error", codigo_error: "modelo_respuesta" } };
     }
     return { texto: sinPalabrasProhibidas(deRespaldo()), registro: { ...registro, codigo_error: "modelo_respuesta" } };
   }
 
-  // Guarda de cifras (R1): cada número de la respuesta tiene que estar en los
+  // Guarda de cifras (R1): cada cifra de la respuesta tiene que estar, con su tipo, en los
   // resultados o en la pregunta. Si no, el texto del modelo no se envía.
-  const revision = revisarCifras(conversacion.texto, { resultados: resultados.map((r) => r.resultado), pregunta });
+  const revision = revisarCifras(texto, { resultados: resultados.map((r) => r.resultado), pregunta });
   if (!revision.ok) {
     registrar({ evento: "cifra_sin_respaldo", chat, funcion: registro.funcion! });
     return { texto: sinPalabrasProhibidas(deRespaldo()), registro };
   }
-  return { texto: sinPalabrasProhibidas(sinMarkdown(conversacion.texto)), registro };
+
+  // La aclaración se guarda solo si su pregunta es lo que de verdad se le envía al dueño.
+  if (aclaracion !== undefined) {
+    const guardada = aclaracion !== null && await guardarAclaracion(env, chat, aclaracion, ahora).catch(() => {
+      fallaDeKv();
+      return false;
+    });
+    registrar({ evento: guardada ? "aclaracion_guardada" : "aclaracion_invalida", chat, funcion: registro.funcion! });
+  }
+  return { texto: sinPalabrasProhibidas(sinMarkdown(texto)), registro };
 }

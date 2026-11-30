@@ -7,12 +7,16 @@
  * - 15 s por petición al modelo y 25 s para todo, contados desde que llegó el mensaje
  *   (`vence`). Cloudflare corta `waitUntil` a los 30 s: los 5 de diferencia son para
  *   enviar la respuesta.
- * - Nunca lanza: una falla sale en `error`, con los tokens ya gastados en `uso`.
+ * - Nunca lanza: una falla sale en `error`, con los tokens ya gastados en `uso` y, en
+ *   `ejecuciones`, las herramientas que sí alcanzaron a responder: con ellas quien llama
+ *   puede armar una respuesta aunque el modelo no haya terminado (spec R3).
+ * - `iniciales`: llamadas que decide el servidor (la opción que eligió el dueño en una
+ *   aclaración). Se ejecutan antes de la primera petición y el modelo solo redacta.
  */
 import type { Definicion } from "../herramientas/comun.ts";
 import {
   ErrorModelo, SIN_USO,
-  type Adaptador, type CodigoModelo, type Llamada, type Mensaje, type ResultadoLlamada, type Uso,
+  type Adaptador, type CodigoModelo, type Mensaje, type ResultadoLlamada, type Uso,
 } from "./tipos.ts";
 
 export interface Limites {
@@ -67,11 +71,24 @@ export interface Conversacion {
   errorHerramienta?: string;
 }
 
+/** Llamadas que decide el servidor, no el modelo. */
+export interface Iniciales {
+  llamadas: readonly { nombre: string; argumentos: unknown }[];
+  /** El mensaje de usuario que recibe el modelo, con los resultados ya dentro. */
+  mensaje(ejecuciones: readonly Ejecucion[]): string;
+}
+
 export interface EntradaConversacion {
   adaptador: Adaptador;
   instrucciones: string;
-  /** El mensaje de usuario completo: contexto del servidor más la pregunta del dueño. */
+  /** El mensaje de usuario completo: contexto del servidor más la pregunta del dueño. Con `iniciales` no se usa. */
   mensaje: string;
+  /**
+   * Si viene, el servidor ejecuta estas llamadas como ronda 1 y el modelo recibe sus
+   * resultados en el mensaje de `iniciales.mensaje`. Las herramientas quedan cerradas:
+   * el modelo solo redacta.
+   */
+  iniciales?: Iniciales;
   herramientas: readonly Definicion[];
   /** Ejecuta una herramienta. No debe lanzar (como `ejecutarHerramienta`). */
   ejecutar(nombre: string, argumentos: unknown): Promise<Resultado>;
@@ -114,10 +131,53 @@ export async function conversar(entrada: EntradaConversacion): Promise<Conversac
   const limites = { ...LIMITES, ...entrada.limites };
   const reloj = entrada.reloj ?? Date.now;
   const fatales = entrada.fatales ?? new Set<string>();
-  const mensajes: Mensaje[] = [{ rol: "usuario", texto: entrada.mensaje }];
   const conversacion: Conversacion = { texto: "", ejecuciones: [], rondas: 0, peticiones: 0, uso: SIN_USO };
   const fallar = (error: CodigoConversacion, extra: Partial<Conversacion> = {}): Conversacion =>
     Object.assign(conversacion, { texto: "", error }, extra);
+
+  /**
+   * Una ronda de herramientas, en paralelo. Devuelve las ejecuciones en el orden de las
+   * llamadas, o la conversación ya fallada si se acabó el tiempo o una herramienta falló
+   * sin remedio. Lo que alcanzó a responder queda siempre en `conversacion.ejecuciones`.
+   */
+  const ejecutarRonda = async (llamadas: readonly { nombre: string; argumentos: unknown }[]): Promise<Ejecucion[] | Conversacion> => {
+    conversacion.rondas++;
+    const ronda = conversacion.rondas;
+    const terminadas: Ejecucion[] = [];
+    const ejecutarUna = async (llamada: { nombre: string; argumentos: unknown }, indice: number): Promise<Ejecucion> => {
+      const inicio = reloj();
+      let resultado: Resultado;
+      if (indice >= limites.llamadasPorRonda) resultado = DEMASIADAS;
+      else {
+        try {
+          resultado = await entrada.ejecutar(llamada.nombre, llamada.argumentos);
+        } catch {
+          resultado = INTERNO;
+        }
+      }
+      const ejecucion = { ronda, nombre: llamada.nombre, argumentos: llamada.argumentos, resultado, duracionMs: reloj() - inicio };
+      terminadas.push(ejecucion);
+      return ejecucion;
+    };
+    const disponible = entrada.vence - reloj();
+    const ejecuciones = disponible > 0 ? await conLimite(Promise.all(llamadas.map(ejecutarUna)), disponible) : null;
+    if (ejecuciones === null) {
+      // Se acabó el tiempo a media ronda: se conserva lo que sí respondió.
+      conversacion.ejecuciones.push(...terminadas);
+      return fallar("tiempo_total");
+    }
+    conversacion.ejecuciones.push(...ejecuciones);
+    const fatal = ejecuciones.map((e) => codigoDeError(e.resultado)).find((c) => c !== undefined && fatales.has(c));
+    return fatal === undefined ? ejecuciones : fallar("herramienta", { errorHerramienta: fatal });
+  };
+
+  let mensaje = entrada.mensaje;
+  if (entrada.iniciales) {
+    const ejecuciones = await ejecutarRonda(entrada.iniciales.llamadas);
+    if (!Array.isArray(ejecuciones)) return ejecuciones;
+    mensaje = entrada.iniciales.mensaje(ejecuciones);
+  }
+  const mensajes: Mensaje[] = [{ rol: "usuario", texto: mensaje }];
 
   for (;;) {
     // ---- una petición al modelo
@@ -126,7 +186,7 @@ export async function conversar(entrada: EntradaConversacion): Promise<Conversac
     const porPresupuesto = restante < limites.porLlamadaMs;
     const control = new AbortController();
     const temporizador = setTimeout(() => control.abort(), Math.min(limites.porLlamadaMs, restante));
-    const permitirHerramientas = conversacion.rondas < limites.rondas;
+    const permitirHerramientas = !entrada.iniciales && conversacion.rondas < limites.rondas;
     let turno;
     conversacion.peticiones++;
     try {
@@ -161,30 +221,8 @@ export async function conversar(entrada: EntradaConversacion): Promise<Conversac
     }
 
     // ---- una ronda de herramientas, en paralelo
-    conversacion.rondas++;
-    const ronda = conversacion.rondas;
-    const ejecutarUna = async (llamada: Llamada, indice: number): Promise<Ejecucion> => {
-      const inicio = reloj();
-      let resultado: Resultado;
-      if (indice >= limites.llamadasPorRonda) resultado = DEMASIADAS;
-      else {
-        try {
-          resultado = await entrada.ejecutar(llamada.nombre, llamada.argumentos);
-        } catch {
-          resultado = INTERNO;
-        }
-      }
-      return { ronda, nombre: llamada.nombre, argumentos: llamada.argumentos, resultado, duracionMs: reloj() - inicio };
-    };
-    const disponible = entrada.vence - reloj();
-    const ejecuciones = disponible > 0
-      ? await conLimite(Promise.all(turno.llamadas.map(ejecutarUna)), disponible)
-      : null;
-    if (ejecuciones === null) return fallar("tiempo_total");
-    conversacion.ejecuciones.push(...ejecuciones);
-
-    const fatal = ejecuciones.map((e) => codigoDeError(e.resultado)).find((c) => c !== undefined && fatales.has(c));
-    if (fatal !== undefined) return fallar("herramienta", { errorHerramienta: fatal });
+    const ejecuciones = await ejecutarRonda(turno.llamadas);
+    if (!Array.isArray(ejecuciones)) return ejecuciones;
 
     const resultados: ResultadoLlamada[] = ejecuciones.map((e, i) => ({
       id: turno.llamadas[i]!.id,

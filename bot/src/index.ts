@@ -6,8 +6,9 @@
  *     2. Solo chats privados y de la lista blanca (TELEGRAM_CHAT_IDS + TELEGRAM_CHAT_ID_ADMIN) → si no, 200 sin hacer nada.
  *     3. 200 inmediato; el resto corre en ctx.waitUntil (003 plan §2):
  *        duplicado por update_id (KV `upd:<id>`, 24 h) → topes → «escribiendo…» →
- *        modelo con herramientas → guarda de cifras → envío (partido si pasa de 4096) →
- *        gasto y registro.
+ *        ¿respuesta a una aclaración? (KV `aclaracion:<chat>`, 10 min) → modelo con
+ *        herramientas → guarda de cifras → envío (partido si pasa de 4096) → gasto y registro.
+ *        Si se acaba el tiempo con resultados en mano, se envía la plantilla con ellos.
  *   Cualquier otra ruta o método → 404.
  *
  * Los comandos y los mensajes que no son texto reciben un texto fijo, sin modelo.

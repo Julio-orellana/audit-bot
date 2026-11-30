@@ -1,6 +1,9 @@
 /**
  * Las 6 herramientas del modelo (CONTRATO §4.3) y su ejecución (§4.4).
- * Todavía no se conectan al modelo ni a index.ts del Worker (003-T9 a T12).
+ *
+ * `pregunta.ts` le entrega `HERRAMIENTAS` al modelo y ejecuta con `ejecutarHerramienta`
+ * cada llamada que pide (003-T9 a T12), y también la opción que el dueño elige en una
+ * aclaración (`aclaracion.ts`). El banco (`banco/correr.ts`) usa las mismas definiciones.
  */
 import * as buscar_productos from "./buscar_productos";
 import {

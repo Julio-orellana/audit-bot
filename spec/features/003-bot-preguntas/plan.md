@@ -7,16 +7,18 @@ bot/
   wrangler.toml          # Hyperdrive, KV, regla Text para ../db/consultas/*.sql, nodejs_compat (lo necesita pg)
   src/
     index.ts             # fetch: secreto → update → duplicado → autorización → 200 + waitUntil(procesar)
-    pregunta.ts          # una pregunta: modelo + herramientas → guarda de cifras → texto, gasto y última consulta
+    pregunta.ts          # una pregunta: modelo + herramientas → guarda de cifras → texto, gasto, última consulta y aclaraciones
     telegram.ts          # sendMessage, sendChatAction, partir mensajes largos
     modelo/              # interfaz común y adaptadores por fetch: openai.ts (Responses API, store:false) y
                          # anthropic.ts (Messages API); conversar.ts: máx. 3 rondas, 15 s por petición, 25 s en total
     herramientas/        # una por función: esquema JSON + ejecución con db/consultas
     fechas.ts            # resolver `periodo` en America/Guatemala (Intl), mismos vectores que Python
     consultas.ts         # carga los .sql y traduce :nombre → $n
-    guarda_cifras.ts     # R1
-    plantilla.ts         # la respuesta armada solo con los resultados, cuando la guarda bloquea al modelo
+    guarda_cifras.ts     # R1: cada cifra, contra los campos de su tipo
+    campos.ts            # el tipo de cada campo de los resultados (dinero, cantidad, fecha…): el único lugar
+    plantilla.ts         # la respuesta armada solo con los resultados: cuando la guarda bloquea al modelo o se acaba el tiempo
     seguimiento.ts       # `ultima:<chat>` en KV (función y parámetros, 15 min)
+    aclaracion.ts        # `aclaracion:<chat>` en KV (las opciones de una aclaración, 10 min) y sus palabras clave
     topes.ts             # gasto diario y mensajes por chat (KV)
     textos.ts            # instrucciones del modelo y respuestas fijas
     formato.ts           # dinero, fechas y horas como en el PDF
@@ -36,6 +38,9 @@ bot/
 5. Topes: mensajes del chat y gasto del día. Si se pasó alguno, respuesta fija.
 6. `sendChatAction: typing`.
 7. Modelo con las 6 herramientas. Hasta 3 rondas de llamadas, que pueden ser en paralelo. 15 s máximo por llamada y 25 s en total.
+   - **Antes de llamar al modelo** se mira si hay una aclaración pendiente (`aclaracion:<chat>`, §6). Si el mensaje tiene 4 palabras o menos y nombra una sola opción (o «los dos»), el servidor ejecuta esa llamada y el modelo recibe solo los resultados, con las herramientas cerradas: el texto del dueño no se le pasa. Si no coincide, la aclaración se borra y el mensaje sigue como pregunta nueva.
+   - **Si el modelo pide una aclaración**, agrega al final de su texto un bloque `<opciones>` con la llamada de cada opción. El servidor lo quita del texto, lo valida y lo guarda (§6).
+   - **Fuera de tiempo** (15 s de una petición o 25 s en total): si alguna herramienta ya respondió con datos, se envía la plantilla de `plantilla.ts` con esos resultados —con su período y «datos hasta», aunque el período sea viejo— y se registra `fuera_de_tiempo_plantilla`. Vale también para lo que alcanzó a responder en una ronda a medias. Sin ningún resultado con datos, la respuesta fija de falla.
 8. Guarda de cifras (R1).
 9. Envío de la respuesta, partida si pasa de 4096 caracteres.
 10. Se suma el costo (tokens de `usage` × precios) en KV y se escribe el registro técnico.
@@ -63,9 +68,21 @@ Límite de la plataforma: Cloudflare cancela lo que sigue pendiente en `waitUnti
 
 ## 5. Guarda de cifras
 
-- Se extraen de la respuesta todos los números (dinero, cantidades, porcentajes, días y horas).
-- Se normalizan (comas, `Q`, decimales) y se buscan en: los resultados de las herramientas de esa conversación, el período resuelto, `datos_hasta` y la pregunta del dueño.
-- Si alguno no aparece, se registra `cifra_sin_respaldo` (sin el texto) y se responde con una plantilla armada con los resultados de las herramientas.
+- Se extraen de la respuesta todas las cifras, cada una con su tipo: dinero (con «Q» o «quetzales»), cantidades, porcentajes, «N días», fechas y horas.
+- Se normalizan (comas, `Q`, decimales) y cada una se busca **solo en los campos de su tipo** de los resultados de esa conversación:
+
+  | Cifra de la respuesta | La respaldan |
+  | --- | --- |
+  | Dinero | Campos de dinero (`numeric` del contrato) |
+  | Cantidad | Campos de cantidad |
+  | Porcentaje | Campos de porcentaje |
+  | Fecha u hora | Campos de fecha: el período resuelto, `datos_hasta` y las fechas de las filas (último conteo, día de un elemento para revisar). Una fecha se compara entera: día, mes y año |
+  | «N días» | Los días que abarca un período resuelto, o un campo de cantidad |
+
+- El tipo de cada campo está en un solo lugar, `bot/src/campos.ts`, armado con las columnas de CONTRATO §2 y §3 y las claves de las seis herramientas (§4.3). **Un campo sin tipo no respalda nada**, y `pruebas/campos.test.ts` falla si una columna del contrato o una clave de un resultado queda sin clasificar.
+- Los textos de la base (nombres, motivos, etiquetas) respaldan las cifras que traen escritas, con el tipo con que están escritas. Los ids y la posición de un elemento de «Para revisar» no respaldan nada.
+- La pregunta del dueño respalda por valor, con cualquier tipo: repetirle un número que él escribió no es inventar.
+- Si alguna cifra no tiene respaldo, se registra `cifra_sin_respaldo` (sin el texto) y se responde con una plantilla armada con los resultados de las herramientas.
 
 ## 6. Estado en KV (un namespace, `ESTADO`)
 
@@ -75,8 +92,34 @@ Límite de la plataforma: Cloudflare cancela lo que sigue pendiente en `waitUnti
 | `gasto:<AAAA-MM-DD>` | USD acumulados | 3 días |
 | `msj:<hash chat>:<AAAA-MM-DD>` | contador | 2 días |
 | `ultima:<hash chat>` | función y parámetros de la última consulta, **sin texto** | 15 min |
+| `aclaracion:<hash chat>` | las dos opciones de una aclaración, cada una como herramienta y parámetros, **sin texto** | 10 min |
 
 Unas 5 escrituras por mensaje (la de `ultima:` solo si hubo consulta), muy por debajo del límite diario de escrituras del plan gratuito de KV con dos usuarios. Que KV tarde en propagar no importa a esta escala: en el peor caso el tope se pasa por una pregunta.
+
+**Qué guarda `ultima:`** (aprobado por Julio, 29/11/2026; `seguimiento.ts`):
+
+- El valor es `{ "en": <milisegundos>, "consultas": [{ "funcion", "parametros" }] }`. Nunca la pregunta, la respuesta ni los resultados.
+- Se guardan las consultas **con datos** de la última ronda que las tuvo (pueden ser varias en paralelo), como máximo 4, con los parámetros tal como los mandó el modelo: ids, nombres de categoría, el período y valores enumerados. Una consulta que dio error no se guarda.
+- `buscar_productos` solo se guarda si fue lo único que se consultó (una pregunta de precio) y encontró productos. De ella se guarda `texto_buscado`, el texto ya normalizado por el servidor, no lo que escribió el modelo ni el dueño.
+- Si en la pregunta no se consultó nada (un saludo, una aclaración), lo guardado no se toca: la consulta anterior sigue valiendo hasta que venza.
+- Se guarda también cuando la respuesta fue la plantilla (guarda de cifras o fuera de tiempo) y cuando el servidor ejecutó la opción de una aclaración. No se guarda si la pregunta terminó en la respuesta fija de falla.
+- La edad se comprueba al leer (`en`), porque KV puede tardar en vencer una clave. Un valor de más de 4000 caracteres no se guarda, y algo mal guardado cuenta como nada.
+
+**Qué guarda `aclaracion:`** (`aclaracion.ts`):
+
+- El valor es `{ "en": <milisegundos>, "opciones": [{ "herramienta", "parametros" }, { "herramienta", "parametros" }] }`: una opción de `ventas` y una de `existencias`. Nunca el texto del dueño ni el de la respuesta.
+- **Formato del modelo.** Al final de su mensaje: `<opciones>[{"herramienta":"ventas","parametros":{…}},{"herramienta":"existencias","parametros":{…}}]</opciones>`. El servidor quita el bloque siempre (también si está mal o sin cerrar) y solo guarda si: es una lista JSON de exactamente dos opciones; cada una tiene solo `herramienta` y `parametros`; las herramientas son distintas y tienen palabras clave; y `parametros` cumple el esquema estricto de esa herramienta (CONTRATO §4.3: todas las propiedades y ninguna de más). Los nombres de categoría se cambian por los del catálogo (`categorias.sql`); si uno no existe, no se guarda. Así en KV solo quedan ids, números, valores enumerados y nombres del catálogo.
+- Se guarda solo si la pregunta del modelo es lo que de verdad se le envió al dueño (si la guarda de cifras la bloqueó, no).
+- **Palabras clave**, fijas en el código (no se guardan). Una palabra del mensaje coincide si empieza con una de ellas, sin tildes ni mayúsculas:
+
+  | Opción | Palabras clave |
+  | --- | --- |
+  | `ventas` | `vend`, `venta`, `salier`, `salio` |
+  | `existencias` | `qued`, `hay`, `bodega`, `existencia`, `inventario` |
+  | las dos | `los dos`, `las dos`, `ambos`, `ambas` |
+
+- **Cuándo coincide** el siguiente mensaje: tiene 4 palabras o menos; sus palabras clave son de una sola opción (o es una frase de «las dos», sin nombrar ninguna); y fuera de ellas solo lleva palabras de relleno («los», «que», «se», «cuántos»…). Si dice algo más («vendidos ayer», «los de corona», «no»), no coincide: una palabra de más puede cambiar lo que se pide, y eso lo tiene que leer el modelo.
+- Leerla la gasta: se borra al llegar el siguiente mensaje de texto del chat, coincida o no. Los comandos y los mensajes que no son texto no la tocan. Una lectura más por pregunta; la escritura y el borrado, solo cuando hay aclaración.
 
 ## 7. Configuración
 

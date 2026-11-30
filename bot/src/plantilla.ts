@@ -1,10 +1,12 @@
 /**
- * La respuesta de respaldo de la guarda de cifras (spec R1, plan §5).
+ * La respuesta armada por el servidor SOLO con los resultados de las herramientas. Se
+ * envía en dos casos:
+ *   - la guarda de cifras bloqueó la respuesta del modelo (spec R1, plan §5): el texto
+ *     del modelo se descarta entero;
+ *   - se acabó el tiempo y el modelo no llegó a redactar, pero ya había resultados (spec R3).
  *
- * Cuando una cifra de la respuesta del modelo no tiene respaldo, el texto del modelo
- * se descarta entero y se envía esto: una respuesta armada por el servidor SOLO con
- * los resultados de las herramientas. No interpreta la pregunta ni calcula nada: copia
- * las cifras tal como salieron de la base, con los términos de CONTEXTO §4.
+ * No interpreta la pregunta ni calcula nada: copia las cifras tal como salieron de la
+ * base, con los términos de CONTEXTO §4.
  *
  * Los resultados se leen a la defensiva (campo por campo, comprobando el tipo): si
  * algo no tiene la forma esperada, esa línea no sale, pero nunca se inventa un valor.
@@ -267,11 +269,13 @@ function deError(error: Objeto): string | null {
 
 // ------------------------------------------------------------------ la plantilla
 
-function corte(resultados: readonly ResultadoDeHerramienta[], hoy: string): string | null {
+function corte(resultados: readonly ResultadoDeHerramienta[], hoy: string, siempre: boolean): string | null {
   const ayer = diaAnterior(hoy);
   for (const { nombre, resultado } of resultados) {
     const cuando = horaYDia(resultado.datos_hasta);
-    if (!cuando || nombre === "buscar_productos") continue;
+    if (!cuando) continue;
+    if (siempre) return `Datos hasta las ${cuando}.`;
+    if (nombre === "buscar_productos") continue;
     const periodo = resultado.periodo_resuelto;
     // spec §3: se dice hasta qué hora hay datos si el período incluye hoy o ayer.
     // Las existencias y lo que hay para revisar son «a este momento»: siempre.
@@ -289,7 +293,17 @@ function corte(resultados: readonly ResultadoDeHerramienta[], hoy: string): stri
  * `buscar_productos` solo se muestra si fue lo único que se consultó (preguntas de
  * precio): cuando hay ventas o existencias, la búsqueda fue un paso intermedio.
  */
-export function armarPlantilla(resultados: readonly ResultadoDeHerramienta[], hoy: string): string | null {
+export interface OpcionesPlantilla {
+  /**
+   * «Datos hasta las…» va siempre que algún resultado lo traiga, sea cual sea el período.
+   * Lo usa la respuesta de «fuera de tiempo»: como nadie redactó, se dice hasta dónde llegan los datos.
+   */
+  corteSiempre?: boolean;
+}
+
+export function armarPlantilla(
+  resultados: readonly ResultadoDeHerramienta[], hoy: string, opciones: OpcionesPlantilla = {},
+): string | null {
   const validos = resultados.filter((r) => esObjeto(r.resultado) && Object.hasOwn(SECCIONES, r.nombre));
   const conDatos = validos.filter((r) => !esObjeto(r.resultado.error));
   const datos = conDatos.filter((r) => r.nombre !== "buscar_productos");
@@ -312,7 +326,7 @@ export function armarPlantilla(resultados: readonly ResultadoDeHerramienta[], ho
     }
     return null;
   }
-  const datosHasta = corte(elegidos, hoy);
+  const datosHasta = corte(elegidos, hoy, opciones.corteSiempre === true);
   if (datosHasta) secciones.push(datosHasta);
   return secciones.join("\n\n");
 }

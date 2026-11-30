@@ -32,7 +32,7 @@ import { guardarUltima, leerUltima } from "./seguimiento";
 import {
   esSoloConsulta, instrucciones, mensajeDeOpcionElegida, mensajeParaModelo, sinMarkdown, sinPalabrasProhibidas, TEXTOS,
 } from "./textos";
-import { costoUsd, sumarGasto, type Topes } from "./topes";
+import { costoUsd, liquidarGasto, type Reserva, type Topes } from "./topes";
 
 /**
  * Errores de herramienta que no se le muestran al modelo: la base no responde o hay
@@ -69,8 +69,11 @@ export function conTextoDeCorte(resultado: Resultado): Resultado {
   return texto === null ? resultado : { ...resultado, datos_hasta_texto: texto };
 }
 
-/** Fallas por tiempo: 15 s de una petición al modelo o los 25 s de todo el proceso. */
-const FUERA_DE_TIEMPO: ReadonlySet<string> = new Set(["modelo_tiempo", "tiempo_total"]);
+/**
+ * Fallas en las que el modelo no llegó a redactar pero puede haber datos en mano: los 15 s
+ * de una petición, los 25 s de todo el proceso, o lo reservado para la pregunta (A2-05).
+ */
+const FUERA_DE_TIEMPO: ReadonlySet<string> = new Set(["modelo_tiempo", "tiempo_total", "presupuesto"]);
 
 /** Espera `promesa` como mucho `ms`; devuelve `null` si no llegó a tiempo o si falló. */
 async function oNada<T>(promesa: Promise<T>, ms: number): Promise<T | null> {
@@ -125,13 +128,18 @@ export async function responderPregunta(
   /** Instante (ms) en que se acaba el presupuesto total de 25 s. */
   vence: number,
   topes: Topes,
+  /** Lo reservado para esta pregunta al admitirla (`reservarGasto`): aquí se liquida. */
+  reserva: Reserva,
   opciones: OpcionesPregunta = {},
 ): Promise<RespuestaPregunta> {
+  const fallaDeKv = () => registrar({ evento: "error", chat, codigo_error: "kv" });
   let adaptador: Adaptador;
   try {
     adaptador = crearAdaptador(env);
   } catch (error) {
     const codigo = error instanceof ErrorModelo ? error.codigo : "modelo_config";
+    // No se llamó al modelo: la reserva se suelta.
+    await liquidarGasto(env, ahora, reserva.id, 0).catch(fallaDeKv);
     return { texto: TEXTOS.falla, registro: { evento: "error", funcion: "modelo", codigo_error: codigo } };
   }
 
@@ -150,7 +158,6 @@ export async function responderPregunta(
 
   // ¿Es la respuesta corta a una aclaración pendiente? Leerla la gasta: si el mensaje no
   // elige una opción, va como pregunta nueva y la aclaración ya no existe.
-  const fallaDeKv = () => registrar({ evento: "error", chat, codigo_error: "kv" });
   const pendientes = await tomarAclaracion(env, chat, ahora).catch(() => {
     fallaDeKv();
     return null;
@@ -187,6 +194,11 @@ export async function responderPregunta(
         conTextoDeCorte((await ejecutarHerramienta(nombre, argumentos, contexto)) as Resultado),
       vence,
       fatales: ERRORES_FATALES,
+      presupuesto: {
+        reservaMicro: reserva.micro,
+        precioEntradaUsdMtok: topes.precioEntradaUsdMtok,
+        precioSalidaUsdMtok: topes.precioSalidaUsdMtok,
+      },
       ...(opciones.limites ? { limites: opciones.limites } : {}),
       ...(opciones.reloj ? { reloj: opciones.reloj } : {}),
     });
@@ -218,9 +230,10 @@ export async function responderPregunta(
     });
   }
 
-  // El gasto se suma siempre, también si la pregunta terminó en falla: los tokens ya se cobraron.
+  // La reserva se cambia por el costo real, también si la pregunta terminó en falla: los
+  // tokens ya se cobraron. Si esta escritura falla, queda la reserva, que es mayor (A2-05).
   const costo = costoUsd(conversacion.uso.entrada, conversacion.uso.salida, topes);
-  await sumarGasto(env, ahora, costo).catch(fallaDeKv);
+  await liquidarGasto(env, ahora, reserva.id, costo).catch(fallaDeKv);
 
   const registro: Registro = {
     evento: "mensaje",
@@ -247,6 +260,10 @@ export async function responderPregunta(
       registrar({ evento: "fuera_de_tiempo_plantilla", chat, funcion: registro.funcion! });
       await recordar();
       return { texto: sinPalabrasProhibidas(plantilla), registro: { ...registro, codigo_error: conversacion.error } };
+    }
+    // Lo reservado no alcanzó ni para empezar: es el tope de gasto del día, no una falla.
+    if (conversacion.error === "presupuesto") {
+      return { texto: TEXTOS.topeDia, registro: { ...registro, evento: "tope_gasto", funcion: "tope", codigo_error: "presupuesto" } };
     }
     return {
       texto: TEXTOS.falla,

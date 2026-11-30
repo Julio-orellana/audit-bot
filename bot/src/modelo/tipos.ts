@@ -109,18 +109,45 @@ export class ErrorModelo extends Error {
   readonly http: number | undefined;
   /** Tokens que el proveedor sí cobró antes de la falla (p. ej. una respuesta cortada). */
   readonly uso: Uso;
+  /**
+   * `false`: no se sabe cuánto cobró el proveedor (la petición se cortó, falló la red o la
+   * respuesta no trae `usage`). Quien lleva el gasto cuenta entonces la cota de esa
+   * petición, nunca cero (A2-05).
+   */
+  readonly usoConocido: boolean;
 
-  constructor(codigo: CodigoModelo, http?: number, uso: Uso = SIN_USO) {
+  /** `uso` en `null`: costo desconocido. */
+  constructor(codigo: CodigoModelo, http?: number, uso: Uso | null = SIN_USO) {
     super(codigo);
     this.codigo = codigo;
     this.http = http;
-    this.uso = uso;
+    this.uso = uso ?? SIN_USO;
+    this.usoConocido = uso !== null;
   }
 }
 
 /** Entero no negativo de un campo de `usage`; cualquier otra cosa cuenta 0. */
 export function tokens(valor: unknown): number {
   return typeof valor === "number" && Number.isFinite(valor) && valor > 0 ? Math.round(valor) : 0;
+}
+
+/** Un campo obligatorio de `usage`: `null` si no es un número de tokens (el costo no se da por cero, A2-05). */
+export function tokensInformados(valor: unknown): number | null {
+  return typeof valor === "number" && Number.isFinite(valor) && valor >= 0 ? Math.round(valor) : null;
+}
+
+const codificador = new TextEncoder();
+/** Lo que agrega el proveedor al armar la petición (marcas de cada mensaje y de las herramientas). */
+const MARGEN_TOKENS = 256;
+
+/**
+ * Cota superior de los tokens de entrada de una petición (A2-05): los bytes UTF-8 de todo
+ * lo que se envía. Un token nunca ocupa menos de un byte, así que el proveedor no puede
+ * contar más tokens que esto; lo normal es que cuente unas 3 o 4 veces menos.
+ */
+export function cotaTokensEntrada(solicitud: Pick<Solicitud, "instrucciones" | "mensajes" | "herramientas">): number {
+  const enviado = JSON.stringify([solicitud.instrucciones, solicitud.mensajes, solicitud.herramientas]);
+  return codificador.encode(enviado).length + MARGEN_TOKENS;
 }
 
 export function esObjeto(valor: unknown): valor is Record<string, unknown> {
@@ -158,13 +185,14 @@ export async function pedirJson(
     });
     texto = await respuesta.text();
   } catch {
-    throw new ErrorModelo(senal.aborted ? "modelo_tiempo" : "modelo_red");
+    // La petición pudo llegar al proveedor y cobrarse: el costo queda como desconocido.
+    throw new ErrorModelo(senal.aborted ? "modelo_tiempo" : "modelo_red", undefined, null);
   }
   let json: unknown = null;
   try {
     json = JSON.parse(texto);
   } catch {
-    if (respuesta.ok) throw new ErrorModelo("modelo_respuesta", respuesta.status);
+    if (respuesta.ok) throw new ErrorModelo("modelo_respuesta", respuesta.status, null);
   }
   return { http: respuesta.status, ok: respuesta.ok, json };
 }

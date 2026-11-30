@@ -75,7 +75,7 @@ const EVENTOS = new Set<string>([
 ]);
 const CODIGOS = new Set<string>([
   "config_invalida", "kv", "telegram_http", "telegram_red", "telegram_tiempo", "inesperado",
-  ...CODIGOS_MODELO, "tiempo_total", "herramienta",
+  ...CODIGOS_MODELO, "tiempo_total", "herramienta", "presupuesto",
 ]);
 /** Lo único que puede salir en `error_herramienta`: los códigos cerrados de las herramientas. */
 const CODIGOS_HERRAMIENTA = new Set<string>([...CODIGOS_ERROR, "demasiadas_llamadas"]);

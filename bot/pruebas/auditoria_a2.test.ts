@@ -15,14 +15,19 @@ import * as guarda from "../src/guarda_cifras";
 import { afirmaUnDato, cifrasConRespaldo, extraerCifras, revisarCifras } from "../src/guarda_cifras";
 import type { Env } from "../src/env";
 import { crearContexto, ejecutarHerramienta, HERRAMIENTAS } from "../src/herramientas";
+import { cotaTokensEntrada, ErrorModelo, LIMITES, MIN_TOKENS_SALIDA } from "../src/modelo";
+import { leerRespuestaAnthropic } from "../src/modelo/anthropic";
+import { leerRespuestaOpenai } from "../src/modelo/openai";
 import { MAX_CUERPO_BYTES, MAX_PREGUNTA, PLAZO_ENTREGA_MS, procesar } from "../src/index";
 import { textoVisible } from "../src/pregunta";
 import { depurar, FUNCION_DESCONOCIDA, FUNCIONES_INTERNAS, hashChat } from "../src/registro";
 import { claveUltima, consultasParaRecordar, guardarUltima, leerUltima } from "../src/seguimiento";
 import { enviarMensaje, esUpdate, TIEMPO_ENVIO_MS } from "../src/telegram";
-import { TEXTOS } from "../src/textos";
-import { claves, momentoGuatemala } from "../src/topes";
-import { DUENO, SECRETO, clavesKv, env, interceptarRed, llamar, periodo, solicitud, update } from "./utiles";
+import { instrucciones, TEXTOS } from "../src/textos";
+import {
+  claves, contarMensaje, cotaDePregunta, gastoDelDiaMicro, leerTopes, liquidarGasto, momentoGuatemala, reservarGasto, sumarGasto,
+} from "../src/topes";
+import { DUENO, PROVEEDORES, SECRETO, clavesKv, env, envCon, interceptarRed, llamar, periodo, solicitud, update } from "./utiles";
 
 const AHORA = new Date("2026-11-29T18:00:00Z");
 const mensajeDe = (text: string) => ({ message_id: 1, chat: { id: DUENO, type: "private" as const }, text });
@@ -606,5 +611,127 @@ describe("A2-15 · con el cupo agotado, un mensaje descartado no deja estado", (
     // 3 atendidos + el del aviso: 4 marcas de update y los dos contadores. Los otros 46, nada.
     expect([...datos.keys()].filter((clave) => clave.startsWith("upd:"))).toHaveLength(4);
     expect(datos.size).toBe(6);
+  });
+});
+
+// ------------------------------------------------------------------ A2-05
+
+describe("A2-05 · el gasto de una pregunta se reserva antes de llamar al modelo", () => {
+  /** Una herramienta que falla por sus argumentos: hay segunda petición sin necesitar la base. */
+  const MAL_LLAMADA = { nombre: "resumen", argumentos: { periodo: "no es un período" } };
+
+  test("un saldo que no alcanza ni para la entrada de la primera petición no inicia el turno", async () => {
+    const entorno: Env = { ...env, PRESUPUESTO_DIARIO_USD: "0.000001", PRECIO_ENTRADA_USD_MTOK: "2" };
+    const red = interceptarRed();
+    const registros = capturarRegistros();
+    await procesar(entorno, siguienteUpdate++, mensajeDe("¿cuánto se vendió ayer?"), AHORA);
+    expect(red.peticiones).toHaveLength(0);
+    expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.topeDia]);
+    expect(registros.leer().at(-1)).toMatchObject({ evento: "tope_gasto", codigo_error: "presupuesto", peticiones: 0 });
+    // No se llamó al modelo: la reserva se soltó.
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(0);
+  });
+
+  test.each(PROVEEDORES)("la reserva ya está anotada cuando sale la petición al modelo, y después queda el costo real · %s", async (proveedor) => {
+    const entorno = envCon(proveedor);
+    const topes = leerTopes(entorno);
+    const red = interceptarRed([{ texto: "Con gusto.", uso: { entrada: 2_000, salida: 300 } }]);
+    const simulado = red.espia.getMockImplementation()!;
+    const alPedir: number[] = [];
+    red.espia.mockImplementation(async (entrada, init) => {
+      if (!String(entrada).includes("api.telegram.org")) alPedir.push(await gastoDelDiaMicro(env, AHORA));
+      return simulado(entrada, init);
+    });
+    await procesar(entorno, siguienteUpdate++, mensajeDe("hola"), AHORA);
+    expect(alPedir).toEqual([cotaDePregunta(topes, LIMITES)]);
+    expect(alPedir[0]).toBeGreaterThan(350);
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(350); // 2000 × 0.10 + 300 × 0.50
+  });
+
+  test("con poco saldo, el tope de salida de la petición baja a lo que queda", async () => {
+    const entorno: Env = { ...env, PRESUPUESTO_DIARIO_USD: "0.004" };
+    const topes = leerTopes(entorno);
+    const red = interceptarRed();
+    await procesar(entorno, siguienteUpdate++, mensajeDe("hola"), AHORA);
+    expect(red.peticiones).toHaveLength(1);
+    const concedido = Number(red.peticiones[0]!.cuerpo.max_output_tokens);
+    expect(concedido).toBeGreaterThanOrEqual(MIN_TOKENS_SALIDA);
+    expect(concedido).toBeLessThan(LIMITES.maxTokensSalida);
+    // Entrada (por su cota) más toda la salida concedida caben en lo reservado.
+    const cota = cotaTokensEntrada({ instrucciones: instrucciones(AHORA), mensajes: [], herramientas: HERRAMIENTAS });
+    expect(cota * topes.precioEntradaUsdMtok + concedido * topes.precioSalidaUsdMtok).toBeLessThanOrEqual(4_000);
+  });
+
+  test("a media pregunta: si lo reservado no alcanza para otra petición, no se hace", async () => {
+    const entorno: Env = { ...env, PRESUPUESTO_DIARIO_USD: "0.01" };
+    // La primera petición cuesta 8 500 de las 10 000 millonésimas: la segunda ya no cabe.
+    const red = interceptarRed([{ llamadas: [MAL_LLAMADA], uso: { entrada: 80_000, salida: 1_000 } }, { texto: "no debería" }]);
+    const registros = capturarRegistros();
+    await procesar(entorno, siguienteUpdate++, mensajeDe("¿cómo nos fue ayer?"), AHORA);
+    expect(red.peticiones).toHaveLength(1);
+    expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.topeDia]);
+    expect(registros.leer().at(-1)).toMatchObject({ evento: "tope_gasto", codigo_error: "presupuesto", peticiones: 1 });
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(8_500);
+  });
+
+  test("una respuesta sin `usage` no se acepta como costo cero", () => {
+    const corte = (leer: () => unknown) => {
+      try {
+        leer();
+      } catch (error) {
+        return error as ErrorModelo;
+      }
+      throw new Error("no lanzó");
+    };
+    const sinUsage = [
+      corte(() => leerRespuestaOpenai({ status: "completed", output: [] })),
+      corte(() => leerRespuestaOpenai({ status: "completed", output: [], usage: { input_tokens: "muchos" } })),
+      corte(() => leerRespuestaAnthropic({ stop_reason: "end_turn", content: [{ type: "text", text: "Hola" }] })),
+      corte(() => leerRespuestaAnthropic({ stop_reason: "end_turn", content: [], usage: { output_tokens: 3 } })),
+    ];
+    for (const error of sinUsage) expect(error).toMatchObject({ codigo: "modelo_respuesta", usoConocido: false });
+    // Un error HTTP no cobra tokens: ese costo sí se conoce, y es cero.
+    expect(new ErrorModelo("modelo_http", 500)).toMatchObject({ usoConocido: true, uso: { entrada: 0, salida: 0 } });
+  });
+
+  test("una petición de costo desconocido (se cortó por tiempo) se cobra por su cota, no por cero", async () => {
+    const red = interceptarRed([{ texto: "tarde", demoraMs: 3_000 }]);
+    const registros = capturarRegistros();
+    await procesar(env, siguienteUpdate++, mensajeDe("hola"), AHORA, { limites: { porLlamadaMs: 50, totalMs: 5_000 } });
+    expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.falla]);
+    const topes = leerTopes(env);
+    const cota = cotaTokensEntrada({ instrucciones: instrucciones(AHORA), mensajes: [], herramientas: HERRAMIENTAS });
+    const minimo = cota * topes.precioEntradaUsdMtok + LIMITES.maxTokensSalida * topes.precioSalidaUsdMtok;
+    expect(await gastoDelDiaMicro(env, AHORA)).toBeGreaterThanOrEqual(minimo);
+    expect(registros.leer().at(-1)).toMatchObject({ evento: "error", codigo_error: "modelo_tiempo" });
+  });
+
+  test("si la liquidación falla, la reserva (que es mayor) se queda como cargo", async () => {
+    const { datos, entorno } = kvEnMemoria();
+    const kv = entorno.ESTADO;
+    let cargos = 0;
+    const put = kv.put.bind(kv);
+    kv.put = (async (clave: string, ...resto: unknown[]) => {
+      // La primera escritura del cargo es la reserva; la segunda, la liquidación, falla.
+      if (clave.startsWith("gasto:") && ++cargos === 2) throw new Error("KV no disponible");
+      return (put as (...a: unknown[]) => Promise<void>)(clave, ...resto);
+    }) as typeof kv.put;
+    interceptarRed();
+    const registros = capturarRegistros();
+    await procesar(entorno, siguienteUpdate++, mensajeDe("hola"), AHORA);
+    expect(cargos).toBe(2);
+    expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(cotaDePregunta(leerTopes(entorno), LIMITES));
+    expect(registros.leer()).toContainEqual(expect.objectContaining({ evento: "error", codigo_error: "kv" }));
+    expect([...datos.keys()].filter((clave) => clave.startsWith("gasto:"))).toHaveLength(1);
+  });
+
+  test("la cota de entrada nunca queda por debajo de los bytes que se envían", () => {
+    const solicitud = { instrucciones: "ñandú ✓", mensajes: [{ rol: "usuario" as const, texto: "¿cuánto?" }], herramientas: [] };
+    expect(cotaTokensEntrada(solicitud)).toBeGreaterThan(new TextEncoder().encode("ñandú ✓¿cuánto?").length);
+  });
+
+  test("un precio en 0 no vale: se usa el de por defecto y se marca la configuración", () => {
+    const topes = leerTopes({ ...env, PRECIO_ENTRADA_USD_MTOK: "0", PRECIO_SALIDA_USD_MTOK: "0.00" });
+    expect(topes).toMatchObject({ precioEntradaUsdMtok: 0.1, precioSalidaUsdMtok: 0.5, configInvalida: true });
   });
 });

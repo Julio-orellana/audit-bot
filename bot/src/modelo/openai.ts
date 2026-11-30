@@ -8,7 +8,7 @@
  * also be passed back with tool call outputs», guía de function calling, 11/2026).
  */
 import {
-  ErrorModelo, esObjeto, leerArgumentos, pedirJson, tokens,
+  ErrorModelo, esObjeto, leerArgumentos, pedirJson, tokensInformados,
   type Adaptador, type Llamada, type Mensaje, type Solicitud, type Turno, type Uso,
 } from "./tipos.ts";
 
@@ -65,16 +65,19 @@ export function cuerpoOpenai(modelo: string, solicitud: Solicitud): Record<strin
   };
 }
 
-function usoOpenai(valor: unknown): Uso {
+/** `null` si la respuesta no dice cuántos tokens cobró: el costo no se da por cero (A2-05). */
+function usoOpenai(valor: unknown): Uso | null {
   // `input_tokens` ya incluye los de caché y `output_tokens` los de razonamiento.
   // Los de caché se cobran más barato: aquí se cuentan a precio completo, así que el
   // gasto registrado nunca queda por debajo del real.
   const u = esObjeto(valor) ? valor : {};
-  return { entrada: tokens(u.input_tokens), salida: tokens(u.output_tokens) };
+  const entrada = tokensInformados(u.input_tokens);
+  const salida = tokensInformados(u.output_tokens);
+  return entrada === null || salida === null ? null : { entrada, salida };
 }
 
 export function leerRespuestaOpenai(json: unknown): Turno {
-  if (!esObjeto(json)) throw new ErrorModelo("modelo_respuesta");
+  if (!esObjeto(json)) throw new ErrorModelo("modelo_respuesta", undefined, null);
   const uso = usoOpenai(json.usage);
   if (json.status === "incomplete") throw new ErrorModelo("modelo_incompleto", undefined, uso);
   if (json.status !== "completed" || !Array.isArray(json.output)) {
@@ -99,6 +102,8 @@ export function leerRespuestaOpenai(json: unknown): Turno {
     }
     // Los demás tipos (p. ej. `reasoning`) no se leen: solo se reenvían con `crudo`.
   }
+  // Una respuesta sin `usage` no se acepta: no habría con qué cobrarla.
+  if (uso === null) throw new ErrorModelo("modelo_respuesta", undefined, null);
   return { texto: trozos.join("").trim(), llamadas, uso, crudo: json.output };
 }
 

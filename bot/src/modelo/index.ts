@@ -33,7 +33,9 @@ export function crearAdaptador(config: ConfiguracionModelo): Adaptador {
   throw new ErrorModelo("modelo_config");
 }
 
-export { conversar, codigoDeError, LIMITES } from "./conversar.ts";
-export type { Conversacion, CodigoConversacion, Ejecucion, EntradaConversacion, Iniciales, Limites, Resultado } from "./conversar.ts";
-export { CODIGOS_MODELO, ErrorModelo } from "./tipos.ts";
+export { conversar, codigoDeError, LIMITES, MIN_TOKENS_SALIDA } from "./conversar.ts";
+export type {
+  Conversacion, CodigoConversacion, Ejecucion, EntradaConversacion, Iniciales, Limites, Presupuesto, Resultado,
+} from "./conversar.ts";
+export { CODIGOS_MODELO, cotaTokensEntrada, ErrorModelo } from "./tipos.ts";
 export type { Adaptador, CodigoModelo, Llamada, Mensaje, Proveedor, Solicitud, Turno, Uso } from "./tipos.ts";

@@ -14,7 +14,7 @@ import { procesar } from "../src/index";
 import { hashChat } from "../src/registro";
 import { claveUltima, consultasParaRecordar, guardarUltima, leerUltima, TTL_ULTIMA_S } from "../src/seguimiento";
 import { TEXTOS } from "../src/textos";
-import { claves, gastoDelDia, momentoGuatemala } from "../src/topes";
+import { gastoDelDia, gastoDelDiaMicro } from "../src/topes";
 import {
   DUENO, PROVEEDORES, SECRETO, TOKEN, URL_OPENAI, env, envCon, interceptarRed, llamar, periodo, solicitud, update,
   type Paso, type Peticion,
@@ -146,15 +146,16 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     const { registros } = await preguntar("hola", guion, { entorno });
     // 2000 × 0.10 + 300 × 0.50 = 350 millonésimas de USD.
     expect(registros.at(-1)).toMatchObject({ evento: "mensaje", tokens_entrada: 2_000, tokens_salida: 300, costo_usd: 0.00035 });
-    expect(await env.ESTADO.get(claves.gasto(momentoGuatemala(AHORA).dia))).toBe("350");
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(350);
     vi.restoreAllMocks();
     await preguntar("gracias", guion, { entorno });
     expect(await gastoDelDia(env, AHORA)).toBeCloseTo(0.0007, 10);
   });
 
   test("CA-9 con el costo real: pasado el presupuesto no se llama más al modelo ese día, y al siguiente sí", async () => {
-    const caro = envCon(proveedor, { PRESUPUESTO_DIARIO_USD: "0.00003" });
-    const guion = [{ texto: "Con gusto." }]; // 100 de entrada y 20 de salida = 20 millonésimas
+    const caro = envCon(proveedor, { PRESUPUESTO_DIARIO_USD: "0.01" });
+    // 40 000 de entrada y 2 000 de salida = 5 000 millonésimas: caben dos preguntas en 10 000.
+    const guion = [{ texto: "Con gusto.", uso: { entrada: 40_000, salida: 2_000 } }];
     const primera = await preguntar("hola", guion, { entorno: caro });
     vi.restoreAllMocks();
     const segunda = await preguntar("hola", guion, { entorno: caro });
@@ -281,7 +282,7 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     expect(registros).toContainEqual(expect.objectContaining({ evento: "herramienta", funcion: "resumen", error_herramienta: "base_no_disponible" }));
     expect(registros.at(-1)).toMatchObject({ evento: "error", codigo_error: "herramienta", error_herramienta: "base_no_disponible", funcion: "resumen" });
     // Los tokens de la petición que sí se hizo se cobran igual.
-    expect(await env.ESTADO.get(claves.gasto(momentoGuatemala(AHORA).dia))).toBe("20");
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(20);
   });
 
   test("una respuesta de más de 4096 caracteres se parte y llega entera (CA-14)", async () => {
@@ -773,7 +774,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     }
 
     // Estado: el gasto del día y la última consulta (las dos de la última ronda).
-    expect(await env.ESTADO.get(claves.gasto("2026-11-19"))).toBe("870");
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(870);
     expect(JSON.parse((await env.ESTADO.get(claveUltima(chat)))!).consultas).toEqual([
       { funcion: "ventas", parametros: VENTAS_GALLO.argumentos },
       { funcion: "existencias", parametros: EXISTENCIAS_GALLO.argumentos },

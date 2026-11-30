@@ -2,7 +2,7 @@ import { createExecutionContext, reset, waitOnExecutionContext } from "cloudflar
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import worker, { chatsAutorizados, claveDuplicado, secretoValido } from "../src/index";
 import { TEXTOS } from "../src/textos";
-import { claves, momentoGuatemala } from "../src/topes";
+import { sumarGasto } from "../src/topes";
 import { ADMIN, DUENO, EXTRANO, TOKEN, clavesKv, interceptarTelegram, llamar, solicitud, update, env } from "./utiles";
 
 /** Lo que contesta el modelo simulado cuando la prueba no le da un guion (pruebas/utiles.ts). */
@@ -212,7 +212,7 @@ describe("topes en el webhook (CA-9, CA-10)", () => {
   test("con el gasto del día en el tope, las preguntas reciben la respuesta fija y /start no", async () => {
     const { enviados, peticiones } = interceptarTelegram();
     const entorno = { ...env, PRESUPUESTO_DIARIO_USD: "0.001" };
-    await env.ESTADO.put(claves.gasto(momentoGuatemala(new Date()).dia), "1000");
+    await sumarGasto(env, new Date(), 0.001);
     await llamar(solicitud(update()), entorno);
     await llamar(solicitud(update({ texto: "/start" })), entorno);
     expect(enviados.map((e) => e.text)).toEqual([TEXTOS.topeDia, TEXTOS.saludo]);
@@ -222,7 +222,7 @@ describe("topes en el webhook (CA-9, CA-10)", () => {
 
   test("con el gasto en 0 hay presupuesto", async () => {
     const { enviados } = interceptarTelegram();
-    await llamar(solicitud(update()), { ...env, PRESUPUESTO_DIARIO_USD: "0.001" });
+    await llamar(solicitud(update()), { ...env, PRESUPUESTO_DIARIO_USD: "0.01" });
     expect(enviados.map((e) => e.text)).toEqual([DEL_MODELO]);
   });
 });

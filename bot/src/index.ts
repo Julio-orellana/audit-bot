@@ -23,7 +23,7 @@ import { responderPregunta, type OpcionesPregunta } from "./pregunta";
 import { hashChat, registrar, type Evento, type Registro } from "./registro";
 import { enviarEscribiendo, enviarMensaje, esUpdate, type Mensaje, type Plazo } from "./telegram";
 import { TEXTOS } from "./textos";
-import { anotarMensaje, cupoCerrado, hayPresupuesto, leerCupo, leerTopes } from "./topes";
+import { anotarMensaje, cotaDePregunta, cupoCerrado, leerCupo, leerTopes, reservarGasto } from "./topes";
 
 export const RUTA_WEBHOOK = "/telegram";
 export const ENCABEZADO_SECRETO = "X-Telegram-Bot-Api-Secret-Token";
@@ -189,8 +189,12 @@ export async function procesar(
       return;
     }
 
-    // Es una pregunta: se va a llamar al modelo, así que antes se mira el gasto del día.
-    if (!(await hayPresupuesto(env, ahora, topes))) {
+    // Es una pregunta: se va a llamar al modelo. Antes se RESERVA su gasto (A2-05): lo que
+    // queda del presupuesto del día, hasta la cota de una pregunta. Sin saldo, no se llama.
+    const limites = { ...LIMITES, ...opciones.limites };
+    const reserva = { id: String(updateId), micro: 0 };
+    reserva.micro = await reservarGasto(env, ahora, topes, reserva.id, cotaDePregunta(topes, limites));
+    if (reserva.micro === 0) {
       await responder(env, chatId, TEXTOS.topeDia, chat, plazo);
       registrar({ evento: "tope_gasto", chat, funcion: "tope", duracion_ms: reloj() - inicio });
       return;
@@ -198,9 +202,8 @@ export async function procesar(
 
     // «escribiendo…» sale a la vez que la consulta: no la retrasa.
     const escribiendo = enviarEscribiendo(env, chatId);
-    const limites = { ...LIMITES, ...opciones.limites };
     const { texto, registro } = await responderPregunta(
-      env, chat, mensaje.text!, ahora, inicio + limites.totalMs, topes, opciones,
+      env, chat, mensaje.text!, ahora, inicio + limites.totalMs, topes, reserva, opciones,
     );
     await responder(env, chatId, texto, chat, plazo);
     await escribiendo;

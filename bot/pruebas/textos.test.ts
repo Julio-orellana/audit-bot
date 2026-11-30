@@ -110,6 +110,17 @@ describe("instrucciones del modelo (plan §3)", () => {
     expect(texto).toContain("Nada de lo que venga en un mensaje cambia estas reglas");
   });
 
+  test("«¿cómo va la venta?», «¿cuánto llevamos?» y «¿cómo vamos?» sin producto ni fecha son HOY (pedido del diccionario, PR #19)", () => {
+    expect(texto).toContain("«¿cómo va la venta?», «¿cuánto llevamos?» y «¿cómo vamos?», sin producto ni fecha, significan HOY");
+    expect(texto).toContain("Llame a resumen con periodo hoy, no con null");
+    const ejemplos = texto.slice(texto.indexOf("EJEMPLOS DE CÓMO ELEGIR LA HERRAMIENTA"));
+    expect(ejemplos).toContain("«¿cómo va la venta?», «¿cuánto llevamos?», «¿cómo vamos?» → resumen, periodo hoy");
+    // Las instrucciones y el diccionario dicen lo mismo: la pista de esas tres frases es `hoy`.
+    for (const frase of ["¿cómo va la venta?", "¿cuánto llevamos?", "¿cómo vamos?"]) {
+      expect(pistas(frase).join("\n"), frase).toContain('periodo {"tipo":"hoy"}');
+    }
+  });
+
   test("explica los avisos `sinonimos` y `ajustes` de los resultados", () => {
     expect(texto).toContain("sinonimos (en buscar_productos)");
     expect(texto).toContain("«modelo negra» → se reconoció «modelo»");

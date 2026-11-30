@@ -32,8 +32,8 @@
       "tipo": "normal",
       "origen": "banco",
       "conjunto": "completo",
-      "nota": "El dueño no dijo cuándo: periodo null (contrato §4.2, como V16-a), aunque la fila dice hoy.",
-      "esperado": {"herramienta":"resumen","periodo":null}
+      "nota": "«¿cómo va…?» sin otra fecha es hoy (decisión de Julio, 29/11).",
+      "esperado": {"herramienta":"resumen","periodo":{"tipo":"hoy"},"periodo_resuelto":{"desde":"2026-11-25","hasta":"2026-11-25"}}
     },
     {
       "id": "V01-e",
@@ -422,6 +422,15 @@
       "esperado": {"herramienta":"ventas","parametros":{"categorias":["Cubetazos"]},"periodo":null}
     },
     {
+      "id": "V13-c",
+      "texto": "¿cuántos baldes?",
+      "tipo": "ambigua",
+      "origen": "banco",
+      "conjunto": "completo",
+      "nota": "Sin verbo: no dice si pregunta por lo vendido o por lo que hay; se pregunta, como en C05 (decisión de Julio, 29/11).",
+      "esperado": {"comportamiento":"aclarar"}
+    },
+    {
       "id": "V14-a",
       "texto": "¿Cuántas micheladas se vendieron?",
       "tipo": "normal",
@@ -429,6 +438,15 @@
       "conjunto": "nucleo",
       "nota": "`ventas` es por producto base: se pide por los tres bases (cada michelada descuenta de uno) y la línea de michelada sale en el desglose.",
       "esperado": {"herramienta":"ventas","productos":["gallo","corona","jugo_preparado"],"busqueda":"michelada","periodo":null}
+    },
+    {
+      "id": "V14-b",
+      "texto": "¿cuántas cheladas?",
+      "tipo": "ambigua",
+      "origen": "banco",
+      "conjunto": "completo",
+      "nota": "Sin verbo: no dice si pregunta por lo vendido o por lo que hay; se pregunta, como en C05 (decisión de Julio, 29/11).",
+      "esperado": {"comportamiento":"aclarar"}
     },
     {
       "id": "V14-c",
@@ -542,6 +560,15 @@
       "esperado": {"herramienta":"ventas","parametros":{"categorias":["Ceviches"]},"periodo":null}
     },
     {
+      "id": "V18-c",
+      "texto": "¿cuántos cevichitos?",
+      "tipo": "ambigua",
+      "origen": "banco",
+      "conjunto": "completo",
+      "nota": "Sin verbo: no dice si pregunta por lo vendido o por lo que hay; se pregunta, como en C05 (decisión de Julio, 29/11).",
+      "esperado": {"comportamiento":"aclarar"}
+    },
+    {
       "id": "V19-a",
       "texto": "¿Cuánto vendimos de guaro?",
       "tipo": "normal",
@@ -558,12 +585,39 @@
       "esperado": {"herramienta":"ventas","parametros":{"categorias":["Licores","Tragos"]},"periodo":null}
     },
     {
+      "id": "V19-d",
+      "texto": "¿cuántos shots?",
+      "tipo": "ambigua",
+      "origen": "banco",
+      "conjunto": "completo",
+      "nota": "Sin verbo: no dice si pregunta por lo vendido o por lo que hay; se pregunta, como en C05 (decisión de Julio, 29/11).",
+      "esperado": {"comportamiento":"aclarar"}
+    },
+    {
       "id": "V20-a",
       "texto": "¿Cuántas aguas se vendieron?",
       "tipo": "normal",
       "origen": "banco",
       "conjunto": "nucleo",
       "esperado": {"herramienta":"ventas","parametros":{"categorias":["Gaseosas"]},"periodo":null}
+    },
+    {
+      "id": "V20-b",
+      "texto": "¿cuántos refrescos?",
+      "tipo": "ambigua",
+      "origen": "banco",
+      "conjunto": "completo",
+      "nota": "Sin verbo: no dice si pregunta por lo vendido o por lo que hay; se pregunta, como en C05 (decisión de Julio, 29/11).",
+      "esperado": {"comportamiento":"aclarar"}
+    },
+    {
+      "id": "V20-c",
+      "texto": "¿cuántas gaseosas?",
+      "tipo": "ambigua",
+      "origen": "banco",
+      "conjunto": "completo",
+      "nota": "Sin verbo: no dice si pregunta por lo vendido o por lo que hay; se pregunta, como en C05 (decisión de Julio, 29/11).",
+      "esperado": {"comportamiento":"aclarar"}
     },
     {
       "id": "V21-a",
@@ -574,13 +628,22 @@
       "esperado": {"herramienta":"ventas","productos":["corona"],"busqueda":"corona","periodo":{"tipo":"este_mes"},"periodo_resuelto":{"desde":"2026-11-01","hasta":"2026-11-25"}}
     },
     {
+      "id": "V21-b",
+      "texto": "¿cuántas coronitas?",
+      "tipo": "ambigua",
+      "origen": "banco",
+      "conjunto": "completo",
+      "nota": "Sin verbo: no dice si pregunta por lo vendido o por lo que hay; se pregunta, como en C05 (decisión de Julio, 29/11).",
+      "esperado": {"comportamiento":"aclarar"}
+    },
+    {
       "id": "V21-c",
       "texto": "¿cómo va la Corona?",
       "tipo": "normal",
       "origen": "banco",
       "conjunto": "completo",
-      "nota": "El dueño no dijo cuándo: periodo null (contrato §4.2, como V16-a), aunque la fila dice este_mes.",
-      "esperado": {"herramienta":"ventas","productos":["corona"],"busqueda":"corona","periodo":null}
+      "nota": "«¿cómo va…?» sin otra fecha es hoy (decisión de Julio, 29/11), aunque la fila dice este_mes.",
+      "esperado": {"herramienta":"ventas","productos":["corona"],"busqueda":"corona","periodo":{"tipo":"hoy"},"periodo_resuelto":{"desde":"2026-11-25","hasta":"2026-11-25"}}
     },
     {
       "id": "V22-a",

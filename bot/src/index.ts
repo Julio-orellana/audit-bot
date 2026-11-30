@@ -17,13 +17,14 @@
  * Los comandos y los mensajes que no son texto reciben un texto fijo, sin modelo.
  * Todo lo de una pregunta está en pregunta.ts.
  */
+import { guardarAclaracion, type Opcion } from "./aclaracion";
 import type { Env } from "./env";
 import { LIMITES } from "./modelo";
 import { responderPregunta, type OpcionesPregunta } from "./pregunta";
 import { hashChat, registrar, type Evento, type Registro } from "./registro";
 import { enviarEscribiendo, enviarMensaje, esUpdate, type Mensaje, type Plazo } from "./telegram";
 import { TEXTOS } from "./textos";
-import { anotarMensaje, cotaDePregunta, cupoCerrado, leerCupo, leerTopes, reservarGasto } from "./topes";
+import { anotarMensaje, cotaDePregunta, cupoCerrado, leerCupo, leerTopes, mensajesDelDia, reservarGasto } from "./topes";
 
 export const RUTA_WEBHOOK = "/telegram";
 export const ENCABEZADO_SECRETO = "X-Telegram-Bot-Api-Secret-Token";
@@ -137,6 +138,22 @@ async function responder(env: Env, chatId: number, texto: string, chat: string, 
 }
 
 /**
+ * Activa una aclaración (A2-08). Se llama solo cuando su pregunta YA se le entregó al
+ * dueño: una pregunta que nunca vio no puede quedar esperando su «vendidos». Y solo si
+ * este sigue siendo el último mensaje del chat: si mientras se contestaba llegó otro
+ * (`secuencia` ya no es el contador del día), la respuesta corta siguiente sería a ese otro.
+ */
+async function activarAclaracion(env: Env, chat: string, opciones: Opcion[], ahora: Date, secuencia: number): Promise<boolean> {
+  try {
+    if ((await mensajesDelDia(env, chat, ahora)) !== secuencia) return false;
+    return await guardarAclaracion(env, chat, opciones, ahora);
+  } catch {
+    registrar({ evento: "error", chat, codigo_error: "kv" });
+    return false;
+  }
+}
+
+/**
  * Todo lo que pasa después del 200. Nunca lanza: los errores quedan en el registro.
  * `opciones` es para las pruebas (límites de tiempo cortos y reloj simulado).
  */
@@ -202,11 +219,15 @@ export async function procesar(
 
     // «escribiendo…» sale a la vez que la consulta: no la retrasa.
     const escribiendo = enviarEscribiendo(env, chatId);
-    const { texto, registro } = await responderPregunta(
+    const { texto, registro, aclaracion } = await responderPregunta(
       env, chat, mensaje.text!, ahora, inicio + limites.totalMs, topes, reserva, opciones,
     );
-    await responder(env, chatId, texto, chat, plazo);
+    const entregado = await responder(env, chatId, texto, chat, plazo);
     await escribiendo;
+    if (aclaracion !== undefined) {
+      const guardada = entregado && await activarAclaracion(env, chat, aclaracion, ahora, admision.secuencia);
+      registrar({ evento: guardada ? "aclaracion_guardada" : "aclaracion_no_entregada", chat, funcion: registro.funcion });
+    }
     const linea: Registro = { ...registro, chat, duracion_ms: reloj() - inicio };
     registrar(linea);
   } catch {

@@ -28,10 +28,12 @@ export type Evento =
   | "cifra_sin_respaldo"
   /** Se acabó el tiempo con resultados en mano y se envió la plantilla con ellos (003 R3). */
   | "fuera_de_tiempo_plantilla"
-  /** El modelo pidió una aclaración y sus opciones quedaron guardadas en `aclaracion:` (plan §6). */
+  /** El modelo pidió una aclaración, la pregunta se entregó y sus opciones quedaron guardadas en `aclaracion:` (plan §6). */
   | "aclaracion_guardada"
   /** El modelo mandó un bloque de opciones que no pasó la validación: no se guardó nada. */
   | "aclaracion_invalida"
+  /** La pregunta de la aclaración no se le pudo entregar al dueño, o llegó otro mensaje antes: no quedó activa. */
+  | "aclaracion_no_entregada"
   /** El dueño eligió una opción con un mensaje corto y el servidor la ejecutó sin pasar el texto al modelo. */
   | "aclaracion_elegida"
   | "error";
@@ -71,7 +73,7 @@ const EVENTOS = new Set<string>([
   "secreto_invalido", "update_invalido", "update_ignorado", "duplicado", "no_autorizado",
   "no_privado", "mensaje", "tope_mensajes_dia", "tope_mensajes_minuto", "tope_gasto", "envio_fallido",
   "herramienta", "cifra_sin_respaldo", "fuera_de_tiempo_plantilla",
-  "aclaracion_guardada", "aclaracion_invalida", "aclaracion_elegida", "error",
+  "aclaracion_guardada", "aclaracion_invalida", "aclaracion_no_entregada", "aclaracion_elegida", "error",
 ]);
 const CODIGOS = new Set<string>([
   "config_invalida", "kv", "telegram_http", "telegram_red", "telegram_tiempo", "inesperado",

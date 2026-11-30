@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import gitignore from "../../.gitignore?raw";
 import paquete from "../package.json";
 import leeme from "../README.md";
-import { leerOpciones, opcionesParaGuardar, type Opcion } from "../src/aclaracion";
+import { claveAclaracion, leerOpciones, opcionesParaGuardar, type Opcion } from "../src/aclaracion";
 import * as guarda from "../src/guarda_cifras";
 import { afirmaUnDato, cifrasConRespaldo, extraerCifras, revisarCifras } from "../src/guarda_cifras";
 import type { Env } from "../src/env";
@@ -832,5 +832,84 @@ describe("A2-04 · riesgo residual documentado (plan §6)", () => {
     // Los dos cargos quedan anotados: el siguiente que llega ya no entra.
     expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(16_000);
     expect(await reservarGasto(entorno, AHORA, topes, "603", 8_000)).toBe(0);
+  });
+});
+
+// ------------------------------------------------------------------ A2-08
+
+describe("A2-08 · una aclaración solo queda activa si su pregunta se entregó", () => {
+  const PARAMETROS = { producto_ids: null, categorias: ["Cervezas"], orden: null, limite: null };
+  const OPCIONES = [
+    { herramienta: "ventas", parametros: { ...PARAMETROS, periodo: null } },
+    { herramienta: "existencias", parametros: PARAMETROS },
+  ];
+  const CON_BLOQUE = `¿Vendidas o las que quedan? <opciones>${JSON.stringify(OPCIONES)}</opciones>`;
+  // Las opciones son por categoría: validar sus nombres consulta el catálogo de la base de pruebas.
+  const CON_BASE = (env as unknown as { PRUEBAS_CON_BASE: string }).PRUEBAS_CON_BASE === "1";
+
+  test.skipIf(!CON_BASE)("entregada: queda activa", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    interceptarRed([{ texto: CON_BLOQUE }]);
+    const registros = capturarRegistros();
+    await procesar(env, siguienteUpdate++, mensajeDe("¿cuántas cervezas?"), AHORA);
+    expect(JSON.parse((await env.ESTADO.get(claveAclaracion(chat)))!).opciones).toEqual(OPCIONES);
+    expect(registros.leer().map((r) => r.evento)).toEqual(["aclaracion_guardada", "mensaje"]);
+  });
+
+  test.skipIf(!CON_BASE).each([
+    ["Telegram contesta 403", () => new Response(null, { status: 403 })],
+    ["la red falla", () => { throw new TypeError("sin red"); }],
+  ])("no entregada (%s): no queda activa", async (_caso, falla) => {
+    const chat = await hashChat(DUENO, SECRETO);
+    const red = interceptarRed([{ texto: CON_BLOQUE }]);
+    const simulado = red.espia.getMockImplementation()!;
+    red.espia.mockImplementation(async (entrada, init) => (String(entrada).endsWith("/sendMessage") ? falla() : simulado(entrada, init)));
+    const registros = capturarRegistros();
+    await procesar(env, siguienteUpdate++, mensajeDe("¿cuántas cervezas?"), AHORA);
+    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(registros.leer().map((r) => r.evento)).toEqual(["envio_fallido", "aclaracion_no_entregada", "mensaje"]);
+  });
+
+  test.skipIf(!CON_BASE)("sin tiempo para enviarla: tampoco queda activa", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    const red = interceptarRed([{ texto: CON_BLOQUE }]);
+    const simulado = red.espia.getMockImplementation()!;
+    // El modelo contesta a tiempo (a los 24 s) y la aclaración se valida; pero el estado tarda
+    // y, al ir a enviar, ya pasó el plazo de entrega (29 s).
+    let reloj = 0;
+    red.espia.mockImplementation(async (entrada, init) => {
+      const respuesta = await simulado(entrada, init);
+      if (!String(entrada).includes("api.telegram.org")) reloj = 24_000;
+      return respuesta;
+    });
+    const put = env.ESTADO.put.bind(env.ESTADO);
+    vi.spyOn(env.ESTADO, "put").mockImplementation((async (...args: unknown[]) => {
+      // La liquidación del gasto es lo último antes de enviar.
+      if (reloj === 24_000 && String(args[0]).startsWith("gasto:")) reloj = 30_000;
+      return (put as (...a: unknown[]) => Promise<void>)(...args);
+    }) as never);
+    const registros = capturarRegistros();
+    await procesar(env, siguienteUpdate++, mensajeDe("¿cuántas cervezas?"), AHORA, { reloj: () => reloj });
+    expect(red.enviados).toEqual([]);
+    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(registros.leer()).toContainEqual(expect.objectContaining({ evento: "envio_fallido", codigo_error: "telegram_tiempo" }));
+    expect(registros.leer().map((r) => r.evento)).toContain("aclaracion_no_entregada");
+  });
+
+  test.skipIf(!CON_BASE)("si mientras se contestaba llegó otro mensaje del chat, la aclaración ya no se activa", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    const claveDia = claves.mensajesDia(chat, momentoGuatemala(AHORA).dia);
+    const red = interceptarRed([{ texto: CON_BLOQUE }]);
+    const simulado = red.espia.getMockImplementation()!;
+    red.espia.mockImplementation(async (entrada, init) => {
+      // Mientras sale el sendMessage, otro mensaje del mismo chat es admitido (sube el contador).
+      if (String(entrada).endsWith("/sendMessage")) await env.ESTADO.put(claveDia, "2");
+      return simulado(entrada, init);
+    });
+    const registros = capturarRegistros();
+    await procesar(env, siguienteUpdate++, mensajeDe("¿cuántas cervezas?"), AHORA);
+    expect(red.enviados).toHaveLength(1);
+    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(registros.leer().map((r) => r.evento)).toEqual(["aclaracion_no_entregada", "mensaje"]);
   });
 });

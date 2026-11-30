@@ -10,11 +10,12 @@
  *   - si se acaba el tiempo con resultados en mano (que no sean solo búsquedas de
  *     productos), se responde con la plantilla y su aviso (spec R3).
  *
- * No envía nada a Telegram ni escribe el registro final: devuelve el texto y los datos
- * del registro, y de eso se encarga `index.ts`. Nunca lanza.
+ * No envía nada a Telegram ni escribe el registro final: devuelve el texto, los datos del
+ * registro y, si el texto es una aclaración, sus opciones; de enviar, registrar y activar
+ * la aclaración se encarga `index.ts`. Nunca lanza.
  */
 import {
-  guardarAclaracion, leerOpciones, opcionesElegidas, opcionesParaGuardar, separarOpciones, tomarAclaracion,
+  leerOpciones, opcionesElegidas, opcionesParaGuardar, separarOpciones, tomarAclaracion,
   type Opcion,
 } from "./aclaracion";
 import { abrirLector, type Consultor, type Lector } from "./consultas";
@@ -54,6 +55,11 @@ export interface RespuestaPregunta {
   texto: string;
   /** El registro técnico de la pregunta, sin el chat ni la duración (los pone `index.ts`). */
   registro: Registro;
+  /**
+   * Las opciones de una aclaración, ya validadas, cuando `texto` es esa pregunta. Aquí NO
+   * se guardan: las activa `index.ts` solo después de entregarle la pregunta al dueño (A2-08).
+   */
+  aclaracion?: Opcion[];
 }
 
 /** Tiempo para cerrar la conexión al terminar; si una consulta quedó colgada, no se la espera. */
@@ -306,13 +312,8 @@ export async function responderPregunta(
     return { texto: sinPalabrasProhibidas(deRespaldo()), registro };
   }
 
-  // La aclaración se guarda solo si su pregunta es lo que de verdad se le envía al dueño.
-  if (aclaracion !== undefined) {
-    const guardada = aclaracion !== null && await guardarAclaracion(env, chat, aclaracion, ahora).catch(() => {
-      fallaDeKv();
-      return false;
-    });
-    registrar({ evento: guardada ? "aclaracion_guardada" : "aclaracion_invalida", chat, funcion: registro.funcion! });
-  }
-  return { texto: visible, registro };
+  // La aclaración solo vale si su pregunta es lo que de verdad se le envía al dueño, y se
+  // activa después de entregarla: de eso se encarga `index.ts` (A2-08).
+  if (aclaracion === null) registrar({ evento: "aclaracion_invalida", chat, funcion: registro.funcion! });
+  return { texto: visible, registro, ...(aclaracion ? { aclaracion } : {}) };
 }

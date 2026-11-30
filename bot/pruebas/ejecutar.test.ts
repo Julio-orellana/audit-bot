@@ -173,6 +173,20 @@ describe("compararLlamada (por subconjunto)", () => {
     expect(diferencias({ producto_ids: [gallo, corona, 999] }, dos)).toEqual(["producto_ids"]);
   });
 
+  test("el id de una presentación vale como el de su base; otro base no (CONTRATO §4.4)", () => {
+    const id = (clave: string) => catalogo.porClave.get(clave)!.id;
+    expect(diferencias({ producto_ids: [id("gallo"), id("cubetazo_gallo"), id("michelada_gallo")] })).toEqual([]);
+    expect(diferencias({ producto_ids: [id("cubetazo_gallo")] })).toEqual([]);
+    expect(diferencias({ producto_ids: [id("gallo"), id("gallo_litro")] })).toEqual(["producto_ids"]);
+    // «michelada modelo» descuenta de Jugo preparado, no de Modelo.
+    const modelo: LlamadaEsperada = { herramienta: "existencias", productos: ["modelo"] };
+    const existencias = (ids: number[]) => compararLlamada(modelo, {
+      nombre: "existencias", argumentos: { producto_ids: ids, categorias: null, orden: null, limite: null },
+    }, catalogo, ahora);
+    expect(existencias([id("modelo")])).toEqual([]);
+    expect(existencias([id("modelo"), id("michelada_modelo")])).toEqual(["producto_ids"]);
+  });
+
   test("productos y categorías son excluyentes (CONTRATO §4.4)", () => {
     expect(diferencias({ categorias: ["Cervezas"] })).toEqual(["categorias"]);
     const porCategoria: LlamadaEsperada = { herramienta: "ventas", parametros: { categorias: ["Cervezas", "Cubetazos"] }, periodo: { tipo: "ayer" } };

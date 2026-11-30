@@ -28,9 +28,10 @@ export interface Definicion {
 }
 
 /**
- * Un parámetro que no aplicaba a la llamada: se ignoró y se informa en `ajustes`, en vez
- * de dar error, para no gastar una de las 3 rondas del modelo. Nunca lleva el valor
- * ignorado, para que no parezca un dato de la base.
+ * Un parámetro que no aplicaba a la llamada (se ignoró) o que el servidor cambió (el id
+ * de una presentación en `ventas` pasa a su producto base): se informa en `ajustes`, en
+ * vez de dar error, para no gastar una de las 3 rondas del modelo. Nunca lleva el valor,
+ * para que no parezca un dato de la base.
  */
 export interface Ajuste {
   parametro: string;
@@ -42,7 +43,8 @@ export type MotivoAjuste =
   | "no_aplica_con_categorias"
   | "no_aplica_sin_orden"
   | "no_aplica_al_tipo_de_periodo"
-  | "parametro_desconocido";
+  | "parametro_desconocido"
+  | "presentacion_cambiada_por_su_base";
 
 /** Agrega `ajustes` a una respuesta solo cuando se ignoró algo. */
 export function conAjustes<T extends object>(respuesta: T, ajustes: readonly Ajuste[]): T & { ajustes?: readonly Ajuste[] } {

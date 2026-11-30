@@ -354,7 +354,17 @@ export function compararLlamada(
     const categoriasEsperadas = comoLista<string>(a.categorias);
     const idsObtenidos = comoLista<number>(b.producto_ids);
     const categoriasObtenidas = comoLista<string>(b.categorias);
-    if (!mismoConjunto(idsEsperados, idsObtenidos)) diferencias.push("producto_ids");
+    // El servidor trata igual el id de una presentación y el de su producto base (CONTRATO
+    // §4.3): `ventas` lleva la presentación a su base y `existencias` de una presentación
+    // trae las de su base. Se comparan los productos base; un id que no está en el
+    // catálogo se queda como está y no coincide con nada.
+    const aBase = (id: number) => {
+      const producto = catalogo.porId.get(id);
+      return producto?.base ? catalogo.porClave.get(producto.base)!.id : id;
+    };
+    if (!mismoConjunto([...new Set(idsEsperados.map(aBase))], [...new Set(idsObtenidos.map(aBase))])) {
+      diferencias.push("producto_ids");
+    }
     if (!mismoConjunto(categoriasEsperadas.map(normalizar), categoriasObtenidas.map(normalizar))) diferencias.push("categorias");
     const p = esperada.parametros ?? {};
     if (p.orden !== undefined && a.orden !== b.orden) diferencias.push("orden");

@@ -1,8 +1,10 @@
 """002-T11 · El PDF diario de punta a punta, con el Postgres de prueba y Telegram simulado.
 
 * CA-1: casos de 001 §6 → vendió Q575, costo Q309, pérdida Q120, ganancia Q146.
-* CA-2 a CA-5: una página, sin palabras prohibidas, frases fijas y la cuenta
-  cuadra tal como se ve, en el día de referencia, un día extremo y uno sin ventas.
+* CA-2 a CA-5 y CA-11: 4 páginas A4 dentro de los márgenes, sin palabras
+  prohibidas, frases fijas, la cuenta cuadra tal como se ve y menos de 400 KB,
+  en el día de referencia, un día extremo (30 cosas para revisar), uno sin
+  ventas, la semana y el mes.
 * CA-8: cada chat recibe el documento (Telegram simulado).
 * CA-10: base caída, versión equivocada y rol equivocado.
 * CA-12: el registro no trae secretos ni datos del negocio (también R7).
@@ -11,7 +13,8 @@
 Todo son datos de prueba. Lo que una prueba agrega se deshace al terminar.
 Las comparaciones de texto no imprimen el contenido si fallan (spec R7).
 
-Las 3 muestras de `reporte/muestras/` salen de aquí:
+Las 5 muestras de `reporte/muestras/` (y la vista de su página 1 en
+`reporte/muestras/vista/`, con `pdftoppm` de poppler) salen de aquí:
 
     GUARDAR_MUESTRAS=1 .venv/bin/python -m pytest db/pruebas/test_reporte_pdf.py -q -k muestras
 """
@@ -21,6 +24,8 @@ from __future__ import annotations
 import io
 import os
 import re
+import shutil
+import subprocess
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs
 
@@ -31,9 +36,10 @@ from reporte import datos as modulo_datos
 from reporte import generar
 from reporte.datos import Datos
 from reporte.pruebas import datos_prueba as dp
+from reporte.periodos import periodo
 from reporte.pruebas.ayudas_texto import (
-    afirmar, afirmar_contiene, afirmar_igual, afirmar_no_contiene, afirmar_sin_prohibidas,
-    afirmar_una_pagina_dentro_del_margen, cuenta_del_pdf, texto_pdf,
+    afirmar, afirmar_contiene, afirmar_cuatro_paginas_dentro_de_margenes, afirmar_igual, afirmar_no_contiene,
+    afirmar_sin_prohibidas, cuenta_del_pdf, texto_pagina, texto_pdf,
 )
 from reporte.pruebas.telegram_simulado import Simulado
 from reportes_base import DIA_D, LECTOR, RAIZ
@@ -45,13 +51,14 @@ GT = timezone(timedelta(hours=-6))
 ANA, MESERO1, CARLOS = 1, 2, 3  # usuarios de casos_referencia.sql
 GALLO = 1
 MUESTRAS = RAIZ / "reporte" / "muestras"
-LIMITE_BYTES = 200 * 1024
+LIMITE_BYTES = 400 * 1024  # CA-11
+LIMITE_VISTA = 300 * 1024  # cada PNG de reporte/muestras/vista/
 
 TOKEN = "123456:token-de-prueba-que-no-debe-salir"
 ADMIN, DUENOS = "111111111", ["222222222", "333333333"]
 
-CIFRAS_CA1 = {"vendió": "Lo que vendió Q575", "costo": "Menos lo que le costó ese producto − Q309",
-              "pérdida": "Menos lo que se perdió − Q120", "ganancia": "Ganancia del día Q146"}
+CIFRAS_CA1 = {"cuenta": "Q575 − Q309 − Q120 = Q146", "tarjeta de vendió": "Vendió en total Q575",
+              "tarjeta de ganancia": "Ganancia del día Q146", "tarjeta de pérdida": "Pérdida del día Q120"}
 FRASES_FIJAS = {"gastos no incluidos": "No incluye sueldos, alquiler, luz ni otros gastos del negocio.",
                 "línea del corte": "Datos registrados en el sistema hasta las"}
 
@@ -60,9 +67,10 @@ def _h(dia: date, h: int, m: int = 0) -> datetime:
     return datetime(dia.year, dia.month, dia.day, h, m, tzinfo=GT)
 
 
-def _pdf(con, dia: date, *, muestra: bool = False) -> bytes:
-    """El PDF del día leído con esta conexión (ve lo que la prueba agregó en su transacción)."""
-    _contenido, documento = generar.armar_pdf(generar.leer_diario(Datos(con, {}), dia), dia, muestra=muestra)
+def _pdf(con, dia: date, *, tipo: str = "diario", muestra: bool = False) -> bytes:
+    """El PDF leído con esta conexión (ve lo que la prueba agregó en su transacción)."""
+    p = periodo(tipo, dia)
+    _contenido, documento = generar.armar_pdf(generar.leer(Datos(con, {}), p), p, muestra=muestra)
     return documento
 
 
@@ -70,7 +78,7 @@ def _pdf(con, dia: date, *, muestra: bool = False) -> bytes:
 
 
 def armar_dia_extremo(con) -> date:
-    """Viernes 20: nombres de 40 caracteres, 12 cosas para revisar y ganancia negativa."""
+    """Viernes 20: nombres de 40 caracteres, 30 cosas para revisar y ganancia negativa."""
     cat = ay.categoria(con, "zz Extremo")
     productos = [ay.producto(con, dp.nombre_40(i), cat, precio="25.00") for i in range(6)]
     for p in productos:
@@ -84,8 +92,8 @@ def armar_dia_extremo(con) -> date:
         ay.salida(con, p, X, "merma", 2, costo="40.00", motivo="merma por rotura", por=ANA,
                   ocurrido_en=_h(X, 21))
 
-    # 1–2. Dos ventas borradas y 3. una editada.
-    for minuto in (10, 20):
+    # 1–2 y 13–30. Veinte ventas borradas y 3. una editada.
+    for minuto in (10, 20, *range(21, 39)):
         antes = {"tipo": "venta", "fecha": X.isoformat(), "cantidad": 2, "precio_venta_unitario": "25.00",
                  "costo_unitario_snapshot": "40.00", "producto_nombre": dp.nombre_40(0),
                  "registrado_por_username": "mesero1"}
@@ -121,39 +129,92 @@ def armar_dia_extremo(con) -> date:
     return X
 
 
+# ------------------------------------------------------------------ la semana y el mes de prueba
+
+MES = periodo("mensual", date(2026, 11, 30))
+SEMANA = periodo("semanal", date(2026, 11, 22))
+
+
+def armar_mes(con) -> None:
+    """Noviembre de 2026 con ventas casi todos los días, en tres categorías (datos inventados).
+
+    Se suma a los casos de referencia (que ya tienen el miércoles 18). Los
+    domingos 1 y 8 y el lunes 9 quedan sin ventas, para el gráfico y los días sin ventas.
+    """
+    cervezas = ay.categoria(con, "Cervezas de prueba")
+    gaseosas = ay.categoria(con, "Gaseosas de prueba")
+    comida = ay.categoria(con, "Comida de prueba")
+    productos = [
+        (ay.producto(con, "Cerveza nacional de prueba", cervezas, precio="20.00"), "20.00", "11.00", 14),
+        (ay.producto(con, "Cerveza importada de prueba", cervezas, precio="30.00"), "30.00", "18.00", 6),
+        (ay.producto(con, "Gaseosa de prueba", gaseosas, precio="10.00"), "10.00", "5.00", 9),
+        (ay.producto(con, "Agua de prueba", gaseosas, precio="8.00"), "8.00", "3.00", 4),
+        (ay.producto(con, "Boquita de prueba", comida, precio="25.00"), "25.00", "12.00", 3),
+    ]
+    for producto_id, _precio, costo, _n in productos:
+        ay.compra(con, producto_id, date(2026, 10, 31), 1000, costo, por=CARLOS)
+    for dia in range(1, 31):
+        fecha = date(2026, 11, dia)
+        if dia in (1, 8, 9):
+            continue
+        for i, (producto_id, precio, costo, base) in enumerate(productos):
+            cantidad = base + (dia * (i + 3)) % 7 + (6 if fecha.weekday() in (4, 5) else 0)
+            ay.salida(con, producto_id, fecha, "venta", cantidad, precio=precio, costo=costo, por=MESERO1,
+                      ocurrido_en=_h(fecha, 20, i))
+        if dia % 6 == 0:
+            ay.salida(con, productos[0][0], fecha, "merma", 2, costo=productos[0][2], motivo="se quebraron",
+                      por=ANA, ocurrido_en=_h(fecha, 22))
+
+
 # ------------------------------------------------------------------ CA-1 a CA-5
 
 
 def test_ca1_casos_de_referencia(dueno):
-    texto = texto_pdf(_pdf(dueno, D))
-    afirmar_contiene(texto, CIFRAS_CA1)
-    afirmar_contiene(texto, {"tarjeta de ganancia": "Ganancia del día Q146",
-                             "tarjeta de pérdida": "Pérdida del día Q120",
-                             "vendió en total": "Vendió en total: Q575"})
+    documento = _pdf(dueno, D)
+    afirmar_contiene(texto_pdf(documento), CIFRAS_CA1)
+    afirmar_igual(cuenta_del_pdf(documento), {"vendio": 575, "costo": 309, "perdida": 120, "ganancia": 146},
+                  "la cuenta de los casos de referencia")
 
 
 def test_el_dia_extremo_tiene_lo_que_se_pidio(dueno):
     dia = armar_dia_extremo(dueno)
     leido = generar.leer_diario(Datos(dueno, {}), dia)
     contenido, _ = generar.armar_pdf(leido, dia)
-    afirmar_igual(len(contenido.revisar), 12, "12 cosas para revisar")
+    afirmar_igual(len(contenido.revisar), 30, "30 cosas para revisar")
     afirmar(contenido.ganancia_negativa, "ganancia negativa")
     afirmar(all(len(f["producto"]) == 40 for f in leido["mas_vendido"]), "nombres de 40 caracteres")
 
 
-@pytest.fixture(params=["referencia", "extremo", "sin ventas"])
+def test_la_semana_y_el_mes_salen_de_las_consultas(dueno):
+    armar_mes(dueno)
+    for p in (SEMANA, MES):
+        leido = generar.leer(Datos(dueno, {}), p)
+        contenido, documento = generar.armar_pdf(leido, p)
+        afirmar_igual(len(leido["por_dia"]), (p.hasta - p.desde).days + 1, f"{p.tipo}: un punto por día")
+        afirmar(len(contenido.categorias) >= 3, f"{p.tipo}: la dona con sus categorías")
+        afirmar(contenido.destacados and contenido.destacados[0].startswith("Mejor día:"), f"{p.tipo}: mejor día")
+        afirmar_contiene(texto_pagina(documento, 1), {"título": contenido.titulo})
+    mes = generar.leer(Datos(dueno, {}), MES)
+    afirmar("3 días sin ventas registradas" in " ".join(generar.armar_pdf(mes, MES)[0].destacados),
+            "los días 1, 8 y 9 sin ventas")
+
+
+@pytest.fixture(params=["referencia", "extremo", "sin ventas", "semanal", "mensual"])
 def escenario(request, dueno):
     if request.param == "extremo":
-        dia = armar_dia_extremo(dueno)
-    else:
-        dia = D if request.param == "referencia" else D + UN_DIA
+        return request.param, _pdf(dueno, armar_dia_extremo(dueno))
+    if request.param in ("semanal", "mensual"):
+        armar_mes(dueno)
+        p = SEMANA if request.param == "semanal" else MES
+        return request.param, _pdf(dueno, p.hasta, tipo=p.tipo)
+    dia = D if request.param == "referencia" else D + UN_DIA
     return request.param, _pdf(dueno, dia)
 
 
-def test_ca2_una_pagina_dentro_del_margen_y_menos_de_200_kb(escenario):
+def test_ca2_ca11_cuatro_paginas_dentro_de_los_margenes_y_menos_de_400_kb(escenario):
     nombre, documento = escenario
-    afirmar_una_pagina_dentro_del_margen(documento, nombre)
-    afirmar(len(documento) < LIMITE_BYTES, f"{nombre}: menos de 200 KB")
+    afirmar_cuatro_paginas_dentro_de_margenes(documento, nombre)
+    afirmar(len(documento) < LIMITE_BYTES, f"{nombre}: menos de 400 KB")
 
 
 def test_ca3_sin_palabras_prohibidas(escenario):
@@ -230,7 +291,7 @@ def test_ca8_ca1_de_punta_a_punta_con_el_lector(entorno, tmp_path):
         afirmar(chat.encode() in cuerpo, "cada chat recibe el suyo")
     documento = re.search(rb"%PDF.*%%EOF", cuerpos[0], re.S).group(0)
     afirmar_contiene(texto_pdf(documento), CIFRAS_CA1)
-    afirmar(len(documento) < LIMITE_BYTES, "menos de 200 KB")
+    afirmar(len(documento) < LIMITE_BYTES, "menos de 400 KB")
     _registro_limpio(registro, entorno.lector)
 
 
@@ -261,14 +322,32 @@ def test_ca10_nadie_recibe_el_pdf_julio_recibe_el_aviso(entorno, tmp_path, monke
 
 @pytest.mark.skipif(os.environ.get("GUARDAR_MUESTRAS") != "1", reason="solo con GUARDAR_MUESTRAS=1")
 def test_guardar_muestras(dueno):
-    """Las 3 muestras de reporte/muestras/, con datos de prueba (nunca de la base real)."""
+    """Las 5 muestras de reporte/muestras/, con datos de prueba (nunca de la base real).
+
+    También la página 1 de cada una en PNG, en reporte/muestras/vista/, para
+    verlas sin abrir el PDF (necesita `pdftoppm`, de poppler).
+    """
     MUESTRAS.mkdir(exist_ok=True)
     salidas = {
-        "muestra-1-casos-de-referencia.pdf": _pdf(dueno, D, muestra=True),
-        "muestra-3-dia-sin-ventas.pdf": _pdf(dueno, D + UN_DIA, muestra=True),
+        "muestra-1-casos-de-referencia": _pdf(dueno, D, muestra=True),
+        "muestra-3-dia-sin-ventas": _pdf(dueno, D + UN_DIA, muestra=True),
     }
-    salidas["muestra-2-dia-extremo.pdf"] = _pdf(dueno, armar_dia_extremo(dueno), muestra=True)
-    for nombre, documento in salidas.items():
-        afirmar_una_pagina_dentro_del_margen(documento, nombre)
-        afirmar(len(documento) < LIMITE_BYTES, f"{nombre}: menos de 200 KB")
-        (MUESTRAS / nombre).write_bytes(documento)
+    # Cada caso en su propio punto de guardado, que se deshace: así el mes no
+    # trae el día extremo ni al revés.
+    with dueno.transaction(force_rollback=True):
+        salidas["muestra-2-dia-extremo"] = _pdf(dueno, armar_dia_extremo(dueno), muestra=True)
+    with dueno.transaction(force_rollback=True):
+        armar_mes(dueno)
+        salidas["muestra-4-semanal"] = _pdf(dueno, SEMANA.hasta, tipo="semanal", muestra=True)
+        salidas["muestra-5-mensual"] = _pdf(dueno, MES.hasta, tipo="mensual", muestra=True)
+    vista = MUESTRAS / "vista"
+    vista.mkdir(exist_ok=True)
+    pdftoppm = shutil.which("pdftoppm")
+    for nombre, documento in sorted(salidas.items()):
+        afirmar_cuatro_paginas_dentro_de_margenes(documento, nombre)
+        afirmar(len(documento) < LIMITE_BYTES, f"{nombre}: menos de 400 KB")
+        (MUESTRAS / f"{nombre}.pdf").write_bytes(documento)
+        if pdftoppm:
+            subprocess.run([pdftoppm, "-png", "-r", "80", "-f", "1", "-l", "1", "-singlefile",
+                            str(MUESTRAS / f"{nombre}.pdf"), str(vista / nombre)], check=True)
+            afirmar((vista / f"{nombre}.png").stat().st_size < LIMITE_VISTA, f"{nombre}.png: menos de 300 KB")

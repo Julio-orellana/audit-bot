@@ -100,26 +100,43 @@ def test_las_entradas_no_se_interpolan_en_el_shell(pasos):
         afirmar(not re.search(r"\$\{\{", str(paso.get("run", ""))), "ningún `${{ }}` dentro de `run`")
 
 
-def test_envia_y_marca_solo_si_hace_falta(pasos):
-    for nombre in ("Generar y enviar", "Guardar la marca de enviado"):
-        afirmar_igual(_paso(pasos, nombre).get("if"), "steps.preparar.outputs.enviar == 'true'",
-                      "solo si no se había enviado o se pidió forzar")
+TIPOS = ("diario", "semanal", "mensual")
+SUBIDAS = {t: f"Guardar la marca del {t}" for t in TIPOS}
+
+
+def test_envia_solo_si_hace_falta_y_solo_los_tipos_que_faltan(pasos):
+    generar = _paso(pasos, "Generar y enviar")
+    afirmar_igual(generar.get("if"), "steps.preparar.outputs.enviar == 'true'",
+                  "solo si falta algún reporte o se pidió forzar")
+    afirmar_igual(generar["env"]["TIPO"], "${{ steps.preparar.outputs.tipos }}",
+                  "genera solo los tipos que dice idempotencia.py")
     afirmar(_paso(pasos, "Ver si ya se envió")["env"]["GITHUB_TOKEN"] == "${{ github.token }}",
             "el token de Actions, no un secreto propio")
 
 
+def test_una_marca_por_tipo_aunque_otro_haya_fallado(pasos):
+    """CA-7 y R4: si el diario salió y el semanal falló, la marca del diario se guarda igual."""
+    for tipo, nombre in SUBIDAS.items():
+        condicion = _paso(pasos, nombre).get("if", "")
+        afirmar("!cancelled()" in condicion, f"{tipo}: se guarda aunque falle otro tipo")
+        afirmar(f"steps.preparar.outputs.artefacto_{tipo} != ''" in condicion, f"{tipo}: solo si tocaba")
+        afirmar(f"hashFiles(steps.preparar.outputs.marca_{tipo})" in condicion,
+                f"{tipo}: solo si generar.py dejó la marca (es decir, si se envió)")
+
+
 def test_el_artefacto_es_solo_la_marca(pasos):
-    """R7 y CA-12: el artefacto no contiene el PDF."""
-    subir = _paso(pasos, "Guardar la marca de enviado")
-    afirmar(subir["uses"].startswith("actions/upload-artifact@"), "upload-artifact")
-    afirmar_igual(subir["with"], {
-        "name": "${{ steps.preparar.outputs.artefacto }}",
-        "path": "${{ steps.preparar.outputs.marca }}",
-        "if-no-files-found": "error",
-        "retention-days": 7,
-    }, "un solo archivo, 7 días")
+    """R7 y CA-12: cada artefacto es un solo .txt, nunca el PDF."""
+    for tipo, nombre in SUBIDAS.items():
+        subir = _paso(pasos, nombre)
+        afirmar(subir["uses"].startswith("actions/upload-artifact@"), "upload-artifact")
+        afirmar_igual(subir["with"], {
+            "name": f"${{{{ steps.preparar.outputs.artefacto_{tipo} }}}}",
+            "path": f"${{{{ steps.preparar.outputs.marca_{tipo} }}}}",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+        }, f"{tipo}: un solo archivo, 7 días")
     usos = [p.get("uses", "") for p in pasos]
-    afirmar(sum(u.startswith("actions/upload-artifact@") for u in usos) == 1, "un solo artefacto")
+    afirmar(sum(u.startswith("actions/upload-artifact@") for u in usos) == 3, "un artefacto por tipo")
 
 
 def test_acciones_fijadas_a_una_version(pasos):

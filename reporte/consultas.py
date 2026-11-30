@@ -116,7 +116,7 @@ def nombres() -> list[str]:
     return sorted(ruta.stem for ruta in CARPETA.glob("*.sql"))
 
 
-def ventana_registros_tardios(dia: date) -> dict[str, object]:
+def ventana_registros_tardios(dia: date, hasta: date | None = None) -> dict[str, object]:
     """Parámetros de `registros_tardios.sql` para el reporte del día `dia` (D).
 
     `antes_de` = D, `desde_registro` = D a las 6:45 a. m. y `hasta_registro`
@@ -124,11 +124,18 @@ def ventana_registros_tardios(dia: date) -> dict[str, object]:
     llevan su zona, así que no dependen de la zona horaria del equipo. Las
     ventanas de días seguidos se tocan sin traslaparse: cada registro
     atrasado sale en un solo reporte.
+
+    Para un período (semanal o mensual), `dia` es su primer día y `hasta`
+    el último: la ventana va hasta el día siguiente a `hasta` a las 6:45.
     """
-    if isinstance(dia, datetime) or not isinstance(dia, date):
-        raise TypeError("La ventana se calcula para un día (datetime.date), no para un instante.")
+    hasta = dia if hasta is None else hasta
+    for valor in (dia, hasta):
+        if isinstance(valor, datetime) or not isinstance(valor, date):
+            raise TypeError("La ventana se calcula para un día (datetime.date), no para un instante.")
+    if hasta < dia:
+        raise ValueError("El último día de la ventana no puede ser anterior al primero.")
     return {
         "antes_de": dia,
         "desde_registro": datetime.combine(dia, HORA_CORTE_TARDIOS, tzinfo=GUATEMALA),
-        "hasta_registro": datetime.combine(dia + DIA, HORA_CORTE_TARDIOS, tzinfo=GUATEMALA),
+        "hasta_registro": datetime.combine(hasta + DIA, HORA_CORTE_TARDIOS, tzinfo=GUATEMALA),
     }

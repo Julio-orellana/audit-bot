@@ -1,9 +1,10 @@
 # 002-T12 · Reporte diario en PDF por Telegram (plan §6).
 #
 # El repositorio es público (spec R7): ni el registro ni el artefacto
-# muestran cifras, nombres ni el PDF. El artefacto `enviado-<tipo>-<fecha>`
-# solo lleva un .txt con tipo, fecha, destino y hora, y sirve para no enviar
-# dos veces el mismo reporte (R4, CA-9).
+# muestran cifras, nombres ni el PDF. Cada reporte enviado (diario, semanal,
+# mensual) deja su artefacto `enviado-<tipo>-<clave>`, que solo lleva un .txt
+# con tipo, fecha, destino y hora, y sirve para no enviar dos veces el mismo
+# reporte (R4, CA-9).
 name: Reporte diario
 
 on:
@@ -73,11 +74,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python -m reporte.idempotencia
 
+      # Solo los tipos que faltan (los que ya tienen artefacto no se repiten).
       - name: Generar y enviar
         if: steps.preparar.outputs.enviar == 'true'
         env:
           FECHA: ${{ steps.preparar.outputs.fecha }}
-          TIPO: ${{ inputs.tipo || 'auto' }}
+          TIPO: ${{ steps.preparar.outputs.tipos }}
           DESTINO: ${{ steps.preparar.outputs.destino }}
           FORZAR: ${{ steps.preparar.outputs.forzar }}
           REPORTES_DATABASE_URL: ${{ secrets.REPORTES_DATABASE_URL }}
@@ -92,12 +94,29 @@ jobs:
           fi
           python -m reporte.generar "${argumentos[@]}"
 
-      # Solo la marca de texto: nunca el PDF (R7).
-      - name: Guardar la marca de enviado
-        if: steps.preparar.outputs.enviar == 'true'
+      # Solo la marca de texto: nunca el PDF (R7). Una por tipo, y aunque otro
+      # tipo haya fallado: así el horario de las 7:27 envía solo lo que faltó.
+      - name: Guardar la marca del diario
+        if: ${{ !cancelled() && steps.preparar.outputs.artefacto_diario != '' && hashFiles(steps.preparar.outputs.marca_diario) != '' }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ${{ steps.preparar.outputs.artefacto }}
-          path: ${{ steps.preparar.outputs.marca }}
+          name: ${{ steps.preparar.outputs.artefacto_diario }}
+          path: ${{ steps.preparar.outputs.marca_diario }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Guardar la marca del semanal
+        if: ${{ !cancelled() && steps.preparar.outputs.artefacto_semanal != '' && hashFiles(steps.preparar.outputs.marca_semanal) != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ steps.preparar.outputs.artefacto_semanal }}
+          path: ${{ steps.preparar.outputs.marca_semanal }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Guardar la marca del mensual
+        if: ${{ !cancelled() && steps.preparar.outputs.artefacto_mensual != '' && hashFiles(steps.preparar.outputs.marca_mensual) != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ steps.preparar.outputs.artefacto_mensual }}
+          path: ${{ steps.preparar.outputs.marca_mensual }}
           if-no-files-found: error
           retention-days: 7

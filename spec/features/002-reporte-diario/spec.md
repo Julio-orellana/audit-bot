@@ -5,11 +5,11 @@
 | Estado | Borrador para aprobar |
 | Fase | 2 (y la prueba de la fase 3) |
 | Depende de | 001-vistas-reportes |
-| Diseño aprobado | `referencias/reporte-diario-ejemplo.pdf` (generado por `referencias/generar_muestra.py`) |
+| Diseño aprobado | Rediseño del 29/11/2026: A4 de 4 páginas, a partir de la plantilla «A4 Informe de Ventas Moderno Azul y Verde» de Canva (`referencias/plantilla-canva.png`, solo como referencia de estilo y fuera del repositorio). Muestras en `reporte/muestras/`. Reemplaza al diseño de una página. |
 
 ## 1. Objetivo
 
-Cada mañana, cada dueño recibe en su chat privado de Telegram un PDF de **una página**, en lenguaje sencillo, con la ganancia y la pérdida del día anterior y lo que hay que revisar. Los lunes llega además el resumen de la semana y el día 1, el del mes.
+Cada mañana, cada dueño recibe en su chat privado de Telegram un PDF de **4 páginas A4**, en lenguaje sencillo, con la ganancia y la pérdida del día anterior y lo que hay que revisar. Los lunes llega además el resumen de la semana y el día 1, el del mes.
 
 ## 2. Usuarios y entrega
 
@@ -17,25 +17,52 @@ Cada mañana, cada dueño recibe en su chat privado de Telegram un PDF de **una 
 - **Fase 3 en adelante:** los dos dueños y Julio. El mismo PDF para todos.
 - Se envía como documento (`sendDocument`) con nombre `reporte-AAAA-MM-DD.pdf`, `semana-AAAA-MM-DD.pdf` o `mes-AAAA-MM.pdf`, y un texto corto, por ejemplo: «Miércoles 18: ganancia Q2,860 · pérdida Q260 · 3 cosas para revisar».
 
-## 3. Contenido del PDF diario (en este orden, como la muestra)
+## 3. Contenido del PDF (diseño del 29/11/2026)
 
-1. **Encabezado:** «Reporte del día» y la fecha larga («Miércoles 18 de noviembre de 2026»).
-2. **Dos tarjetas:** «Ganancia del día» y «Pérdida del día». Si la ganancia es negativa, la tarjeta va en rojo con el signo menos.
-3. **Vendió en total**, con los productos vendidos y la comparación contra el mismo día de la semana anterior («Q900 más que el miércoles pasado (+12%)»). Si ese día vendió Q0, en su lugar dice «El miércoles pasado no hubo ventas registradas» (revisión del 29/11/2026).
-4. **Así se calculó la ganancia:** lo que vendió, menos lo que le costó, menos lo que se perdió, igual a la ganancia. Abajo, siempre: «No incluye sueldos, alquiler, luz ni otros gastos del negocio».
-5. **Lo que más se vendió:** los 5 productos con mayor importe, tal como se vendieron (un cubetazo es un cubetazo).
-6. **Lo que se perdió (Qx):** cada merma con su motivo y cada faltante confirmado («ya revisado»), al costo. Abajo: «Se cuenta a lo que le costó el producto, no al precio de venta». Si en la decisión D3 (001 `plan.md` §2) se elige la opción A, también los faltantes de días anteriores que se confirmaron ese día, aclarando que ya están sumados en su día.
-7. **Para revisar (n):** hasta 5 elementos en frases completas, ordenados por importancia. Si hay más, «y N más» y dónde verlos.
-   - **Registros atrasados** (decisión del 25/11/2026): ventas y mermas con fecha de un día **anterior** al del reporte que se registraron después de que salió el reporte de su día. Se agrupan por día y por persona, con cuántos son, el monto y la hora. No cambian las cifras del día del reporte (pertenecen a su propio día): avisan que el PDF de ese día ya quedó corto y en cuánto. Motivo: el 25/11 se registraron entre las 11:02 y las 11:52 a. m. 5 ventas del 24/11 (Q363) que el reporte de las 7:00 no habría incluido.
-8. **Pie:** «Datos registrados en el sistema hasta las 2:15 a. m. del jueves 19 de noviembre», tomado de `reportes.corte_datos`.
+**Formato.** A4 vertical (595 × 842 pt), márgenes de 40 pt y **siempre 4 páginas**, en este orden: Resumen, Ventas, Inventario y pérdidas, Para revisar. Ninguna tabla se parte entre páginas y ninguna página queda en blanco: si no hay nada que mostrar, lleva su frase de «no hubo».
 
-**Días sin ventas:** el PDF se envía igual, con «No hay ventas registradas para el martes 17. Si el bar abrió, puede que las ventas no hayan llegado al sistema».
+**Estilo** (tomado de la plantilla de Canva, sin copiar sus recursos gráficos):
+
+- Colores: azul marino `#16177B` (títulos, cifras y encabezados de tabla); verde menta `#00F4B2` (barras de las tarjetas, encabezados de gráfico y día resaltado); azul `#2D8BBA` (segundo color de los gráficos); gris `#EDEDED` y `#F4F4F4` (fondos de tarjetas y recuadros); rojo `#C0392B` (pérdidas y ganancia negativa).
+- Tipografía Montserrat (licencia OFL, en `reporte/fuentes/` con su licencia): Light en mayúsculas para los títulos grandes; Regular y SemiBold para lo demás. Se incrusta solo el subconjunto de letras usadas. Ningún texto mide menos de 9 pt.
+- **En cada página:** encabezado con la marca «AY LUPITA» en texto, líneas onduladas en la esquina de arriba a la derecha, por encima de la línea fina del título y sin cruzar el título grande (dibujadas por código; son el único adorno que llega al borde de la hoja) y «Página N de 4»; de la página 2 en adelante, también el nombre del reporte y su período. Pie con «Datos registrados en el sistema hasta las 2:15 a. m. del jueves 19 de noviembre», tomado de `reportes.corte_datos`.
+
+**Página 1 · Resumen**
+
+1. Título en mayúsculas finas con una línea fina debajo: «REPORTE DEL DÍA» (diario), «REPORTE DE LA SEMANA» o «REPORTE DEL MES». Debajo, el período: «Miércoles 18 de noviembre de 2026», «Del lunes 16 al domingo 22 de noviembre de 2026» o «Noviembre de 2026».
+2. **Día sin ventas:** «No hay ventas registradas para el martes 17. Si el bar abrió, puede que las ventas no hayan llegado al sistema», en una franja roja suave (en los resúmenes, «para la semana del…» o «para noviembre»). El PDF se envía igual.
+3. **Tres tarjetas** como las de la plantilla (barra menta con el título, cifra grande sobre gris):
+   - «Vendió en total». Debajo: los productos vendidos y la comparación con el período anterior («17 productos · Q900 más que el miércoles pasado (+12%)»; «…que la semana anterior»; «…que en octubre»). Si el período anterior vendió Q0: «El miércoles pasado no hubo ventas registradas» (revisión del 29/11/2026).
+   - «Ganancia del día» (de la semana, del mes). Debajo: «ya restado lo perdido». Si es negativa, la cifra va en rojo con el signo menos.
+   - «Pérdida del día» (de la semana, del mes), en rojo si no es cero. Debajo: «producto quebrado o faltante».
+4. **Franja «Así se calculó la ganancia»:** lo que vendió − lo que le costó − lo que se perdió = ganancia, en una sola línea. Abajo, siempre: «No incluye sueldos, alquiler, luz ni otros gastos del negocio».
+5. **Gráfico de línea** con `resumen_por_dia` (lo que vendió y la ganancia de cada día; encabezado menta): el diario muestra los últimos 7 días con el día del reporte resaltado en menta; el semanal, sus 7 días; el mensual, todos los días del mes.
+6. **Recuadro gris «Lo más importante»:** las 3 primeras frases de «Para revisar» y «Vea los N en la página 4» si hay más de 3; si no hay nada, «Nada pendiente de revisar». En el semanal y el mensual, además, el mejor y el peor día (por lo que se vendió; el peor, entre los días con ventas) y cuántos días no tuvieron ventas registradas.
+
+**Página 2 · Ventas**
+
+1. Tabla **«Lo que más se vendió»**: hasta 10 productos, tal como se vendieron (un cubetazo es un cubetazo), con encabezado azul marino: Producto · Cantidad · Vendió.
+2. Dona **«Ventas por categoría»** con encabezado menta. Cada categoría lleva el monto en quetzales que da la consulta; no se muestran porcentajes (R1).
+3. Tabla **«Lo que menos se vendió»**: 5 productos activos, incluidos los que no vendieron nada. En un período sin ventas no se muestra (todos estarían en cero) y en su lugar va la frase de «no hubo».
+
+**Página 3 · Inventario y pérdidas**
+
+1. Tabla **«Se está acabando»**: los 10 productos con menos existencias según el sistema, al preparar el reporte (`existencias.sql` con `:orden` = `menos`): Producto · Quedan · Último conteo.
+2. Tabla **«Lo que se perdió (Qx)»**: cada pérdida con su motivo, cantidad y costo; los faltantes confirmados («faltó en el conteo, ya revisado»); y los faltantes de días anteriores que se confirmaron en el período (D3 = A), aclarando que ya están sumados en su día. Abajo: «Se cuenta a lo que le costó el producto, no al precio de venta». Si no caben todas las filas, «Y N más: véalos en Audit App».
+
+**Página 4 · Para revisar (n)**
+
+- Lista numerada con las frases y el orden de `plan.md` §4, hasta 25 elementos (menos si las frases son tan largas que no caben en la página). Si hay más: «Y N más: véalos en Audit App».
+- **Registros atrasados** (decisión del 25/11/2026): ventas y mermas con fecha de un día **anterior** al del reporte que se registraron después de que salió el reporte de su día. Se agrupan por día y por persona, con cuántos son, el monto y la hora. No cambian las cifras del día del reporte (pertenecen a su propio día): avisan que el PDF de ese día ya quedó corto y en cuánto. Motivo: el 25/11 se registraron entre las 11:02 y las 11:52 a. m. 5 ventas del 24/11 (Q363) que el reporte de las 7:00 no habría incluido.
+- Sin nada pendiente: «Nada pendiente de revisar».
 
 ## 4. Resúmenes semanal y mensual
 
-- **Semanal** (lunes): de lunes a domingo de la semana anterior. Mismos bloques que el diario, con la comparación contra la semana previa, el mejor y el peor día, y los pendientes que siguen abiertos.
-- **Mensual** (día 1): el mes anterior, comparado con el mes previo. Mismos bloques.
-- Cada resumen es un PDF aparte de una página y se envía después del diario.
+- **Semanal** (lunes): de lunes a domingo de la semana anterior, comparado con la semana previa.
+- **Mensual** (día 1): el mes anterior, comparado con el mes previo.
+- Mismo diseño y mismas 4 páginas que el diario, con los cambios de §3: el gráfico tiene los días del período, «Lo más importante» agrega el mejor y el peor día, y «Para revisar» incluye los pendientes que siguen abiertos.
+- Cada resumen es un PDF aparte (`semana-AAAA-MM-DD.pdf`, con la fecha del lunes, o `mes-AAAA-MM.pdf`), se envía después del diario y tiene su propia marca de «ya enviado» (R4).
+- Pedido a mano con `--tipo semanal` o `mensual` y una fecha, sale el último período **completo** hasta esa fecha: nunca una semana o un mes a medias.
 
 ## 5. Lenguaje
 
@@ -61,16 +88,16 @@ Cada mañana, cada dueño recibe en su chat privado de Telegram un PDF de **una 
 | # | Criterio | Cómo se mide |
 | --- | --- | --- |
 | CA-1 | Con los casos de 001 §6, el PDF muestra vendió Q575, costo Q309, pérdida Q120 y ganancia Q146 | `pytest`: texto extraído del PDF |
-| CA-2 | Siempre es **una** página y nada queda por debajo del margen inferior | `pytest` con datos extremos: nombres de 40 caracteres, 12 elementos para revisar, día sin ventas, ganancia negativa |
+| CA-2 | Exactamente **4 páginas A4**, nada fuera de los márgenes (salvo el adorno de líneas onduladas), ninguna tabla partida y ningún texto de menos de 9 pt, en el diario, el semanal y el mensual | `pytest` con datos extremos: nombres de 40 caracteres, 30 elementos para revisar, día sin ventas, ganancia negativa, sin pérdidas y sin categorías |
 | CA-3 | Ninguna palabra prohibida de §5 en el texto del PDF | `pytest`: 0 coincidencias, sin distinguir mayúsculas ni tildes |
 | CA-4 | Aparecen la frase de gastos no incluidos y la línea «Datos registrados en el sistema hasta las…» | `pytest` |
 | CA-5 | El bloque «Así se calculó la ganancia» cuadra tal como se ve | `pytest`: se leen las 4 cifras del texto y se comprueba la resta |
 | CA-6 | En 3 días reales, los totales del PDF coinciden al centavo con el Excel de Audit App de esos días, incluidos los productos inactivos | Comparación manual documentada en `resultados.md` |
-| CA-7 | Lunes → diario + semanal; día 1 → diario + mensual; lunes 1 → los tres; otro día → solo el diario | `pytest` con la fecha inyectada |
+| CA-7 | Lunes → diario + semanal; día 1 → diario + mensual; lunes 1 → los tres; otro día → solo el diario. Cada uno con su propia marca de «ya enviado» | `pytest` con la fecha inyectada |
 | CA-8 | Cada chat autorizado recibe el documento (`ok: true`). Ante 429 o 5xx se reintenta hasta 3 veces, respetando `retry_after`. | `pytest` con Telegram simulado; prueba real con Julio |
 | CA-9 | Una segunda ejecución para la misma fecha y tipo no vuelve a enviar, salvo con `forzar` | Prueba en Actions: dos ejecuciones manuales seguidas |
 | CA-10 | Con la base caída, la versión equivocada o un rol que no es el lector: los dueños no reciben nada, Julio recibe el aviso y el flujo termina con error | `pytest` y una prueba en Actions con un secreto de prueba |
-| CA-11 | El trabajo completo dura menos de 3 minutos y el PDF pesa menos de 200 KB | Duración del flujo y tamaño del archivo |
+| CA-11 | El trabajo completo dura menos de 3 minutos y cada PDF pesa menos de 400 KB, con las fuentes incrustadas como subconjunto | Duración del flujo; `pytest`: tamaño del archivo y fuentes con prefijo de subconjunto |
 | CA-12 | El registro del flujo no contiene el token, la URL de la base, los chats, cifras en quetzales, nombres de productos ni de personas; el artefacto no contiene el PDF | Búsqueda en el registro de una ejecución: 0 coincidencias; lista de archivos del artefacto |
 | CA-13 | En las dos semanas de prueba, al menos 13 de 14 reportes llegan antes de las 7:30 a. m. | Hora del mensaje en Telegram |
 | CA-14 | Una venta con fecha del día D−1 registrada el día D a las 11:00 a. m. aparece en «Para revisar» del reporte del día D (con persona, monto y hora) y no en el de ningún otro día; no se suma a las cifras del día D | `pytest` con fecha y horas inyectadas |

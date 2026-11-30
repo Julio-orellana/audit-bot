@@ -1,11 +1,16 @@
 """Idempotencia del flujo de GitHub Actions (002 R4, plan §6, CA-9).
 
-El flujo no tiene base de datos propia. Cuando un envío sale bien, sube un
-artefacto `enviado-<tipo>-<fecha>` (retención 7 días) que solo contiene la
-marca de texto de `generar.escribir_marca`: tipo, fecha, destino y hora
+El flujo no tiene base de datos propia. Cuando un reporte sale bien, sube
+un artefacto `enviado-<tipo>-<clave>` (retención 7 días) que solo contiene
+la marca de texto de `generar.escribir_marca`: tipo, fecha, destino y hora
 (spec R7: el repositorio es público y cualquiera descarga los artefactos).
-Antes de generar, este módulo busca ese artefacto con la API de GitHub; si
-existe y no se pidió forzar, el flujo termina en verde sin enviar nada.
+La clave es la del período: la fecha del diario, la del lunes del semanal
+o `AAAA-MM` del mensual (`reporte/periodos.py`).
+
+Antes de generar, este módulo ve qué tipos tocan (con `auto`: el lunes,
+diario y semanal; el día 1, diario y mensual) y busca el artefacto de cada
+uno con la API de GitHub. Solo se generan los que faltan; si están todos y
+no se pidió forzar, el flujo termina en verde sin enviar nada.
 
     python -m reporte.idempotencia
 
@@ -13,8 +18,9 @@ Lee las entradas del flujo de variables de entorno, nunca interpoladas en el
 shell: `ENTRADA_FECHA` (AAAA-MM-DD o vacía = ayer en Guatemala),
 `ENTRADA_TIPO`, `ENTRADA_DESTINO` y `ENTRADA_FORZAR` (`true`/`false`). De
 GitHub usa `GITHUB_TOKEN`, `GITHUB_REPOSITORY` y `GITHUB_API_URL`. Escribe
-en `GITHUB_OUTPUT`: `fecha`, `tipo`, `destino`, `forzar`, `artefacto`,
-`marca` y `enviar` (`true`/`false`).
+en `GITHUB_OUTPUT`: `fecha`, `destino`, `forzar`, `tipos` (los que hay
+que enviar, separados por comas), `enviar` (`true`/`false`) y, por cada
+tipo que hay que enviar, `artefacto_<tipo>` y `marca_<tipo>`.
 
 El registro solo dice la fecha, el tipo, el destino y el nombre del
 artefacto (R7). Si la API de GitHub falla, termina con error **sin enviar**:
@@ -34,6 +40,8 @@ from typing import TextIO
 import httpx
 
 from reporte.fechas import GUATEMALA, resolver_periodo
+from reporte.periodos import TIPOS as TIPOS_REPORTE
+from reporte.periodos import periodo, tipos_del_dia
 
 TIPOS = ("auto", "diario", "semanal", "mensual")
 DESTINOS = ("julio", "duenos")
@@ -63,28 +71,34 @@ def resolver_fecha(valor: str, ahora: datetime) -> date:
         raise ErrorEntrada("la fecha no es válida (use AAAA-MM-DD)") from None
 
 
-def tipo_enviado(tipo: str) -> str:
-    """Qué tipo queda enviado. `auto` envía, por ahora, solo el diario (`generar.py`)."""
+def tipos_que_tocan(tipo: str, dia: date) -> list[str]:
+    """Los tipos de reporte de esta ejecución: con `auto`, según el día (CA-7)."""
     if tipo not in TIPOS:
         raise ErrorEntrada(f"tipo no válido (use {', '.join(TIPOS)})")
-    return "diario" if tipo == "auto" else tipo
+    return tipos_del_dia(dia) if tipo == "auto" else [tipo]
 
 
-def nombre_artefacto(tipo: str, dia: date, destino: str) -> str:
-    """`enviado-<tipo>-<fecha>` para los dueños; con `-julio` al final para las pruebas de Julio.
+def _clave(tipo: str, dia: date | str) -> str:
+    if tipo not in TIPOS_REPORTE:
+        raise ErrorEntrada(f"tipo no válido (use {', '.join(TIPOS_REPORTE)})")
+    return dia if isinstance(dia, str) else periodo(tipo, dia).clave
+
+
+def nombre_artefacto(tipo: str, dia: date | str, destino: str) -> str:
+    """`enviado-<tipo>-<clave>` para los dueños; con `-julio` al final para las pruebas de Julio.
 
     Separados para que una prueba manual con `destino=julio` no impida el
     envío automático a los dueños del mismo día, ni al revés.
     """
     if destino not in DESTINOS:
         raise ErrorEntrada(f"destino no válido (use {', '.join(DESTINOS)})")
-    nombre = f"enviado-{tipo}-{dia.isoformat()}"
+    nombre = f"enviado-{tipo}-{_clave(tipo, dia)}"
     return nombre if destino == "duenos" else f"{nombre}-{destino}"
 
 
-def ruta_marca(tipo: str, dia: date, destino: str) -> Path:
+def ruta_marca(tipo: str, dia: date | str, destino: str) -> Path:
     """La misma ruta que `generar.marca` usa en el runner."""
-    return ENVIADOS / f"enviado-{tipo}-{dia.isoformat()}-{destino}.txt"
+    return ENVIADOS / f"enviado-{tipo}-{_clave(tipo, dia)}-{destino}.txt"
 
 
 def _si_no(valor: str) -> bool:
@@ -161,39 +175,41 @@ def main(
 
     try:
         dia = resolver_fecha(entorno.get("ENTRADA_FECHA", ""), ahora)
-        tipo = tipo_enviado(entorno.get("ENTRADA_TIPO", "auto").strip() or "auto")
+        tipos = tipos_que_tocan(entorno.get("ENTRADA_TIPO", "auto").strip() or "auto", dia)
         destino = entorno.get("ENTRADA_DESTINO", "").strip()
-        nombre = nombre_artefacto(tipo, dia, destino)
+        nombres = {tipo: nombre_artefacto(tipo, dia, destino) for tipo in tipos}
         forzar = _si_no(entorno.get("ENTRADA_FORZAR", ""))
         repositorio = entorno.get("GITHUB_REPOSITORY", "")
         if not repositorio:
             raise ErrorEntrada("falta GITHUB_REPOSITORY")
         cliente = cliente or cliente_github(entorno)
-        existe = ya_enviado(cliente, repositorio, nombre, esperar=esperar)
+        existen = {tipo: ya_enviado(cliente, repositorio, nombre, esperar=esperar) for tipo, nombre in nombres.items()}
     except (ErrorEntrada, ErrorGitHub) as error:
         registro(f"Falló: {error}. No se envió nada.")
         return 1
 
-    registro(f"Reporte {tipo} del {dia.isoformat()} (destino: {destino}); artefacto {nombre}.")
-    if existe and not forzar:
-        registro("Ya se había enviado: no se vuelve a enviar (pida forzar para repetirlo).")
-        enviar = False
-    elif existe:
-        registro("Ya se había enviado, pero se pidió forzar: se vuelve a enviar.")
-        enviar = True
-    else:
-        registro("Todavía no se ha enviado: se genera y se envía.")
-        enviar = True
+    pendientes = []
+    for tipo, nombre in nombres.items():
+        registro(f"Reporte {tipo} del {dia.isoformat()} (destino: {destino}); artefacto {nombre}.")
+        if existen[tipo] and not forzar:
+            registro(f"El {tipo} ya se había enviado: no se vuelve a enviar (pida forzar para repetirlo).")
+        else:
+            if existen[tipo]:
+                registro(f"El {tipo} ya se había enviado, pero se pidió forzar: se vuelve a enviar.")
+            else:
+                registro(f"El {tipo} todavía no se ha enviado: se genera y se envía.")
+            pendientes.append(tipo)
 
     valores = {
         "fecha": dia.isoformat(),
-        "tipo": tipo,
         "destino": destino,
         "forzar": "true" if forzar else "false",
-        "artefacto": nombre,
-        "marca": ruta_marca(tipo, dia, destino).as_posix(),
-        "enviar": "true" if enviar else "false",
+        "tipos": ",".join(pendientes),
+        "enviar": "true" if pendientes else "false",
     }
+    for tipo in pendientes:
+        valores[f"artefacto_{tipo}"] = nombres[tipo]
+        valores[f"marca_{tipo}"] = ruta_marca(tipo, dia, destino).as_posix()
     destino_salida = entorno.get("GITHUB_OUTPUT")
     if destino_salida:
         with open(destino_salida, "a", encoding="utf-8") as f:

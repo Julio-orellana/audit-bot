@@ -13,6 +13,7 @@ from decimal import Decimal
 import pytest
 
 from reporte import textos
+from reporte.periodos import periodo
 from reporte.pruebas import datos_prueba as dp
 from reporte.pruebas.ayudas_texto import afirmar, afirmar_igual, afirmar_sin_prohibidas
 
@@ -240,12 +241,15 @@ def test_ninguna_frase_tiene_palabras_prohibidas():
     for fila in leido["revisar"]:
         fila["motivo"] = "merma por ajuste del stock teórico"
     leido["perdidas"][0]["motivo"] = "MERMA"
-    contenido = textos.armar_diario(leido, D)
+    leido["categorias"][0]["categoria"] = "Mermas varias"
+    k = textos.armar_diario(leido, D)
     todo = " ".join([
-        contenido.ganancia, contenido.perdida, contenido.productos_y_comparacion, contenido.gastos,
-        contenido.perdidas_titulo, contenido.perdidas_nota, contenido.pie, contenido.leyenda,
-        *(r.texto for r in contenido.perdidas), *(r.texto for r in contenido.calculo),
-        *contenido.revisar, contenido.resto_revisar(5),
+        k.titulo, k.periodo_texto, k.titulo_corto, k.gastos, k.grafico_titulo, k.perdidas_titulo, k.perdidas_nota,
+        k.pie, k.leyenda, k.se_acaba_nota, k.mas_vendido_vacio, k.menos_vendido_vacio, k.categorias_vacio,
+        k.se_acaba_vacio, k.perdidas_vacio, k.remite_a_pagina_4(), *k.importante(), *k.destacados,
+        *(t.titulo + " " + t.valor + " " + t.nota for t in k.tarjetas), *(e + " " + v for e, v in k.calculo),
+        *(" ".join(f.celdas) for f in (*k.mas_vendido, *k.menos_vendido, *k.se_acaba, *k.perdidas)),
+        *(c.categoria for c in k.categorias), *k.revisar, textos.resto(30, 5),
     ])
     afirmar_sin_prohibidas(todo, "frases del día extremo")
 
@@ -253,17 +257,37 @@ def test_ninguna_frase_tiene_palabras_prohibidas():
 # ------------------------------------------------------------------ armar el día (R1: solo formato)
 
 
+def _tarjetas(k):
+    return {t.titulo: t for t in k.tarjetas}
+
+
 def test_armar_el_dia_de_referencia():
     k = textos.armar_diario(dp.referencia(), D)
-    afirmar_igual((k.ganancia, k.perdida, k.vendio), ("Q146", "Q120", "Q575"), "cifras de las tarjetas")
-    afirmar_igual([r.valor for r in k.calculo], ["Q575", f"{MENOS} Q309", f"{MENOS} Q120"], "cuenta")
-    afirmar_igual(k.ganancia_renglon.valor, "Q146", "ganancia de la cuenta")
-    afirmar_igual(k.productos_y_comparacion, "17 productos · El miércoles pasado no hubo ventas registradas",
+    tarjetas = _tarjetas(k)
+    afirmar_igual([(t.titulo, t.valor) for t in k.tarjetas],
+                  [("Vendió en total", "Q575"), ("Ganancia del día", "Q146"), ("Pérdida del día", "Q120")],
+                  "las tres tarjetas")
+    afirmar_igual([v for _e, v in k.calculo], ["Q575", "Q309", "Q120", "Q146"], "cuenta")
+    afirmar_igual(tarjetas["Vendió en total"].nota, "17 productos · El miércoles pasado no hubo ventas registradas",
                   "la semana pasada vendió Q0: sin «QX más que…» ni porcentaje")
-    afirmar_igual(k.tono_comparacion, "gris", "sin ventas la semana pasada no es ni bueno ni malo")
+    afirmar_igual((tarjetas["Ganancia del día"].nota, tarjetas["Pérdida del día"].nota),
+                  ("ya restado lo perdido", "producto quebrado o faltante"), "líneas de apoyo")
     afirmar_igual(k.leyenda, "Miércoles 18: ganancia Q146 · pérdida Q120 · 4 cosas para revisar", "leyenda")
-    afirmar(k.sin_ventas is None and not k.ganancia_negativa, "día normal")
+    afirmar(k.sin_ventas is None and not k.ganancia_negativa and k.perdida_rojo, "día normal")
+    afirmar_igual((k.titulo, k.periodo_texto), ("REPORTE DEL DÍA", "Miércoles 18 de noviembre de 2026"), "título")
     afirmar_igual(textos.nombre_archivo(D), "reporte-2026-11-18.pdf", "nombre del archivo")
+    afirmar_igual(k.nombre_archivo, "reporte-2026-11-18.pdf", "nombre del archivo en el contenido")
+    afirmar_igual([f.celdas for f in k.mas_vendido],
+                  [("Cubetazo gallo", "2", "Q300"), ("Gallo", "10", "Q200"), ("Gallo lata", "5", "Q75")],
+                  "lo más vendido: producto, cantidad y lo que vendió")
+    afirmar_igual([(c.categoria, c.monto) for c in k.categorias], [("Cubetazos", "Q300"), ("Cervezas", "Q275")],
+                  "una porción por categoría, con el monto de la consulta")
+    afirmar_igual([f.celdas for f in k.se_acaba], [("Gallo", "4", "21 (miércoles 18)"),
+                                                   ("Agua pura", "12", "Nunca se ha contado")], "se está acabando")
+    afirmar_igual([p.etiqueta for p in k.grafico], ["Jue 12", "Vie 13", "Sáb 14", "Dom 15", "Lun 16", "Mar 17",
+                                                    "Mié 18"], "los últimos 7 días")
+    afirmar_igual([p.resaltado for p in k.grafico], [False] * 6 + [True], "el día del reporte resaltado")
+    afirmar_igual(k.destacados, (), "el diario no lleva mejor ni peor día")
 
 
 def test_no_recalcula_nada_aunque_las_cifras_no_cuadren():
@@ -271,42 +295,96 @@ def test_no_recalcula_nada_aunque_las_cifras_no_cuadren():
     leido = dp.referencia()
     leido["comparado"] = dp.comparado("100.00", "10.00", "10.00", "5.00", vendio_ant="50.00", vendio_dif="7.00",
                                      vendio_pct=3)
+    leido["categorias"] = [dp.categoria_vendida(1, "Cervezas", "40.00", "999.00")]
     k = textos.armar_diario(leido, D)
-    afirmar_igual((k.ganancia, k.vendio), ("Q5", "Q100"), "cifras tal como llegan")
-    afirmar(" Q7 más " in k.productos_y_comparacion and "(+3%)" in k.productos_y_comparacion,
-            "diferencia y porcentaje tal como llegan")
+    tarjetas = _tarjetas(k)
+    afirmar_igual((tarjetas["Ganancia del día"].valor, tarjetas["Vendió en total"].valor), ("Q5", "Q100"),
+                  "cifras tal como llegan")
+    nota = tarjetas["Vendió en total"].nota
+    afirmar(" Q7 más " in nota and "(+3%)" in nota, "diferencia y porcentaje tal como llegan")
+    afirmar_igual((k.categorias[0].monto, k.categorias_total), ("Q40", Q("999.00")),
+                  "la dona usa el monto y el total de la consulta, sin sumar")
 
 
 def test_comparacion_menos_igual_y_con_porcentaje():
     menos = dp.comparado("900.00", vendio_ant="1000.00", vendio_pct=-10)
     k = textos.armar_diario({**dp.referencia(), "comparado": menos}, D)
-    afirmar(k.productos_y_comparacion.endswith(f"Q100 menos que el miércoles pasado ({MENOS}10%)")
-            and k.tono_comparacion == "rojo", "vendió menos")
+    afirmar(_tarjetas(k)["Vendió en total"].nota.endswith(f"Q100 menos que el miércoles pasado ({MENOS}10%)"),
+            "vendió menos")
     igual = dp.comparado("575.00", vendio_ant="575.00", vendio_pct=0)
     k = textos.armar_diario({**dp.referencia(), "comparado": igual}, D)
-    afirmar(k.productos_y_comparacion.endswith("igual que el miércoles pasado") and k.tono_comparacion == "gris",
-            "vendió igual")
+    afirmar(_tarjetas(k)["Vendió en total"].nota.endswith("igual que el miércoles pasado"), "vendió igual")
 
 
 def test_dia_sin_ventas_y_ganancia_negativa():
     k = textos.armar_diario(dp.sin_ventas(), D)
     afirmar_igual(k.sin_ventas, "No hay ventas registradas para el miércoles 18. Si el bar abrió, puede que las "
                   "ventas no hayan llegado al sistema.", "aviso de día sin ventas")
+    afirmar_igual((k.menos_vendido, k.menos_vendido_vacio), ((), "Este día no hubo ventas."),
+                  "sin ventas, «lo que menos se vendió» no lista ceros")
     k = textos.armar_diario(dp.extremo(), D)
-    afirmar(k.ganancia_negativa and k.ganancia == f"{MENOS}Q1,245.75", "ganancia negativa con signo menos")
-    afirmar(k.ganancia_renglon.tono == "rojo", "ganancia negativa en rojo en la cuenta")
-    afirmar_igual(k.calculo[0].valor, "Q1,234.50", "con centavos, todo el bloque con dos decimales")
-    afirmar_igual(k.vendio, "Q1,234.50", "mismo formato en «Vendió en total»")
+    ganancia = _tarjetas(k)["Ganancia del día"]
+    afirmar(k.ganancia_negativa and ganancia.rojo and ganancia.valor == f"{MENOS}Q1,245.75",
+            "ganancia negativa con signo menos y en rojo")
+    afirmar_igual(k.calculo[0][1], "Q1,234.50", "con centavos, todo el bloque con dos decimales")
+    afirmar_igual(_tarjetas(k)["Vendió en total"].valor, "Q1,234.50", "mismo formato en la tarjeta")
 
 
 def test_perdidas_con_faltante_confirmado_y_confirmadas_despues():
     leido = dp.referencia()
     leido["confirmadas"] = [{"producto": "Gallo", "cantidad": 2, "costo": Q("24.00"), "fecha": date(2026, 11, 16)}]
     k = textos.armar_diario(leido, D)
-    afirmar_igual([r.texto for r in k.perdidas], [
-        "6 Gallo que faltaron en el conteo (ya revisado)",
-        "4 Gallo: quebradas",
-        "2 Gallo que faltaron en el conteo del lunes 16, confirmado este día (ya sumado a ese día)",
-    ], "renglones de lo que se perdió")
+    afirmar_igual([f.celdas for f in k.perdidas], [
+        ("Gallo", "Faltó en el conteo (ya revisado)", "6", "Q72"),
+        ("Gallo", "Quebradas", "4", "Q48"),
+        ("Gallo", "Faltó en el conteo del lunes 16; se confirmó este día y ya está sumado a ese día", "2", "Q24"),
+    ], "filas de lo que se perdió")
     afirmar_igual(k.perdidas_titulo, "Lo que se perdió (Q120)", "el total no suma lo confirmado después")
     afirmar_igual(k.perdidas[-1].tono, "gris", "lo confirmado después va en gris")
+
+
+# ------------------------------------------------------------------ semanal y mensual
+
+
+def test_armar_el_semanal():
+    p = periodo("semanal", date(2026, 11, 22))
+    leido = dp.resumen("semanal", p.desde, p.hasta)
+    k = textos.armar(leido, p)
+    afirmar_igual((k.titulo, k.periodo_texto), ("REPORTE DE LA SEMANA", "Del lunes 16 al domingo 22 de noviembre de 2026"),
+                  "título y período")
+    afirmar_igual([t.titulo for t in k.tarjetas], ["Vendió en total", "Ganancia de la semana", "Pérdida de la semana"],
+                  "tarjetas")
+    afirmar(_tarjetas(k)["Vendió en total"].nota.endswith("más que la semana anterior (+12%)"), "comparación")
+    afirmar_igual(k.destacados, ("Mejor día: domingo 22, vendió Q522.50.", "Peor día: lunes 16, vendió Q300.50.",
+                                 "1 día sin ventas registradas: miércoles 18."), "mejor, peor y sin ventas")
+    afirmar_igual(len(k.grafico), 7, "7 días en el gráfico")
+    afirmar(not any(pt.resaltado for pt in k.grafico), "en el semanal no se resalta un día")
+    afirmar(k.leyenda.startswith("Semana del lunes 16 al domingo 22 de noviembre de 2026: ganancia "), "leyenda")
+    afirmar_igual(k.nombre_archivo, "semana-2026-11-16.pdf", "nombre con la fecha del lunes")
+    afirmar_igual(k.perdidas_vacio, "Esta semana no se registró nada perdido.", "frase de «no hubo»")
+
+
+def test_armar_el_mensual():
+    p = periodo("mensual", date(2026, 11, 30))
+    k = textos.armar(dp.resumen("mensual", p.desde, p.hasta), p)
+    afirmar_igual((k.titulo, k.periodo_texto), ("REPORTE DEL MES", "Noviembre de 2026"), "título y período")
+    afirmar(_tarjetas(k)["Vendió en total"].nota.endswith("más que en octubre (+12%)"), "comparación con octubre")
+    afirmar_igual([pt.etiqueta for pt in k.grafico], [str(n) for n in range(1, 31)], "los días del mes")
+    afirmar(k.destacados[-1].startswith("5 días sin ventas registradas."), "más de 3 días sin ventas: solo cuántos")
+    afirmar_igual(k.nombre_archivo, "mes-2026-11.pdf", "nombre del archivo")
+    afirmar(k.leyenda.startswith("Noviembre de 2026: ganancia "), "leyenda")
+    afirmar(k.pie.endswith("aparecerá en «Para revisar» de los próximos reportes."), "pie de los resúmenes")
+
+
+def test_mejor_y_peor_dia_solo_eligen_filas():
+    p = periodo("semanal", date(2026, 11, 22))
+    filas = [dp.dia_resumen(p.desde + timedelta(i), "100.00", "10.00", 3) for i in range(7)]
+    filas[3] = dp.dia_resumen(p.desde + timedelta(3), "100.00", "50.00", 3)
+    k = textos.armar({**dp.resumen("semanal", p.desde, p.hasta), "por_dia": filas}, p)
+    afirmar_igual(k.destacados, ("Mejor día: lunes 16, vendió Q100.", "Peor día: lunes 16, vendió Q100."),
+                  "con empate gana el primero; nada se suma")
+    sin_nada = [dp.dia_resumen(p.desde + timedelta(i)) for i in range(7)]
+    k = textos.armar({**dp.sin_ventas(), "por_dia": sin_nada}, p)
+    afirmar_igual(k.destacados, (), "sin ventas en toda la semana no hay mejor ni peor día")
+    afirmar(k.sin_ventas.startswith("No hay ventas registradas para la semana del lunes 16 al domingo 22"),
+            "aviso de semana sin ventas")

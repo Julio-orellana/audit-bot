@@ -21,11 +21,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
 from reporte.fechas import DIAS, GUATEMALA, MESES
+from reporte.periodos import Periodo, periodo
+from reporte.periodos import nombre_archivo as nombre_archivo_periodo
 
 MENOS = "−"  # «−», el signo menos (no el guion)
 ESPACIO_FIJO = " "  # para que «a. m.» no se parta en dos líneas
@@ -456,172 +458,368 @@ def ordenar_revisar(para_revisar: Iterable[Mapping], tardios: Iterable[Mapping],
     return frases
 
 
-# ------------------------------------------------------------------ contenido del PDF diario
+# ------------------------------------------------------------------ contenido del PDF (diseño del 29/11/2026)
+
+DIAS_CORTOS = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
+
+TITULOS = {"diario": "REPORTE DEL DÍA", "semanal": "REPORTE DE LA SEMANA", "mensual": "REPORTE DEL MES"}
+_NOMBRE = {"diario": "Reporte del día", "semanal": "Reporte de la semana", "mensual": "Reporte del mes"}
+_DEL = {"diario": "del día", "semanal": "de la semana", "mensual": "del mes"}
+_ESTE = {"diario": "Este día", "semanal": "Esta semana", "mensual": "Este mes"}
+_ESTE_MINUSCULA = {"diario": "este día", "semanal": "esta semana", "mensual": "este mes"}
+_GRAFICO = {
+    "diario": "Ventas de los últimos 7 días",
+    "semanal": "Ventas de cada día de la semana",
+    "mensual": "Ventas de cada día del mes",
+}
+
+MAX_IMPORTANTE = 3  # frases de «Para revisar» en la página 1 (spec §3)
+NADA_PENDIENTE = "Nada pendiente de revisar."
+INICIO_PIE = "Datos registrados en el sistema hasta"
 
 
 @dataclass(frozen=True)
-class Renglon:
-    texto: str
-    valor: str
-    tono: str = "normal"  # normal | rojo | gris | verde
-
-
-@dataclass(frozen=True)
-class ContenidoDiario:
-    """Todo lo que lleva el PDF del día, ya escrito. `pdf.py` solo lo acomoda."""
-
-    dia: date
+class Tarjeta:
     titulo: str
-    fecha_larga: str
-    muestra: str | None  # sello «MUESTRA…» en las muestras con datos de prueba
-    ganancia: str
-    ganancia_negativa: bool
-    perdida: str
-    nota_ganancia: str
-    nota_perdida: str
+    valor: str
+    nota: str  # la línea de apoyo de debajo
+    rojo: bool
+    simbolo: str  # lo que va en el cuadro azul de la barra: «Q», «+» o «−»
+
+
+@dataclass(frozen=True)
+class Fila:
+    """Una fila de tabla, ya escrita. `tono` gris = fila secundaria (confirmada después)."""
+
+    celdas: tuple[str, ...]
+    tono: str = "normal"  # normal | gris
+
+
+@dataclass(frozen=True)
+class Punto:
+    """Un día del gráfico. Las cifras llegan tal cual de `resumen_por_dia` y solo se dibujan."""
+
+    etiqueta: str
+    vendio: Decimal
+    ganancia: Decimal
+    resaltado: bool = False
+
+
+@dataclass(frozen=True)
+class Porcion:
+    """Una categoría de la dona: el monto se muestra como lo da la consulta (R1)."""
+
+    categoria: str
+    monto: str
+    valor: Decimal  # categoria_importe, solo para el ángulo
+
+
+@dataclass(frozen=True)
+class Contenido:
+    """Todo lo que lleva el PDF, ya escrito. `pdf.py` solo lo acomoda."""
+
+    tipo: str
+    periodo: Periodo
+    titulo: str  # «REPORTE DEL DÍA»
+    periodo_texto: str  # «Miércoles 18 de noviembre de 2026»
+    titulo_corto: str  # para el encabezado de las páginas 2 a 4
+    muestra: str | None  # sello «MUESTRA · datos de prueba»
     sin_ventas: str | None
-    vendio: str
-    productos_y_comparacion: str
-    tono_comparacion: str  # verde | rojo | gris
-    calculo: list[Renglon]
-    ganancia_renglon: Renglon
+    tarjetas: tuple[Tarjeta, ...]
+    calculo: tuple[tuple[str, str], ...]  # (etiqueta, cifra): vendió, costo, perdido, ganancia
+    ganancia_negativa: bool
+    perdida_rojo: bool  # la pérdida va en rojo si no es cero
     gastos: str
-    mas_vendido: list[tuple[str, str, str]]  # (producto, «10 vendidos», importe)
+    grafico_titulo: str
+    grafico: tuple[Punto, ...]
+    destacados: tuple[str, ...]  # mejor y peor día (semanal y mensual)
+    revisar: tuple[str, ...]
+    mas_vendido: tuple[Fila, ...]
+    mas_vendido_vacio: str
+    menos_vendido: tuple[Fila, ...]
+    menos_vendido_vacio: str
+    categorias: tuple[Porcion, ...]
+    categorias_total: Decimal  # total_importe de la consulta, solo para los ángulos
+    categorias_vacio: str
+    se_acaba: tuple[Fila, ...]
+    se_acaba_vacio: str
+    se_acaba_nota: str
     perdidas_titulo: str
-    perdidas: list[Renglon]
+    perdidas: tuple[Fila, ...]
     perdidas_vacio: str
     perdidas_nota: str
-    revisar: list[str]
     pie: str
     pie_muestra: str | None
-    leyenda: str = field(default="")  # texto corto para Telegram
+    leyenda: str  # texto corto para Telegram
+    nombre_archivo: str
 
-    def resto_revisar(self, mostrados: int) -> str:
-        quedan = len(self.revisar) - mostrados
-        return f"Y {quedan} más: {DONDE_VER_MAS}." if quedan > 0 else ""
+    @property
+    def dia(self) -> date:
+        return self.periodo.hasta
 
-    def resto_perdidas(self, mostrados: int) -> str:
-        quedan = len(self.perdidas) - mostrados
-        return f"Y {quedan} más." if quedan > 0 else ""
+    def importante(self) -> list[str]:
+        """Lo que va en el recuadro «Lo más importante» de la página 1."""
+        if not self.revisar:
+            return [NADA_PENDIENTE]
+        return list(self.revisar[:MAX_IMPORTANTE])
+
+    def remite_a_pagina_4(self) -> str:
+        n = len(self.revisar)
+        return f"Vea los {n} en la página 4." if n > MAX_IMPORTANTE else ""
 
 
-def _comparacion(comparado: Mapping, dia: date) -> tuple[str, str]:
+def resto(total: int, mostrados: int) -> str:
+    """«Y N más: véalos en Audit App.» (plan §4), o nada si se mostró todo."""
+    quedan = total - mostrados
+    return f"Y {quedan} más: {DONDE_VER_MAS}." if quedan > 0 else ""
+
+
+def _capital(texto: str) -> str:
+    return texto[:1].upper() + texto[1:]
+
+
+def rango_largo(desde: date, hasta: date) -> str:
+    """«del lunes 16 al domingo 22 de noviembre de 2026» (con mes y año donde hacen falta)."""
+    if desde.year != hasta.year:
+        inicio = f"{dia_mes(desde)} de {desde.year}"
+    elif desde.month != hasta.month:
+        inicio = dia_mes(desde)
+    else:
+        inicio = dia_corto(desde)
+    return f"del {inicio} al {dia_mes(hasta)} de {hasta.year}"
+
+
+def _mes(dia: date) -> str:
+    return MESES[dia.month - 1]
+
+
+def _periodo_texto(p: Periodo) -> str:
+    if p.tipo == "diario":
+        return fecha_larga(p.hasta)
+    if p.tipo == "semanal":
+        return _capital(rango_largo(p.desde, p.hasta))
+    return f"{_capital(_mes(p.hasta))} de {p.hasta.year}"
+
+
+def _anterior(p: Periodo) -> tuple[str, str]:
+    """Cómo se nombra el período anterior: («que el miércoles pasado», «El miércoles pasado»)."""
+    if p.tipo == "diario":
+        nombre = f"el {DIAS[p.hasta.weekday()]} pasado"
+        return f"que {nombre}", _capital(nombre)
+    if p.tipo == "semanal":
+        return "que la semana anterior", "La semana anterior"
+    return f"que en {_mes(p.hasta_ant)}", f"En {_mes(p.hasta_ant)}"
+
+
+def _comparacion(comparado: Mapping, p: Periodo) -> str:
     productos = comparado["productos_vendidos"]
     texto = f"{entero(productos)} {plural(productos, 'producto', 'productos')}"
-    pasado = f"el {DIAS[dia.weekday()]} pasado"
+    que, nombre = _anterior(p)
     if comparado["vendio_ant"] == 0:
         # «Q575 más que…» contra Q0 no dice nada (revisión de Julio, 29/11/2026).
-        return f"{texto} · {pasado[0].upper()}{pasado[1:]} no hubo ventas registradas", "gris"
+        return f"{texto} · {nombre} no hubo ventas registradas"
     dif = comparado["vendio_dif"]
-    centavos = con_centavos(comparado["vendio"], dif)
     if dif == 0:
-        return f"{texto} · igual que {pasado}", "gris"
-    cuanto = dinero(abs(dif), centavos)
-    texto += f" · {cuanto} {'más' if dif > 0 else 'menos'} que {pasado}"
-    if comparado["vendio_pct"] is not None:  # nulo solo si ese día vendió Q0, que ya salió arriba
+        return f"{texto} · igual {que}"
+    centavos = con_centavos(comparado["vendio"], dif)
+    texto += f" · {dinero(abs(dif), centavos)} {'más' if dif > 0 else 'menos'} {que}"
+    if comparado["vendio_pct"] is not None:  # nulo solo si el anterior vendió Q0, que ya salió arriba
         texto += f" ({porcentaje(comparado['vendio_pct'])})"
-    return texto, ("verde" if dif > 0 else "rojo")
+    return texto
 
 
-def _renglones_perdidas(perdidas: Sequence[Mapping], confirmadas: Sequence[Mapping], dia: date,
-                        centavos: bool) -> list[Renglon]:
-    renglones = []
-    for fila in perdidas:
-        que = _cuantos(fila["cantidad"], fila["producto"])
-        if fila["origen"] == "faltante_confirmado":
+def _sin_ventas(p: Periodo) -> str:
+    if p.tipo == "diario":
+        cuando = f"el {dia_corto(p.hasta)}"
+    elif p.tipo == "semanal":
+        cuando = f"la semana {rango_largo(p.desde, p.hasta)}"
+    else:
+        cuando = f"{_mes(p.hasta)} de {p.hasta.year}"
+    return (f"No hay ventas registradas para {cuando}. "
+            "Si el bar abrió, puede que las ventas no hayan llegado al sistema.")
+
+
+def _grafico(por_dia: Sequence[Mapping], p: Periodo) -> tuple[Punto, ...]:
+    puntos = []
+    for fila in por_dia:
+        dia = fila["fecha"]
+        etiqueta = str(dia.day) if p.tipo == "mensual" else f"{DIAS_CORTOS[dia.weekday()]} {dia.day}"
+        puntos.append(Punto(etiqueta, _decimal(fila["vendio"]), _decimal(fila["ganancia"]),
+                            resaltado=(p.tipo == "diario" and dia == p.hasta)))
+    return tuple(puntos)
+
+
+def _destacados(por_dia: Sequence[Mapping], p: Periodo) -> tuple[str, ...]:
+    """El mejor y el peor día, y los días sin ventas (spec §3 y §4). Solo elige filas."""
+    if p.tipo == "diario":
+        return ()
+    con_ventas = [f for f in por_dia if f["lineas_venta"] > 0]
+    sin_ventas = [f for f in por_dia if f["lineas_venta"] == 0]
+    frases = []
+    if con_ventas:
+        mejor = max(con_ventas, key=lambda f: f["vendio"])  # con empate, el primero
+        frases.append(f"Mejor día: {dia_corto(mejor['fecha'], p.hasta)}, vendió {dinero(mejor['vendio'])}.")
+        if len(con_ventas) > 1:
+            peor = min(con_ventas, key=lambda f: f["vendio"])
+            frases.append(f"Peor día: {dia_corto(peor['fecha'], p.hasta)}, vendió {dinero(peor['vendio'])}.")
+    if sin_ventas and con_ventas:
+        n = len(sin_ventas)
+        texto = f"{n} {plural(n, 'día', 'días')} sin ventas registradas"
+        if n <= 3:
+            dias = [dia_corto(f["fecha"], p.hasta) for f in sin_ventas]
+            texto += ": " + (dias[0] if n == 1 else ", ".join(dias[:-1]) + " y " + dias[-1])
+        frases.append(texto + ".")
+    return tuple(frases)
+
+
+def _filas_ventas(filas: Sequence[Mapping]) -> tuple[Fila, ...]:
+    centavos = con_centavos(*(f["importe"] for f in filas))
+    return tuple(Fila((limpiar(f["producto"]), entero(f["cantidad"]), dinero(f["importe"], centavos)))
+                 for f in filas)
+
+
+def _categorias(filas: Sequence[Mapping]) -> tuple[tuple[Porcion, ...], Decimal]:
+    """Una porción por categoría, con su `categoria_importe` (no se suma nada aquí)."""
+    vistas: dict[object, Mapping] = {}
+    for fila in filas:
+        vistas.setdefault(fila["categoria_id"], fila)
+    unicas = sorted(vistas.values(), key=lambda f: (-f["categoria_importe"], f["categoria"]))
+    centavos = con_centavos(*(f["categoria_importe"] for f in unicas))
+    porciones = tuple(Porcion(limpiar(f["categoria"]), dinero(f["categoria_importe"], centavos),
+                              _decimal(f["categoria_importe"])) for f in unicas)
+    total = _decimal(filas[0]["total_importe"]) if filas else Decimal(0)
+    return porciones, total
+
+
+def _filas_existencias(filas: Sequence[Mapping], p: Periodo) -> tuple[Fila, ...]:
+    resultado = []
+    for f in filas:
+        if f["ultimo_conteo_fecha"] is None:
+            conteo = "Nunca se ha contado"
+        else:
+            conteo = f"{entero(f['ultimo_conteo_cantidad'])} ({dia_corto(f['ultimo_conteo_fecha'], p.hasta)})"
+        quedan = entero(f["existencias"]) if f["existencias"] is not None else "—"
+        resultado.append(Fila((limpiar(f["producto"]), quedan, conteo)))
+    return tuple(resultado)
+
+
+def _filas_perdidas(perdidas: Sequence[Mapping], confirmadas: Sequence[Mapping], p: Periodo,
+                    centavos: bool) -> tuple[Fila, ...]:
+    filas = []
+    for f in perdidas:
+        if f["origen"] == "faltante_confirmado":
             # El motivo de un faltante confirmado lo escribe Audit App solo
             # («Ajuste confirmado por revisión de la discrepancia…»): no se muestra.
-            faltaron = plural(fila["cantidad"], "faltó", "faltaron")
-            texto = f"{que} que {faltaron} en el conteo (ya revisado)"
+            motivo = "Faltó en el conteo (ya revisado)"
         else:
-            motivo = limpiar(fila.get("motivo"))
-            texto = f"{que}: {motivo}" if motivo else que
-        renglones.append(Renglon(texto, dinero(fila["costo"], centavos), "rojo"))
-    for fila in confirmadas:
-        faltaron = plural(fila["cantidad"], "faltó", "faltaron")
-        texto = (f"{_cuantos(fila['cantidad'], fila['producto'])} que {faltaron} en el conteo del "
-                 f"{dia_corto(fila['fecha'], dia)}, confirmado este día (ya sumado a ese día)")
-        renglones.append(Renglon(texto, dinero(fila["costo"], centavos), "gris"))
-    return renglones
+            motivo = _capital(limpiar(f.get("motivo"))) or "Sin motivo escrito"
+        filas.append(Fila((limpiar(f["producto"]), motivo, entero(f["cantidad"]), dinero(f["costo"], centavos))))
+    for f in confirmadas:
+        motivo = (f"Faltó en el conteo del {dia_corto(f['fecha'], p.hasta)}; se confirmó "
+                  f"{_ESTE_MINUSCULA[p.tipo]} y ya está sumado a ese día")
+        filas.append(Fila((limpiar(f["producto"]), motivo, entero(f["cantidad"]), dinero(f["costo"], centavos)),
+                          "gris"))
+    return tuple(filas)
 
 
-def armar_diario(leido: Mapping, dia: date, *, muestra: bool = False) -> ContenidoDiario:
-    """Del resultado de las consultas (`generar.leer_diario`) al texto del PDF."""
+def _leyenda(p: Periodo, ganancia: str, perdida: str, n_revisar: int) -> str:
+    para_revisar = ("nada para revisar" if n_revisar == 0 else
+                    f"{n_revisar} {plural(n_revisar, 'cosa', 'cosas')} para revisar")
+    if p.tipo == "diario":
+        cuando = _capital(dia_corto(p.hasta))
+    elif p.tipo == "semanal":
+        cuando = f"Semana {rango_largo(p.desde, p.hasta)}"
+    else:
+        cuando = f"{_capital(_mes(p.hasta))} de {p.hasta.year}"
+    return f"{cuando}: ganancia {ganancia} · pérdida {perdida} · {para_revisar}"
+
+
+def _pie(corte: Mapping, p: Periodo) -> str:
+    instante = corte["ultimo_en_servidor"]
+    if instante is None:
+        return f"{INICIO_PIE} ahora: todavía no hay ninguno."
+    texto = f"{INICIO_PIE} las {hora(instante)} del {dia_mes(_dia_local(instante))}."
+    if p.tipo == "diario":
+        return texto + " Lo que se anote después para este día aparecerá en «Para revisar» del reporte de mañana."
+    return texto + " Lo que se anote después aparecerá en «Para revisar» de los próximos reportes."
+
+
+def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
+    """Del resultado de las consultas (`generar.leer`) al texto del PDF. Solo formato (R1)."""
     comparado = leido["comparado"]
     vendio, costo = comparado["vendio"], comparado["costo"]
     perdida, ganancia = comparado["perdida"], comparado["ganancia"]
 
-    # Bloque principal: tarjetas, «Vendió en total» y la cuenta. Las mismas
-    # cifras se ven en varios lugares, así que van con el mismo formato.
+    # Tarjetas y cuenta muestran las mismas cifras: van con el mismo formato.
     centavos = con_centavos(vendio, costo, perdida, ganancia, comparado["vendio_dif"])
-
-    sin_ventas = None
-    if comparado["lineas_venta"] == 0:
-        sin_ventas = (f"No hay ventas registradas para el {dia_corto(dia)}. "
-                      "Si el bar abrió, puede que las ventas no hayan llegado al sistema.")
-    comparacion, tono = _comparacion(comparado, dia)
-
-    mas_vendido = leido["mas_vendido"]
-    centavos_mv = con_centavos(*(f["importe"] for f in mas_vendido))
-    filas_mv = [
-        (limpiar(f["producto"]), f"{entero(f['cantidad'])} {plural(f['cantidad'], 'vendido', 'vendidos')}",
-         dinero(f["importe"], centavos_mv))
-        for f in mas_vendido
-    ]
+    hubo_ventas = comparado["lineas_venta"] > 0
+    no_hubo_ventas = f"{_ESTE[p.tipo]} no hubo ventas."
 
     perdidas, confirmadas = leido["perdidas"], leido["confirmadas"]
     centavos_p = con_centavos(perdida, *(f["costo"] for f in perdidas), *(f["costo"] for f in confirmadas))
 
-    revisar = ordenar_revisar(leido["revisar"], leido["tardios"], dia)
-
-    corte = leido["corte"]["ultimo_en_servidor"]
-    if corte is None:
-        pie = "Datos registrados en el sistema hasta ahora: todavía no hay ninguno."
+    revisar = tuple(ordenar_revisar(leido["revisar"], leido["tardios"], p.hasta))
+    categorias, total_categorias = _categorias(leido["categorias"])
+    if not hubo_ventas:
+        categorias_vacio = no_hubo_ventas
     else:
-        pie = (f"Datos registrados en el sistema hasta las {hora(corte)} del "
-               f"{dia_mes(_dia_local(corte))}. Lo que se anote después para este día aparecerá "
-               "en «Para revisar» del reporte de mañana.")
+        categorias_vacio = "No hay ventas con categoría registrada."
+    menos_vendido = _filas_ventas(leido["menos_vendido"]) if hubo_ventas else ()
 
-    n = len(revisar)
-    para_revisar = "nada para revisar" if n == 0 else f"{n} {plural(n, 'cosa', 'cosas')} para revisar"
-    leyenda = (f"{dia_corto(dia).capitalize()}: ganancia {dinero(ganancia, centavos)} · "
-               f"pérdida {dinero(perdida, centavos)} · {para_revisar}")
-
-    return ContenidoDiario(
-        dia=dia,
-        titulo="Reporte del día",
-        fecha_larga=fecha_larga(dia),
+    return Contenido(
+        tipo=p.tipo,
+        periodo=p,
+        titulo=TITULOS[p.tipo],
+        periodo_texto=_periodo_texto(p),
+        titulo_corto=f"{_NOMBRE[p.tipo]} · {_periodo_texto(p)[:1].lower()}{_periodo_texto(p)[1:]}",
         muestra="MUESTRA · datos de prueba" if muestra else None,
-        ganancia=dinero(ganancia, centavos),
+        sin_ventas=None if hubo_ventas else _sin_ventas(p),
+        tarjetas=(
+            Tarjeta("Vendió en total", dinero(vendio, centavos), _comparacion(comparado, p), False, "Q"),
+            Tarjeta(f"Ganancia {_DEL[p.tipo]}", dinero(ganancia, centavos), "ya restado lo perdido",
+                    ganancia < 0, "+"),
+            Tarjeta(f"Pérdida {_DEL[p.tipo]}", dinero(perdida, centavos), "producto quebrado o faltante",
+                    perdida != 0, MENOS),
+        ),
+        calculo=(
+            ("Lo que vendió", dinero(vendio, centavos)),
+            ("Lo que le costó", dinero(costo, centavos)),
+            ("Lo que se perdió", dinero(perdida, centavos)),
+            ("Ganancia", dinero(ganancia, centavos)),
+        ),
         ganancia_negativa=ganancia < 0,
-        perdida=dinero(perdida, centavos),
-        nota_ganancia="ya restado lo perdido",
-        nota_perdida="producto quebrado o faltante",
-        sin_ventas=sin_ventas,
-        vendio=dinero(vendio, centavos),
-        productos_y_comparacion=comparacion,
-        tono_comparacion=tono,
-        calculo=[
-            Renglon("Lo que vendió", dinero(vendio, centavos)),
-            Renglon("Menos lo que le costó ese producto", resta(costo, centavos)),
-            Renglon("Menos lo que se perdió", resta(perdida, centavos), "rojo"),
-        ],
-        ganancia_renglon=Renglon("Ganancia del día", dinero(ganancia, centavos),
-                                 "rojo" if ganancia < 0 else "verde"),
+        perdida_rojo=perdida != 0,
         gastos=GASTOS_NO_INCLUIDOS,
-        mas_vendido=filas_mv,
-        perdidas_titulo=f"Lo que se perdió ({dinero(perdida, centavos_p)})",
-        perdidas=_renglones_perdidas(perdidas, confirmadas, dia, centavos_p),
-        perdidas_vacio="Este día no se registró nada perdido.",
-        perdidas_nota=AL_COSTO,
+        grafico_titulo=_GRAFICO[p.tipo],
+        grafico=_grafico(leido["por_dia"], p),
+        destacados=_destacados(leido["por_dia"], p),
         revisar=revisar,
-        pie=pie,
+        mas_vendido=_filas_ventas(leido["mas_vendido"]),
+        mas_vendido_vacio=no_hubo_ventas,
+        menos_vendido=menos_vendido,
+        menos_vendido_vacio=no_hubo_ventas if not hubo_ventas else "No hay productos activos.",
+        categorias=categorias,
+        categorias_total=total_categorias,
+        categorias_vacio=categorias_vacio,
+        se_acaba=_filas_existencias(leido["existencias"], p),
+        se_acaba_vacio="No hay productos con compras registradas.",
+        se_acaba_nota="Lo que dice el sistema al preparar este reporte.",
+        perdidas_titulo=f"Lo que se perdió ({dinero(perdida, centavos_p)})",
+        perdidas=_filas_perdidas(perdidas, confirmadas, p, centavos_p),
+        perdidas_vacio=f"{_ESTE[p.tipo]} no se registró nada perdido.",
+        perdidas_nota=AL_COSTO,
+        pie=_pie(leido["corte"], p),
         pie_muestra=("Muestra hecha con datos de prueba, para revisar el diseño. No son datos del bar."
                      if muestra else None),
-        leyenda=leyenda,
+        leyenda=_leyenda(p, dinero(ganancia, centavos), dinero(perdida, centavos), len(revisar)),
+        nombre_archivo=nombre_archivo_periodo(p),
     )
+
+
+def armar_diario(leido: Mapping, dia: date, *, muestra: bool = False) -> Contenido:
+    return armar(leido, periodo("diario", dia), muestra=muestra)
 
 
 def nombre_archivo(dia: date) -> str:
     """`reporte-AAAA-MM-DD.pdf` (spec §2)."""
-    return f"reporte-{dia.isoformat()}.pdf"
+    return nombre_archivo_periodo(periodo("diario", dia))

@@ -1,54 +1,161 @@
-"""002-T7 · `reporte/pdf.py` con datos de prueba, sin base (CA-2 a CA-5).
+"""002-T7 · `reporte/pdf.py` con datos de prueba, sin base (CA-2 a CA-5, CA-11).
 
-Las mismas comprobaciones se repiten con la base en
-`db/pruebas/test_reporte_pdf.py`, sobre los casos de referencia.
+Diseño del 29/11/2026: A4, 4 páginas, Montserrat. Las mismas comprobaciones
+se repiten con la base en `db/pruebas/test_reporte_pdf.py`.
+
+Ninguna prueba imprime el texto del PDF, cifras ni nombres (spec R7): las
+ayudas de `ayudas_texto.py` solo dicen qué falló.
 """
 
 from __future__ import annotations
 
-from decimal import Decimal
+import io
+import re
+from dataclasses import replace
+from datetime import date
 
 import pytest
+from pypdf import PdfReader
+from reportlab.pdfbase import pdfmetrics
 
 from reporte import pdf, textos
+from reporte.periodos import periodo
 from reporte.pruebas import datos_prueba as dp
 from reporte.pruebas.ayudas_texto import (
-    afirmar, afirmar_contiene, afirmar_igual, afirmar_sin_prohibidas, afirmar_una_pagina_dentro_del_margen,
-    contenido_crudo, cuenta_del_pdf, operador_color, texto_pdf,
+    afirmar, afirmar_contiene, afirmar_cuatro_paginas_dentro_de_margenes, afirmar_igual, afirmar_no_contiene,
+    afirmar_sin_prohibidas, contenido_crudo, cuenta_del_pdf, lineas_pdf, operador_color, texto_pagina, texto_pdf,
 )
 
 D = dp.D
-MENOS = "−"
-LIMITE_BYTES = 200 * 1024  # CA-11
-
-FRASES_FIJAS = {
-    "gastos no incluidos": textos.GASTOS_NO_INCLUIDOS,
-    "línea del corte": "Datos registrados en el sistema hasta las",
-    "al costo": textos.AL_COSTO,
-}
+MENOS = textos.MENOS
+LIMITE_BYTES = 400 * 1024  # CA-11
+SEMANA = periodo("semanal", date(2026, 11, 22))
+MES = periodo("mensual", date(2026, 11, 30))
 
 
-def _pdf(leido, **kw) -> bytes:
-    return pdf.dibujar(textos.armar_diario(leido, D, **kw))
+def _contenido(leido, p=None, **kw) -> textos.Contenido:
+    return textos.armar(leido, p or periodo("diario", D), **kw)
+
+
+def _pdf(leido, p=None, **kw) -> bytes:
+    return pdf.dibujar(_contenido(leido, p, **kw))
 
 
 ESCENARIOS = {
-    "referencia": dp.referencia,
-    "extremo": dp.extremo,
-    "extremo con 30 para revisar y 15 pérdidas": lambda: dp.extremo(revisar_n=30, perdidas_n=15),
-    "sin ventas": dp.sin_ventas,
+    "referencia": lambda: (dp.referencia(), None),
+    "extremo: nombres de 40, 30 para revisar, 15 pérdidas, ganancia negativa":
+        lambda: (dp.extremo(revisar_n=30, perdidas_n=15), None),
+    "sin ventas": lambda: (dp.sin_ventas(), None),
+    "sin pérdidas ni categorías": lambda: (dp.sin_perdidas_ni_categorias(), None),
+    "semanal": lambda: (dp.resumen("semanal", SEMANA.desde, SEMANA.hasta), SEMANA),
+    "mensual": lambda: (dp.resumen("mensual", MES.desde, MES.hasta), MES),
+    "mensual extremo": lambda: ({**dp.extremo(revisar_n=30, perdidas_n=15),
+                                 "por_dia": dp.resumen("mensual", MES.desde, MES.hasta)["por_dia"]}, MES),
 }
 
 
-@pytest.fixture(params=list(ESCENARIOS), ids=list(ESCENARIOS))
+@pytest.fixture(params=list(ESCENARIOS), ids=list(ESCENARIOS), scope="module")
 def escenario(request):
-    return request.param, _pdf(ESCENARIOS[request.param]())
+    leido, p = ESCENARIOS[request.param]()
+    return request.param, _pdf(leido, p, muestra=True)
 
 
-def test_ca2_una_pagina_y_nada_bajo_el_margen(escenario):
+# ------------------------------------------------------------------ CA-2, CA-11
+
+
+def test_ca2_cuatro_paginas_a4_dentro_de_los_margenes(escenario):
     nombre, documento = escenario
-    afirmar_una_pagina_dentro_del_margen(documento, nombre)
-    afirmar(len(documento) < LIMITE_BYTES, f"{nombre}: pesa menos de 200 KB")
+    afirmar_cuatro_paginas_dentro_de_margenes(documento, nombre)
+
+
+def test_ca2_lo_que_mide_pdf_py_tambien_queda_dentro(escenario):
+    """Además del texto (que mide pypdf), las figuras: tablas, tarjetas, gráfico y dona."""
+    nombre, _ = escenario
+    leido, p = ESCENARIOS[nombre]()
+    for caja in pdf.medir(_contenido(leido, p, muestra=True)):
+        afirmar(caja.x0 >= pdf.M - 0.01 and caja.x1 <= pdf.W - pdf.M + 0.01, f"{nombre}: dentro a los lados")
+        afirmar(caja.y0 >= pdf.M - 0.01 and caja.y1 <= pdf.H - pdf.M + 0.01, f"{nombre}: dentro arriba y abajo")
+        afirmar(caja.tamano_minimo >= pdf.TAMANO_MINIMO, f"{nombre}: nada de menos de 9 pt")
+
+
+SECCIONES = {
+    1: ["Así se calculó la ganancia", "Lo más importante"],
+    2: ["VENTAS", "Lo que más se vendió", "Lo que menos se vendió", "Ventas por categoría"],
+    3: ["INVENTARIO Y PÉRDIDAS", "Se está acabando", "Lo que se perdió"],
+    4: ["PARA REVISAR"],
+}
+
+
+def test_ca2_cada_seccion_en_su_pagina_y_ninguna_tabla_partida(escenario):
+    nombre, documento = escenario
+    for numero, titulos in SECCIONES.items():
+        afirmar_contiene(texto_pagina(documento, numero), {f"página {numero}: {t}": t for t in titulos})
+        afirmar_contiene(texto_pagina(documento, numero), {"Página N de 4": f"Página {numero} de 4",
+                                                          "marca": "AY LUPITA"})
+
+
+def test_ca2_las_tablas_del_extremo_quedan_enteras_en_su_pagina():
+    leido = dp.extremo(revisar_n=30, perdidas_n=15)
+    documento = _pdf(leido)
+    pagina2, pagina3 = texto_pagina(documento, 2), texto_pagina(documento, 3)
+    # La última fila de cada tabla está en la misma página que su título.
+    afirmar("Q50.50" in pagina2, "la fila 10 de lo más vendido está en la página 2")
+    afirmar(f"{MENOS}3" in pagina3 and "49 (lunes 9)" in pagina3, "las 10 filas de «Se está acabando», en la página 3")
+    afirmar(all("Lo que se perdió (Q" not in texto_pagina(documento, n) for n in (1, 2, 4)),
+            "la tabla de pérdidas no sigue en otra página")
+
+
+@pytest.mark.parametrize("nombre", list(ESCENARIOS))
+def test_ca11_pesa_menos_de_400_kb_con_fuentes_como_subconjunto(nombre):
+    leido, p = ESCENARIOS[nombre]()
+    documento = _pdf(leido, p)
+    afirmar(len(documento) < LIMITE_BYTES, f"{nombre}: pesa menos de 400 KB")
+    lector = PdfReader(io.BytesIO(documento))
+    fuentes = {}
+    for pagina in lector.pages:
+        for fuente in pagina["/Resources"]["/Font"].values():
+            fuente = fuente.get_object()
+            fuentes[str(fuente["/BaseFont"])] = fuente
+    montserrat = {n: f for n, f in fuentes.items() if "Montserrat" in n}
+    afirmar_igual(sorted(n.split("+")[-1] for n in montserrat),
+                  ["Montserrat-Light", "Montserrat-Regular", "Montserrat-SemiBold"], "las tres Montserrat")
+    afirmar(all(re.fullmatch(r"/[A-Z]{6}\+Montserrat-\w+", n) for n in montserrat),
+            "cada Montserrat lleva el prefijo de subconjunto")
+    for f in montserrat.values():
+        descriptor = (f.get("/FontDescriptor") or f["/DescendantFonts"][0].get_object()["/FontDescriptor"]).get_object()
+        afirmar("/FontFile2" in descriptor, "la fuente va incrustada")
+
+
+def test_las_ondas_no_cruzan_el_titulo_grande_ni_su_linea():
+    """Lo que se ve del adorno queda en la esquina de arriba a la derecha (spec §3)."""
+    visibles = [(x, y) for curva in pdf._curvas_ondas()
+                for (xa, ya), (xb, yb) in zip(curva, curva[1:])
+                # Cada tramo, partido en 20, para medir también donde corta el borde de la hoja.
+                for x, y in ((xa + (xb - xa) * i / 20, ya + (yb - ya) * i / 20) for i in range(21))
+                if x <= pdf.W and y <= pdf.H]
+    afirmar(bool(visibles), "las ondas se ven en la hoja")
+    afirmar(min(x for x, _ in visibles) >= pdf.ONDAS_X0, "no pasan a la izquierda de su esquina")
+    afirmar(min(y for _, y in visibles) >= pdf.ONDAS_Y0 > pdf.Y_LINEA_TITULO, "quedan encima de la línea fina")
+    for titulo in textos.TITULOS.values():
+        size = pdf._tamano_que_cabe(titulo, pdf.LIGERA, 31, pdf.ANCHO - 150)
+        derecha = pdf.M + pdfmetrics.stringWidth(titulo, pdf.LIGERA, size) + 0.8 * (len(titulo) - 1)
+        afirmar(derecha < pdf.ONDAS_X0, "el título grande termina antes de la esquina")
+
+
+def test_las_fuentes_tienen_signo_menos_tildes_enie_y_comillas():
+    for nombre in (pdf.LIGERA, pdf.NORMAL, pdf.SEMI):
+        cara = pdfmetrics.getFont(nombre).face
+        for letra in "−áéíóúÁÉÍÓÚñÑüÜ«»·…¿¡" + textos.ESPACIO_FIJO:
+            afirmar(ord(letra) in cara.charToGlyph, f"{nombre} tiene U+{ord(letra):04X}")
+
+
+def test_el_signo_menos_y_las_tildes_salen_en_el_texto():
+    texto = texto_pdf(_pdf(dp.extremo()))
+    afirmar(f"{MENOS}Q1,245.75" in texto, "la ganancia negativa lleva «−» (U+2212)")
+    afirmar("REPORTE DEL DÍA" in texto and "PÉRDIDAS" in texto and "Miércoles" in texto, "tildes en mayúsculas y minúsculas")
+
+
+# ------------------------------------------------------------------ CA-3, CA-4, CA-5
 
 
 def test_ca3_sin_palabras_prohibidas(escenario):
@@ -56,103 +163,158 @@ def test_ca3_sin_palabras_prohibidas(escenario):
     afirmar_sin_prohibidas(texto_pdf(documento), nombre)
 
 
-def test_ca4_frases_fijas(escenario):
+def test_ca4_frases_fijas_y_pie_en_cada_pagina(escenario):
     nombre, documento = escenario
-    afirmar_contiene(texto_pdf(documento), FRASES_FIJAS)
+    afirmar_contiene(texto_pagina(documento, 1), {"gastos no incluidos": textos.GASTOS_NO_INCLUIDOS})
+    afirmar_contiene(texto_pagina(documento, 3), {"al costo": textos.AL_COSTO})
+    for numero in range(1, 5):
+        afirmar_contiene(texto_pagina(documento, numero),
+                         {f"pie de la página {numero}": "Datos registrados en el sistema hasta las",
+                          f"sello de muestra en la página {numero}": "MUESTRA · datos de prueba"})
 
 
 def test_ca5_la_cuenta_cuadra_tal_como_se_ve(escenario):
     nombre, documento = escenario
     c = cuenta_del_pdf(documento)
-    afirmar(c["vendio"] - c["costo"] - c["perdida"] == c["ganancia"], f"{nombre}: vendió − costo − pérdida = ganancia")
+    afirmar(c["vendio"] - c["costo"] - c["perdida"] == c["ganancia"], f"{nombre}: vendió − costó − perdido = ganancia")
+
+
+def test_ca1_las_cifras_de_referencia_en_tarjetas_y_cuenta():
+    documento = _pdf(dp.referencia())
+    afirmar_igual(cuenta_del_pdf(documento), {"vendio": 575, "costo": 309, "perdida": 120, "ganancia": 146},
+                  "cuenta de los casos de referencia")
+    lineas = lineas_pdf(documento, 1)
+    afirmar("Q575" in lineas and "Q146" in lineas and "Q120" in lineas, "las tres tarjetas")
 
 
 def test_mismo_contenido_mismos_bytes():
     afirmar(_pdf(dp.referencia()) == _pdf(dp.referencia()), "el PDF es reproducible")
 
 
-# ------------------------------------------------------------------ recorte por prioridad
+# ------------------------------------------------------------------ lo que se ajusta a la página
 
 
-def test_dia_normal_no_recorta_nada():
-    k = textos.armar_diario(dp.referencia(), D)
-    afirmar_igual(pdf.disponer(k), pdf.Disposicion(mas_vendido=3, perdidas=2, revisar=4), "disposición")
+def test_dia_normal_muestra_todo():
+    afirmar_igual(pdf.disponer(_contenido(dp.referencia())), pdf.Disposicion(importante=3, perdidas=2, revisar=4),
+                  "disposición")
 
 
-def test_para_revisar_muestra_5_y_dice_cuantos_faltan():
-    k = textos.armar_diario(dp.extremo(), D)
+def test_lo_mas_importante_muestra_3_y_remite_a_la_pagina_4():
+    documento = _pdf(dp.extremo(revisar_n=30))
+    pagina1 = texto_pagina(documento, 1)
+    afirmar("Vea los 30 en la página 4." in pagina1, "remite a la página 4 con el total")
+    afirmar(all(f" {n} Se" not in pagina1 for n in (4, 5)), "solo las 3 primeras")
+    afirmar_contiene(texto_pagina(_pdf(dp.sin_ventas()), 1), {"nada pendiente": textos.NADA_PENDIENTE})
+    afirmar("Vea los 4 en la página 4." in texto_pagina(_pdf(dp.referencia()), 1), "con 4, también remite")
+    tres = dp.referencia()
+    tres["revisar"] = tres["revisar"][:3]
+    afirmar("Vea los" not in texto_pagina(_pdf(tres), 1), "con 3 o menos se ven todas: no remite")
+
+
+def test_para_revisar_hasta_25_y_dice_cuantos_faltan():
+    k = _contenido(dp.extremo(revisar_n=30))
     d = pdf.disponer(k)
-    afirmar(d.revisar == 5, "«Para revisar» muestra 5")
-    afirmar_contiene(texto_pdf(pdf.dibujar(k)), {
-        "título con el total": "Para revisar (12)",
-        "y N más": "Y 7 más: véalos en Audit App.",
-    })
-    afirmar("Correcciones" not in texto_pdf(pdf.dibujar(k)),
-            "no remite a «Correcciones»: los faltantes y los registros atrasados no están ahí")
+    afirmar(10 <= d.revisar <= pdf.MAX_REVISAR, "la página 4 muestra varias, como máximo 25")
+    pagina4 = texto_pagina(pdf.dibujar(k), 4)
+    afirmar_contiene(pagina4, {"título con el total": "PARA REVISAR (30)",
+                               "y N más": f"Y {30 - d.revisar} más: véalos en Audit App."})
+    cortas = replace(k, revisar=tuple(f"Frase corta {i}." for i in range(30)))
+    afirmar_igual(pdf.disponer(cortas).revisar, 25, "con frases cortas caben las 25")
+    afirmar("Y 5 más: véalos en Audit App." in texto_pagina(pdf.dibujar(cortas), 4), "y dice que faltan 5")
 
 
-def test_se_recorta_primero_lo_mas_vendido_y_al_final_para_revisar():
-    k = textos.armar_diario(dp.extremo(revisar_n=30, perdidas_n=15), D)
+def test_perdidas_que_no_caben_dicen_cuantas_faltan():
+    k = _contenido(dp.extremo(perdidas_n=15))
     d = pdf.disponer(k)
-    afirmar(d.revisar == 5, "«Para revisar» es lo último que se recorta")
-    afirmar(d.mas_vendido == 0, "lo más vendido se quita antes que lo perdido")
-    afirmar(d.perdidas < len(k.perdidas), "lo perdido se recorta")
-    texto = texto_pdf(pdf.dibujar(k))
-    afirmar(f"Y {len(k.perdidas) - d.perdidas} más." in texto, "lo perdido dice cuántos faltan")
-    afirmar("Lo que más se vendió" not in texto, "sin el bloque de lo más vendido")
+    afirmar(0 < d.perdidas < len(k.perdidas), "se ven algunas")
+    afirmar(f"Y {len(k.perdidas) - d.perdidas} más: véalos en Audit App." in texto_pagina(pdf.dibujar(k), 3),
+            "y dice cuántas faltan")
 
 
-def test_si_no_cabe_ni_recortando_avisa():
-    k = textos.armar_diario(dp.extremo(), D)
-    largo = replace_revisar(k, ["palabra " * 400])
+def test_si_no_cabe_ni_ajustando_avisa():
+    k = replace(_contenido(dp.extremo()), sin_ventas="palabra " * 900)
     with pytest.raises(pdf.ErrorPagina):
-        pdf.disponer(largo)
-
-
-def replace_revisar(k, frases):
-    from dataclasses import replace
-    return replace(k, revisar=frases)
-
-
-def test_nombres_de_40_caracteres_no_chocan_con_las_columnas():
-    k = textos.armar_diario(dp.extremo(), D)
-    texto = texto_pdf(pdf.dibujar(k))
-    afirmar(pdf.ELIPSIS in texto or dp.NOMBRE_40[:-2] in texto, "los nombres largos se ven o se cortan con «…»")
-    ancho = pdf.W - pdf.M - 70 - pdf.stringWidth("10 vendidos", "Helvetica", 9.5) - 10 - pdf.M
-    afirmar(pdf.stringWidth(pdf._recortar(dp.NOMBRE_40 * 2, ancho), "Helvetica", 10) <= ancho,
-            "un nombre recortado cabe en su columna")
+        pdf.disponer(k)
 
 
 def test_las_lineas_no_parten_la_hora():
     lineas = pdf._lineas("x " * 30 + textos.hora(dp.hora(D, 23, 48)), 120)
     afirmar(all(not l.startswith("p.") for l in lineas), "«p. m.» no queda solo al principio de una línea")
-    afirmar(all(pdf.stringWidth(l, "Helvetica", 9.5) <= 120 for l in pdf._lineas("a" * 200, 120)),
+    afirmar(all(pdf.stringWidth(l, pdf.NORMAL, 9.5) <= 120 for l in pdf._lineas("a" * 200, 120)),
             "una palabra larguísima se corta por letras")
+    cortadas = pdf._lineas("palabra " * 40, 100, max_lineas=2)
+    afirmar(len(cortadas) == 2 and cortadas[-1].endswith(pdf.ELIPSIS), "con tope de líneas, termina en «…»")
+
+
+# ------------------------------------------------------------------ contenido de cada página
+
+
+def test_pagina_1_del_semanal_y_del_mensual():
+    semanal = texto_pagina(_pdf(dp.resumen("semanal", SEMANA.desde, SEMANA.hasta), SEMANA), 1)
+    afirmar_contiene(semanal, {
+        "título": "REPORTE DE LA SEMANA", "período": "Del lunes 16 al domingo 22 de noviembre de 2026",
+        "tarjeta": "Ganancia de la semana", "comparación": "que la semana anterior (+12%)",
+        "mejor día": "Mejor día:", "peor día": "Peor día:", "días sin ventas": "sin ventas registradas",
+        "los 7 días del gráfico": "Lun 16 Mar 17 Mié 18 Jue 19 Vie 20 Sáb 21 Dom 22",
+    })
+    mensual = texto_pagina(_pdf(dp.resumen("mensual", MES.desde, MES.hasta), MES), 1)
+    afirmar_contiene(mensual, {
+        "título": "REPORTE DEL MES", "período": "Noviembre de 2026", "tarjeta": "Pérdida del mes",
+        "comparación": "que en octubre (+12%)", "mejor día": "Mejor día:",
+        "los días del mes": " ".join(str(n) for n in range(1, 31)),
+    })
+
+
+def test_pagina_1_del_diario_tiene_los_ultimos_7_dias_sin_mejor_ni_peor():
+    pagina1 = texto_pagina(_pdf(dp.referencia()), 1)
+    afirmar_contiene(pagina1, {"7 días": "Jue 12 Vie 13 Sáb 14 Dom 15 Lun 16 Mar 17 Mié 18",
+                               "título": "REPORTE DEL DÍA", "fecha": "Miércoles 18 de noviembre de 2026"})
+    afirmar_no_contiene(pagina1, {"mejor día": "Mejor día", "peor día": "Peor día"})
+
+
+def test_pagina_2_dona_con_los_montos_de_la_consulta_y_sin_porcentajes():
+    pagina2 = texto_pagina(_pdf(dp.referencia()), 2)
+    afirmar_contiene(pagina2, {"categoría 1": "Cubetazos Q300", "categoría 2": "Cervezas Q275",
+                               "encabezados": "Producto Cantidad Vendió"})
+    afirmar("%" not in pagina2, "R1: ningún porcentaje calculado en Python")
+
+
+def test_paginas_sin_contenido_dicen_que_no_hubo():
+    sin = _pdf(dp.sin_ventas())
+    afirmar_contiene(texto_pagina(sin, 1), {"aviso": "No hay ventas registradas para el miércoles 18."})
+    afirmar_contiene(texto_pagina(sin, 2), {"no hubo ventas": "Este día no hubo ventas."})
+    afirmar_contiene(texto_pagina(sin, 3), {"nada perdido": "Este día no se registró nada perdido."})
+    afirmar_contiene(texto_pagina(sin, 4), {"nada pendiente": textos.NADA_PENDIENTE})
+    vacio = _pdf(dp.sin_perdidas_ni_categorias())
+    afirmar_contiene(texto_pagina(vacio, 2), {"sin categorías": "No hay ventas con categoría registrada."})
+    afirmar_contiene(texto_pagina(vacio, 3), {"sin existencias": "No hay productos con compras registradas.",
+                                              "sin pérdidas": "Este día no se registró nada perdido."})
 
 
 # ------------------------------------------------------------------ colores
 
 
-def test_ganancia_negativa_en_rojo():
-    positivo = contenido_crudo(_pdf(dp.referencia()))
-    negativo = contenido_crudo(_pdf(dp.extremo()))
-    verde_fondo, rojo = operador_color(pdf.GREEN_BG), operador_color(pdf.RED)
-    afirmar(verde_fondo in positivo, "ganancia positiva: tarjeta verde")
-    afirmar(verde_fondo not in negativo, "ganancia negativa: la tarjeta ya no es verde")
-    afirmar(negativo.count(rojo) > positivo.count(rojo), "ganancia negativa: más texto en rojo")
-    texto = texto_pdf(_pdf(dp.extremo()))
-    afirmar(f"{MENOS}Q1,245.75" in texto, "la ganancia negativa lleva el signo menos")
+def test_ganancia_negativa_y_perdida_en_rojo():
+    rojo = operador_color(pdf.ROJO)
+    positivo = contenido_crudo(_pdf(dp.referencia()), 1)
+    negativo = contenido_crudo(_pdf(dp.extremo()), 1)
+    sin_perdida = contenido_crudo(_pdf(dp.sin_perdidas_ni_categorias()), 1)
+    afirmar(negativo.count(rojo) > positivo.count(rojo) > sin_perdida.count(rojo),
+            "rojo: ganancia negativa y pérdida; sin pérdida ni ganancia negativa, nada rojo en las cifras")
 
 
-def test_dia_sin_ventas_en_rojo():
-    documento = _pdf(dp.sin_ventas())
-    afirmar(operador_color(pdf.RED_BG) in contenido_crudo(documento), "aviso con fondo rojo")
-    afirmar_contiene(texto_pdf(documento), {
-        "aviso de día sin ventas": "No hay ventas registradas para el miércoles 18.",
-    })
-    afirmar("Lo que más se vendió" not in texto_pdf(documento), "sin bloque de lo más vendido")
+def test_dia_sin_ventas_en_franja_roja_suave():
+    afirmar(operador_color(pdf.ROJO_SUAVE) in contenido_crudo(_pdf(dp.sin_ventas()), 1), "franja roja suave")
+    afirmar(operador_color(pdf.ROJO_SUAVE) not in contenido_crudo(_pdf(dp.referencia()), 1), "solo sin ventas")
 
 
-def test_sello_de_muestra():
+def test_dia_del_reporte_resaltado_en_menta_y_colores_de_la_plantilla():
+    crudo = contenido_crudo(_pdf(dp.referencia()), 1)
+    for color, que in ((pdf.NAVY, "azul marino"), (pdf.MENTA, "menta"), (pdf.AZUL, "azul"),
+                       (pdf.GRIS, "gris"), (pdf.GRIS_CLARO, "gris claro")):
+        afirmar(operador_color(color) in crudo, f"usa el {que}")
+
+
+def test_sello_de_muestra_solo_en_las_muestras():
     afirmar("MUESTRA · datos de prueba" in texto_pdf(_pdf(dp.referencia(), muestra=True)), "con sello")
     afirmar("MUESTRA" not in texto_pdf(_pdf(dp.referencia())), "el reporte real no lleva sello")

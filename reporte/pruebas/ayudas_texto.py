@@ -17,10 +17,12 @@ import io
 import os
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from decimal import Decimal
 
 import pytest
 from pypdf import PdfReader
+from reportlab.pdfbase.pdfmetrics import stringWidth
 
 from reporte import pdf, textos
 
@@ -85,36 +87,64 @@ def texto_pdf(documento: bytes) -> str:
     return _plano(" ".join(p.extract_text() or "" for p in lector.pages))
 
 
-def lineas_pdf(documento: bytes) -> list[str]:
+def lineas_pdf(documento: bytes, pagina: int | None = None) -> list[str]:
+    """Las líneas del texto (de una página, contando desde 1, o de todas)."""
     lector = PdfReader(io.BytesIO(documento))
-    return [_plano(linea) for p in lector.pages for linea in (p.extract_text() or "").splitlines()]
+    paginas_ = lector.pages if pagina is None else [lector.pages[pagina - 1]]
+    return [_plano(linea) for p in paginas_ for linea in (p.extract_text() or "").splitlines()]
+
+
+def texto_pagina(documento: bytes, pagina: int) -> str:
+    return _plano(" ".join(lineas_pdf(documento, pagina)))
 
 
 def paginas(documento: bytes) -> int:
     return len(PdfReader(io.BytesIO(documento)).pages)
 
 
-def lo_mas_bajo(documento: bytes) -> float:
-    """La `y` más baja de cualquier texto, restándole lo que baja una «p» o una «g»."""
+@dataclass(frozen=True)
+class Trozo:
+    """Un trozo de texto del PDF con su caja, leído con pypdf (sin pasar por `pdf.py`)."""
+
+    pagina: int
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    tamano: float
+    fuente: str
+
+
+def trozos(documento: bytes) -> list[Trozo]:
+    """Cada trozo de texto visible con su posición, tamaño y fuente.
+
+    El ancho se mide con la fuente que dice el PDF (`/BaseFont`, sin el
+    prefijo de subconjunto), así que no depende de lo que `pdf.py` creyó medir.
+    """
     lector = PdfReader(io.BytesIO(documento))
-    minimo = float("inf")
+    resultado: list[Trozo] = []
+    for numero, p in enumerate(lector.pages, 1):
+        def visitor(texto, cm, tm, fuente, tamano, numero=numero):
+            if not texto.strip():
+                return
+            nombre = str((fuente or {}).get("/BaseFont", "")).lstrip("/").split("+")[-1]
+            escala = abs(tm[3] * cm[3]) or 1
+            size = tamano * escala
+            x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
+            y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
+            try:
+                ancho = stringWidth(texto.strip(), nombre, size)
+            except KeyError:
+                ancho = stringWidth(texto.strip(), "Helvetica", size)
+            resultado.append(Trozo(numero, x, y - 0.25 * size, x + ancho, y + 0.75 * size, size, nombre))
 
-    def visitor(texto, cm, tm, _fuente, tamano):
-        nonlocal minimo
-        if not texto.strip():
-            return
-        y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
-        escala = abs(tm[3] * cm[3]) or 1
-        minimo = min(minimo, y - 0.25 * tamano * escala)
-
-    for p in lector.pages:
         p.extract_text(visitor_text=visitor)
-    return minimo
+    return resultado
 
 
-def contenido_crudo(documento: bytes) -> bytes:
-    """El flujo de dibujo de la página (para buscar colores)."""
-    return PdfReader(io.BytesIO(documento)).pages[0].get_contents().get_data()
+def contenido_crudo(documento: bytes, pagina: int = 1) -> bytes:
+    """El flujo de dibujo de una página (para buscar colores)."""
+    return PdfReader(io.BytesIO(documento)).pages[pagina - 1].get_contents().get_data()
 
 
 def operador_color(color) -> bytes:
@@ -126,31 +156,42 @@ def operador_color(color) -> bytes:
     return codigo.encode()
 
 
-def afirmar_una_pagina_dentro_del_margen(documento: bytes, que: str) -> None:
+def afirmar_cuatro_paginas_dentro_de_margenes(documento: bytes, que: str) -> None:
+    """CA-2: 4 páginas A4; ningún texto fuera de los márgenes ni de menos de 9 pt; todo en Montserrat."""
     __tracebackhide__ = True
-    afirmar(paginas(documento) == 1, f"{que}: una sola página")
-    afirmar(lo_mas_bajo(documento) >= pdf.M, f"{que}: nada por debajo del margen inferior")
+    lector = PdfReader(io.BytesIO(documento))
+    afirmar(len(lector.pages) == pdf.PAGINAS, f"{que}: exactamente 4 páginas")
+    for p in lector.pages:
+        ancho, alto = float(p.mediabox.width), float(p.mediabox.height)
+        afirmar(abs(ancho - pdf.W) < 0.5 and abs(alto - pdf.H) < 0.5, f"{que}: cada página es A4")
+    todos = trozos(documento)
+    afirmar(all(sum(t.pagina == n for t in todos) > 0 for n in range(1, 5)), f"{que}: ninguna página en blanco")
+    tolerancia = 0.5
+    fuera = [t for t in todos if t.x0 < pdf.M - tolerancia or t.x1 > pdf.W - pdf.M + tolerancia
+             or t.y0 < pdf.M - tolerancia or t.y1 > pdf.H - pdf.M + tolerancia]
+    afirmar(not fuera, f"{que}: ningún texto fuera de los márgenes ({len(fuera)} fuera)")
+    afirmar(min(t.tamano for t in todos) >= pdf.TAMANO_MINIMO - 0.01, f"{que}: ningún texto de menos de 9 pt")
+    afirmar(all(t.fuente.startswith("Montserrat-") for t in todos), f"{que}: todo el texto en Montserrat")
 
 
-_CIFRA = r"(\u2212?)\s*Q([\d,]+(?:\.\d\d)?)"  # «Q575», «− Q309» (se resta) o «−Q1,245.75»
+_CIFRA = r"(\u2212?Q[\d,]+(?:\.\d\d)?)"  # «Q575» o «−Q1,245.75»
+
+
+def _cifra(texto: str) -> Decimal:
+    negativo = texto.startswith(textos.MENOS)
+    valor = Decimal(texto.lstrip(textos.MENOS).lstrip("Q").replace(",", ""))
+    return -valor if negativo else valor
 
 
 def cuenta_del_pdf(documento: bytes) -> dict[str, Decimal]:
-    """Las 4 cifras del bloque «Así se calculó la ganancia», leídas del texto (CA-5)."""
-    renglones = {
-        "vendio": "Lo que vendió",
-        "costo": "Menos lo que le costó ese producto",
-        "perdida": "Menos lo que se perdió",
-        "ganancia": "Ganancia del día",
-    }
-    lineas = lineas_pdf(documento)
+    """Las 4 cifras de la franja «Así se calculó la ganancia», leídas del texto (CA-5).
+
+    La franja se lee en una línea: «Q575 − Q309 − Q120 = Q146».
+    """
+    lineas = lineas_pdf(documento, 1)
     inicio = lineas.index("Así se calculó la ganancia")
-    cifras = {}
-    for clave, etiqueta in renglones.items():
-        linea = next(l for l in lineas[inicio:] if l.startswith(etiqueta + " "))
-        signo, numero = re.fullmatch(re.escape(etiqueta) + r"\s+" + _CIFRA, linea).groups()
-        valor = Decimal(numero.replace(",", ""))
-        if clave in ("costo", "perdida"):
-            afirmar(signo == textos.MENOS, f"«{etiqueta}» lleva el signo menos")  # se resta
-        cifras[clave] = -valor if (signo and clave in ("vendio", "ganancia")) else valor
-    return cifras
+    patron = re.compile(rf"{_CIFRA} {textos.MENOS} {_CIFRA} {textos.MENOS} {_CIFRA} = {_CIFRA}")
+    coincide = next((patron.fullmatch(l) for l in lineas[inicio:] if patron.fullmatch(l)), None)
+    afirmar(coincide is not None, "la franja de la cuenta se lee en una línea: vendió − costó − perdido = ganancia")
+    vendio, costo, perdida, ganancia = (_cifra(g) for g in coincide.groups())
+    return {"vendio": vendio, "costo": costo, "perdida": perdida, "ganancia": ganancia}

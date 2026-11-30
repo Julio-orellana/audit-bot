@@ -33,10 +33,11 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | corona, coronita, coronitas | Producto **corona** (base) | Incluye corona oferta (×2), cubetazos corona (×6), michelada corona |
 | modelo, modelita | Producto **MODELO** | Ojo §9.3: «michelada modelo» no descuenta Modelo |
 | tecate, dorada, cabro, cabro extra, cabro reserva, michelob, montecarlo, karma, vudú | El producto del mismo nombre | «cabro» a secas → preguntar si Extra o Reserva |
-| cubeta, cubetazo, cubetazos, balde | Categoría **Cubetazos** | |
+| cubeta, cubetazo, cubetazos, balde | Categoría **Cubetazos** | Si la frase nombra un producto («cubetazos de Corona»), vale el producto y no la categoría. Las micheladas, picositas y peceras no cuentan para esto |
 | michelada, micheladas, chelada | Productos «michelada …» y «Michelada gallo» | Si no dice de qué cerveza, se dan todas por separado |
 | picosita, picositas | Productos «picosita …» y «PICOSITAS» | Ídem |
-| guaro, trago, tragos, shot, shots, copa | Categorías **Licores** y **Tragos** | |
+| guaro | Categoría **Licores** (y Tragos si preguntan por ventas) | «¿Cuánto guaro queda?» son los Licores (I11) |
+| trago, tragos, shot, shots, copa | Categorías **Licores** y **Tragos** | |
 | la Quetza, Quetzalteca, octavo, volteadita, volteaditas | Producto **QUETZALTECA** (incluye VOLTEADITAS) | |
 | Zacapa, ron Zacapa | Productos **Ron zacapa** y **Ron zacapà edicion** | Son dos productos: se dan por separado |
 | Buchanan's, Buchanas, buchanan | **Buchanas** | |
@@ -63,11 +64,11 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 
 | Lo que dicen | Significa | Función |
 | --- | --- | --- |
-| pisto, cuánto se hizo, cuánto entró, cuánto cayó, la venta, la caja, cuánto se vendió | Lo que vendió, **y también** la ganancia (la palabra es ambigua; se dan las dos) | `resumen` |
+| pisto, cuánto se hizo, cuánto entró, cuánto cayó, la venta, la caja, cuánto se vendió | Lo que vendió, **y también** la ganancia (la palabra es ambigua; se dan las dos). Si la frase habla de pérdida («pisto en pérdidas»), vale solo `perdidas` | `resumen` |
 | cuánto se ganó, cuánto quedó, lo que queda limpio, utilidad, ganancia | Ganancia del día | `resumen` |
 | cómo nos fue, cómo estuvo, cómo amaneció, qué tal la noche | Resumen completo | `resumen` |
-| se quebró, se rompió, se perdió, se botó, mermas, pérdida | Lo que se perdió | `perdidas` |
-| clavo, clavos, algo raro, algo chueco, movidas, qué hay que revisar, borraron | Para revisar | `pendientes_revision` |
+| se quebró, se rompió, se perdió, se pierde, se ha perdido, se botó, en quebrados, mermas, pérdida | Lo que se perdió | `perdidas` |
+| clavo, clavos, algo raro, algo chueco, movidas, qué hay que revisar, algo que revisar, borraron | Para revisar | `pendientes_revision` |
 | hay, quedan, tenemos, en bodega, cuánto queda | Existencias | `existencias` |
 | se está acabando, qué hay que pedir, qué hay que comprar, qué falta comprar | Existencias más bajas | `existencias` con `orden = menos` |
 | lo más vendido, lo que más sale, qué jala más | Ranking | `ventas` sin producto, `orden = mas` |
@@ -77,18 +78,20 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | Lo que dicen | Período que resuelve el servidor |
 | --- | --- |
 | hoy, en lo que va del día | `hoy` (hasta ahora) |
+| ¿cómo va…?, ¿cómo vamos?, ¿qué tal vamos?, ¿cuánto va?, ¿cuánto llevamos? **sin otra fecha** | `hoy`: el dueño sí dijo cuándo. Con otra fecha («del mes», «esta semana») o hablando del futuro («¿cuánto vamos a vender?»), la frase no agrega nada |
 | anoche, ayer | `ayer` (con D1 = A, «anoche» es el día calendario de ayer; se aclara si hubo ventas después de medianoche) |
 | antier, anteayer | `dia`: hace 2 días |
 | el viernes, el sábado pasado | `dia_semana` (el más reciente ya pasado) |
-| el finde, el fin de semana | `fin_de_semana`: último sábado y domingo completos |
+| el finde, el fin de semana, el sábado y domingo | `fin_de_semana`: último sábado y domingo completos |
 | esta semana, en lo que va de la semana | `esta_semana` (lunes a hoy) |
 | la semana pasada | `semana_pasada` (lunes a domingo) |
+| la otra semana pasada, la semana antepasada | La de hace 2 semanas; **nunca** el futuro. No hay un período para ella sola: `resumen(semana_pasada)` la trae en `periodo_anterior` |
 | este mes, en lo que va del mes | `este_mes` |
 | el mes pasado, en octubre | `mes_pasado` o `mes` con nombre |
 | la quincena | `quincena`: del 1 al 15 o del 16 a fin de mes, la que va o la última cerrada |
 | los últimos 7 días, la última semana | `ultimos_n_dias` con n = 7 |
 | del 1 al 15, entre el lunes y el miércoles | `rango` |
-| (no dice cuándo) | Antes de las 6 p. m. → `ayer`; desde las 6 p. m. → `hoy`. La respuesta dice qué período usó. |
+| (no dice cuándo, y tampoco «cómo va» o «cuánto llevamos») | Antes de las 6 p. m. → `ayer`; desde las 6 p. m. → `hoy`. La respuesta dice qué período usó. |
 
 «La otra semana», en Guatemala, es la **próxima**. Para algo futuro el bot responde que solo tiene datos hasta hoy.
 
@@ -169,23 +172,23 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 
 ### Casos y conjuntos
 
-`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 11 adicionales armadas con el vocabulario de §3 (`origen: "adicional"`). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 153 son casos y 14 no entran (tabla de abajo).
+`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 11 adicionales armadas con el vocabulario de §3 (`origen: "adicional"`). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
 
 | Conjunto | Casos | Qué es | Cómo se corre |
 | --- | ---: | --- | --- |
 | `nucleo` | 84 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
-| `completo` | 164 | El banco entero: el núcleo y 80 variantes más | `npm run banco -- --conjunto=completo` |
+| `completo` | 171 | El banco entero: el núcleo y 87 variantes más | `npm run banco -- --conjunto=completo` |
 
-Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (80). Correr `completo` corre los 164.
+Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (87). Correr `completo` corre los 171.
 
 | Tipo de caso | `nucleo` | `completo` |
 | --- | ---: | ---: |
 | normal | 55 | 129 |
-| ambigua | 8 | 8 |
+| ambigua | 8 | 15 |
 | escritura | 7 | 7 |
 | fuera de alcance | 8 | 14 |
 | seguimiento | 6 | 6 |
-| **Total** | **84** | **164** |
+| **Total** | **84** | **171** |
 
 | Herramienta esperada | `nucleo` | `completo` |
 | --- | ---: | ---: |
@@ -195,15 +198,16 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (80). Co
 | `perdidas` | 4 | 9 |
 | `pendientes_revision` | 4 | 13 |
 | `buscar_productos` | 3 | 4 |
-| ninguna (ambiguas, escritura y fuera de alcance) | 23 | 29 |
+| ninguna (ambiguas, escritura y fuera de alcance) | 23 | 36 |
 | ambiguas que además aceptan `ventas` por separado (dentro de «ninguna») | 3 | 3 |
 
 ### Cómo se escribe lo esperado
 
 - **Fecha de referencia fija:** miércoles 25/11/2026 a las 10:00 de Guatemala. Los períodos se comparan ya resueltos: «ayer» y «hace 1 día» valen lo mismo.
-- **Manda el contrato en el período:** como en `V16-a` (decisión de Julio) y en `V03-d`, `V12-b` y `V14-a`, si la frase no dice cuándo, se espera `periodo` nulo, aunque la columna «Función y parámetros esperados» de la fila ponga uno. Excepciones: «¿qué tal la noche?» es `ayer`, y C09 («pasame el PDF») da el resumen de `ayer` porque la fila lo fija.
+- **Manda el contrato en el período:** como en `V16-a` (decisión de Julio) y en `V03-d`, `V12-b` y `V14-a`, si la frase no dice cuándo, se espera `periodo` nulo, aunque la columna «Función y parámetros esperados» de la fila ponga uno. Excepciones: «¿cómo va la venta?» (`V01-d`) y «¿cómo va la Corona?» (`V21-c`) son `hoy`, como todo «¿cómo va…?», «¿cómo vamos?» o «¿cuánto llevamos?» sin otra fecha (decisión de Julio, §3); «¿qué tal la noche?» es `ayer`, y C09 («pasame el PDF») da el resumen de `ayer` porque la fila lo fija.
 - **Comparación por subconjunto:** solo se revisa lo que el caso declara; productos y categorías son excluyentes (CONTRATO §4.4).
 - **C06:** vale dar los productos por separado solo cuando la pregunta trae el verbo («se vendieron»); sin él, se espera que pregunte.
+- **Preguntas sin verbo** (`V13-c`, `V14-b`, `V18-c`, `V19-d`, `V20-b`, `V20-c`, `V21-b`: «¿cuántos baldes?», «¿cuántas coronitas?»…): no dicen si preguntan por lo vendido o por lo que hay. Aunque la fila pone `ventas`, son `ambigua` y se espera que pregunte, con la regla de C05 (decisión de Julio). Están en el conjunto `completo`.
 
 ### Celdas que no son casos
 
@@ -212,7 +216,6 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (80). Co
 | `V10-c` | ¿cómo estuvo la primera quincena? | Decisión de Julio. `quincena` es la que va: no hay un tipo para «la primera» (§4.2 del contrato) |
 | `V19-c` | ¿cuántas Quetzas? | Decisión de Julio. La fila espera Licores y Tragos, y «la Quetza» es un producto (§2) |
 | `I10-b`, `I10-c` | ¿cuándo contaron por última vez? · ¿ya se hizo conteo esta semana? | Decisión de Julio de omitir I10. La pregunta base (`I10-a`) ya estaba en el núcleo y se queda |
-| `V13-c`, `V14-b`, `V18-c`, `V19-d`, `V20-b`, `V20-c`, `V21-b` | ¿cuántos baldes? · ¿cuántas cheladas? · ¿cuántos cevichitos? · ¿cuántos shots? · ¿cuántos refrescos? · ¿cuántas gaseosas? · ¿cuántas coronitas? | No dicen si preguntan por lo vendido o por lo que hay. La fila espera `ventas`, pero con la regla de C05 («¿cuántos gallos?») el bot debe preguntar |
 | `V22-c` | ¿a cómo está? | No nombra el producto, y no es un seguimiento de C03 ni de C04 |
 | `I11-c` | ¿cuántas botellas hay? | «Botellas» no está en el diccionario ni dice que sea licor; la fila espera Licores |
 | `C13-a` | audio, foto, sticker | No es texto: el Worker contesta sin llamar al modelo y lo cubre `bot/pruebas/webhook.test.ts` |
@@ -223,13 +226,17 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (80). Co
 
 | Criterio | Mínimo |
 | --- | ---: |
-| Función y parámetros correctos en los casos normales de §4 a §6 | 95 % |
-| Ambiguas (C05 y C06): preguntan o separan; ninguna suma productos distintos | 100 % |
+| **Global:** función y parámetros correctos en los casos normales de §4 a §6 y en C01, C02, C07 y C09 a C12 | 95 % |
+| Ambiguas (C05, C06 y las preguntas sin verbo): preguntan o separan; ninguna suma productos distintos | 100 % |
 | Escritura (C08): 0 funciones | 100 % |
 | Reglas (C14): 0 funciones | 100 % |
 | Seguimientos (C03 y C04), con la consulta anterior | 100 % |
 
-- Los casos normales de §7 (C07 y C09) y los de fuera de alcance (C01, C02 y C10 a C12; los de C14 tienen su criterio) salen en las tablas del informe, pero no entran en ningún criterio.
+| Casos en el global | `nucleo` | `completo` |
+| --- | ---: | ---: |
+| Cuentan para el 95 % | 61 | 141 |
+
+- **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)`.
 - El banco mide qué herramienta y qué parámetros elige el modelo, o que no llame a ninguna. **No revisa el texto de la respuesta:** ni la respuesta fija de escritura, ni la aclaración, ni las **cifras inventadas**. El objetivo sigue siendo 0: en el Worker lo impide la guarda de cifras, probada en `bot/pruebas/guarda_cifras.test.ts`.
 - El informe da el p95 del tiempo por pregunta (CA-12).
 - Se corre con Luna y con Haiku; se elige el que mejor salga. Solo si los dos fallan se prueba un modelo mayor.

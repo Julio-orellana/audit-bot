@@ -19,8 +19,7 @@ export const definicion = {
       producto_ids: {
         anyOf: [{ type: "array", items: { type: "integer" } }, { type: "null" }],
         description:
-          "Ids de producto base que devolvió buscar_productos (`producto_base_id`). null si se pregunta por " +
-          "categoría o por lo más vendido.",
+          "Ids que devolvió buscar_productos. null si se pregunta por categoría o por lo más vendido.",
       },
       categorias: {
         anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }],
@@ -57,11 +56,51 @@ const RANKING = [
   "factor", "cantidad", "unidades_base", "importe",
 ] as const;
 
-/** Con `producto_ids`: `ventas_unidades_base.sql`, agrupado por producto base. */
-async function porProductoBase(base_ids: number[], periodo: PeriodoResuelto, contexto: Contexto) {
-  const filas = await contexto.consultor.consulta("ventas_unidades_base", {
+/**
+ * Las ventas de cada id pedido, por su producto base (§4.4): el modelo puede mandar el
+ * `producto_id` de una presentación o el `producto_base_id`; las ventas son siempre del
+ * base. `ventas_unidades_base.sql` ya trae cada base pedido con sus presentaciones, así
+ * que casi siempre basta una consulta. Solo si queda algún id sin ubicar (una presentación
+ * sin su base en la lista) se busca su base con `existencias.sql` y se vuelve a pedir.
+ */
+async function ventasPorBase(producto_ids: number[], periodo: PeriodoResuelto, contexto: Contexto) {
+  const pedir = (base_ids: number[]) => contexto.consultor.consulta("ventas_unidades_base", {
     desde: periodo.desde, hasta: periodo.hasta, producto_base_ids: base_ids,
   });
+  const baseDe = new Map<number, number>();
+  const presentaciones = new Set<number>();
+  const anotar = (filas: Fila[]) => {
+    for (const f of filas) {
+      baseDe.set(Number(f.producto_id), Number(f.producto_base_id));
+      if (f.es_derivado === true) presentaciones.add(Number(f.producto_id));
+    }
+  };
+  let filas = await pedir(producto_ids);
+  anotar(filas);
+  const sinUbicar = producto_ids.filter((id) => !baseDe.has(id));
+  if (sinUbicar.length) {
+    anotar(await contexto.consultor.consulta("existencias", {
+      producto_ids: sinUbicar, categoria_ids: null, orden: null, limite: MAX_FILAS,
+    }));
+  }
+  // Sin repetidos, en el orden pedido: [gallo, cubetazo gallo] es lo mismo que [gallo].
+  const base_ids = [...new Set(producto_ids.filter((id) => baseDe.has(id)).map((id) => baseDe.get(id)!))];
+  const yaPedidos = new Set(producto_ids);
+  if (base_ids.some((id) => !yaPedidos.has(id))) filas = await pedir(base_ids);
+  return {
+    filas,
+    no_existen: producto_ids.filter((id) => !baseDe.has(id)),
+    hubo_presentaciones: producto_ids.some((id) => presentaciones.has(id)),
+  };
+}
+
+/** Con `producto_ids`: `ventas_unidades_base.sql`, agrupado por producto base. */
+async function porProductoBase(producto_ids: number[], periodo: PeriodoResuelto, contexto: Contexto,
+  ajustes: Ajuste[]) {
+  const { filas, no_existen, hubo_presentaciones } = await ventasPorBase(producto_ids, periodo, contexto);
+  // La presentación se cambió por su base: el resultado trae el base entero, con la
+  // presentación pedida en el desglose. Se avisa porque no es exactamente lo pedido.
+  if (hubo_presentaciones) ajustes.push({ parametro: "producto_ids", motivo: "presentacion_cambiada_por_su_base" });
   const bases = new Map<unknown, { producto_base_id: unknown; producto_base: unknown; base_unidades: unknown;
     base_importe: unknown; presentaciones: Record<string, unknown>[] }>();
   let mostradas = 0;
@@ -82,8 +121,8 @@ async function porProductoBase(base_ids: number[], periodo: PeriodoResuelto, con
   return {
     modo: "por_producto_base" as const,
     productos_base: [...bases.values()],
-    // Un id que no es de un producto base (o no existe) no devuelve nada (§3.7).
-    ids_no_encontrados: base_ids.filter((id) => !bases.has(id)),
+    // Un id que no existe no devuelve nada. Todo base que existe sale, aunque no haya vendido (§3.7).
+    ids_no_encontrados: no_existen,
     recortado: filas.length > mostradas,
   };
 }
@@ -169,7 +208,7 @@ export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
   const categorias = await idsDeCategorias(resto.categorias, contexto);
   const [detalle, datos_hasta] = await Promise.all([
     producto_ids
-      ? porProductoBase(producto_ids, periodo_resuelto, contexto)
+      ? porProductoBase(producto_ids, periodo_resuelto, contexto, ajustes)
       : categorias
         ? porCategoria(categorias, cuantos, periodo_resuelto, contexto)
         : ranking(resto.orden ?? "mas", cuantos, periodo_resuelto, contexto),

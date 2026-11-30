@@ -329,6 +329,97 @@ describe("validación del servidor (§4.4)", () => {
   });
 });
 
+// ------------------------------------------------------------------ cualquier id de buscar_productos (§4.4)
+
+describe("ventas acepta el id de una presentación o el de su producto base", () => {
+  // 1 Gallo (base) · 3 Cubetazo gallo (presentación activa de 1) · 4 Michelada gallo
+  // (presentación inactiva y sin ventas: ventas_unidades_base.sql no la trae) · 2 Gallo lata.
+  const CATALOGO = [
+    { producto_id: 1, producto_base_id: 1, es_derivado: false, activo: true },
+    { producto_id: 2, producto_base_id: 2, es_derivado: false, activo: true },
+    { producto_id: 3, producto_base_id: 1, es_derivado: true, activo: true },
+    { producto_id: 4, producto_base_id: 1, es_derivado: true, activo: false },
+  ];
+  /** Una base falsa que responde como las dos consultas: solo con los ids que se le piden. */
+  const ventas = async (producto_ids: number[], extra: Record<string, unknown> = {}) => {
+    const llamadas: { nombre: NombreConsulta; valores: Valores | undefined }[] = [];
+    const { contexto } = baseFalsa();
+    const corte = contexto.consultor;
+    contexto.consultor = {
+      async consulta<F extends Fila>(nombre: NombreConsulta, valores?: Valores) {
+        llamadas.push({ nombre, valores });
+        if (nombre === "ventas_unidades_base") {
+          const bases = valores?.producto_base_ids as number[];
+          // Como §3.7: el id de una presentación no trae nada; un base trae sus presentaciones activas.
+          return CATALOGO.filter((f) => bases.includes(f.producto_base_id) && (!f.es_derivado || f.activo))
+            .map((f) => ({ ...f, base_unidades: 10, base_importe: "100.00" })) as unknown as F[];
+        }
+        if (nombre === "existencias") {
+          const ids = valores?.producto_ids as number[];
+          return CATALOGO.filter((f) => ids.includes(f.producto_id)) as unknown as F[];
+        }
+        return corte.consulta<F>(nombre, valores);
+      },
+    };
+    const resultado = await ejecutarHerramienta("ventas", { ...VENTAS, producto_ids, ...extra }, contexto) as Record<string, unknown>;
+    const de = (consulta: NombreConsulta) => llamadas.filter((l) => l.nombre === consulta).map((l) => l.valores);
+    return { resultado, de };
+  };
+  const bases = (resultado: Record<string, unknown>) =>
+    (resultado.productos_base as { producto_base_id: number }[]).map((b) => b.producto_base_id);
+
+  test("el id de un base: una sola consulta y sin ajustes", async () => {
+    const { resultado, de } = await ventas([1]);
+    expect(de("ventas_unidades_base")).toEqual([{ desde: "2026-11-18", hasta: "2026-11-18", producto_base_ids: [1] }]);
+    expect(de("existencias")).toEqual([]);
+    expect(bases(resultado)).toEqual([1]);
+    expect(resultado).not.toHaveProperty("ajustes");
+    expect(resultado.ids_no_encontrados).toEqual([]);
+  });
+
+  test("el base con sus presentaciones: una sola consulta, un solo base y el aviso", async () => {
+    const { resultado, de } = await ventas([3, 1, 4, 3]);
+    // 4 no sale en ventas_unidades_base (inactiva sin ventas): se ubica con existencias, y su base ya estaba.
+    expect(de("ventas_unidades_base")).toHaveLength(1);
+    expect(de("existencias")).toEqual([{ producto_ids: [4], categoria_ids: null, orden: null, limite: 20 }]);
+    expect(bases(resultado)).toEqual([1]);
+    expect(resultado.ajustes).toEqual([{ parametro: "producto_ids", motivo: "presentacion_cambiada_por_su_base" }]);
+  });
+
+  test("solo una presentación: se busca su base y se piden las ventas del base", async () => {
+    const { resultado, de } = await ventas([3]);
+    expect(de("ventas_unidades_base").map((v) => v?.producto_base_ids)).toEqual([[3], [1]]);
+    expect(bases(resultado)).toEqual([1]);
+    expect(resultado.ajustes).toEqual([{ parametro: "producto_ids", motivo: "presentacion_cambiada_por_su_base" }]);
+    expect(resultado.ids_no_encontrados).toEqual([]);
+  });
+
+  test("una presentación y otro base: los dos bases, en el orden pedido", async () => {
+    const { resultado, de } = await ventas([3, 2]);
+    expect(de("ventas_unidades_base").at(-1)?.producto_base_ids).toEqual([1, 2]);
+    expect(new Set(bases(resultado))).toEqual(new Set([1, 2]));
+  });
+
+  test("un id que no existe se avisa y no cambia nada más", async () => {
+    const conUno = await ventas([1, 999]);
+    expect(conUno.de("ventas_unidades_base")).toHaveLength(1);
+    expect(conUno.resultado.ids_no_encontrados).toEqual([999]);
+    expect(conUno.resultado).not.toHaveProperty("ajustes");
+    const ninguno = await ventas([999]);
+    expect(ninguno.de("ventas_unidades_base")).toHaveLength(1);
+    expect(ninguno.resultado).toMatchObject({ productos_base: [], ids_no_encontrados: [999], recortado: false });
+  });
+
+  test("los demás ajustes y el de producto_ids salen juntos", async () => {
+    const { resultado } = await ventas([3], { orden: "mas", periodo: periodo("ayer", { n: 4 }) });
+    expect(resultado.ajustes).toEqual([
+      { parametro: "orden", motivo: "no_aplica_con_producto_ids" },
+      { parametro: "periodo.n", motivo: "no_aplica_al_tipo_de_periodo" },
+      { parametro: "producto_ids", motivo: "presentacion_cambiada_por_su_base" },
+    ]);
+  });
+});
+
 // ------------------------------------------------------------------ lo que no aplica se ignora
 
 describe("un parámetro que no aplica se ignora y se informa en `ajustes`", () => {
@@ -374,6 +465,7 @@ describe("un parámetro que no aplica se ignora y se informa en `ajustes`", () =
   test("ventas con producto_ids: ignora categorias, orden y limite sin validarlos", async () => {
     const { resultado, llamadas, valores } = await ejecutar(
       "ventas", { ...VENTAS, producto_ids: [1], categorias: ["no existe"], orden: "menos", limite: 999 },
+      { ventas_unidades_base: [{ producto_id: 1, producto_base_id: 1, es_derivado: false }] },
     );
     expect(resultado.modo).toBe("por_producto_base");
     expect(resultado.ajustes).toEqual([

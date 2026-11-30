@@ -345,7 +345,7 @@ Una fila por **cada día calendario** del rango, en orden de `fecha`.
 | Parámetro | Tipo | Regla |
 | --- | --- | --- |
 | `:desde`, `:hasta` | `date` | |
-| `:producto_base_ids` | `bigint[]` | Ids de productos **base** (el `producto_base_id` que da `buscar_productos`). El id de un derivado no devuelve nada. |
+| `:producto_base_ids` | `bigint[]` | Ids de productos **base**. El id de un derivado no devuelve nada: la herramienta `ventas` lleva cada id a su base (§4.4). |
 
 Por cada base pedido que exista: una fila por **presentación** (el propio base y cada derivado activo o con ventas en el rango), aunque su cantidad sea 0. Orden: `producto_base`, `es_derivado`, `producto`.
 
@@ -691,7 +691,7 @@ En `ventas`, `perdidas` y `resumen`, `"periodo": { … §4.2 … }` significa el
     "properties": {
       "producto_ids": {
         "anyOf": [{ "type": "array", "items": { "type": "integer" } }, { "type": "null" }],
-        "description": "Ids de producto base que devolvió buscar_productos (`producto_base_id`). null si se pregunta por categoría o por lo más vendido."
+        "description": "Ids que devolvió buscar_productos. null si se pregunta por categoría o por lo más vendido."
       },
       "categorias": {
         "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }],
@@ -772,13 +772,18 @@ En `ventas`, `perdidas` y `resumen`, `"periodo": { … §4.2 … }` significa el
 | `buscar_productos` | — | `buscar_productos.sql`; sin coincidencia directa, además una por cada búsqueda de sinónimo (§4.6) | `texto` normalizado (§1.3), de 2 a 60 caracteres; se busca sin la «s» final |
 | `existencias` | `producto_ids` y/o `categorias` | `categorias.sql` → `existencias.sql` | Como máximo 20 ids y 10 categorías; una categoría que no existe devuelve error con los nombres válidos |
 | `existencias` | con `orden` | `existencias.sql` | `limite` de 1 a 20 (por defecto 10) |
-| `ventas` | con `producto_ids` | `ventas_unidades_base.sql` | Como máximo 20 ids; no se combinan con `categorias`: si llegan las dos, ganan los productos (§4.5) |
+| `ventas` | con `producto_ids` | `ventas_unidades_base.sql`; si queda un id sin ubicar, además `existencias.sql` y otra vez `ventas_unidades_base.sql` | Como máximo 20 ids; no se combinan con `categorias`: si llegan las dos, ganan los productos (§4.5). Cada id pasa a su producto base, sin repetidos (ver abajo) |
 | `ventas` | con `categorias` | `categorias.sql` → `ventas_por_categoria.sql` | Como máximo 10 categorías; `limite` 20 |
 | `ventas` | sin ninguno | `ventas_por_producto.sql` | `orden` por defecto `mas`; `limite` de 1 a 20 (por defecto 5) |
 | `perdidas` | — | `perdidas.sql` | Detalle de hasta 10 filas |
 | `resumen` | — | `resumen_comparado.sql` | El período anterior equivalente lo calcula `fechas.ts` |
 | `pendientes_revision` | — | `para_revisar.sql` con `:desde` = hoy − 6 y `:hasta` = hoy | — |
 | todas | — | `corte.sql` (para `datos_hasta`) | — |
+
+**Cualquier id de `buscar_productos` (pedido por Julio, 29/11/2026).** El modelo no tiene que distinguir `producto_id` de `producto_base_id`:
+
+- `ventas` lleva cada id a su producto base y responde por esos bases, sin repetidos, en el orden pedido: `[gallo, cubetazo gallo]` es lo mismo que `[gallo]`, y `[cubetazo gallo]` da las ventas de Gallo con el cubetazo en el desglose. Primero pide `ventas_unidades_base.sql` con los ids tal como llegaron: cada base trae sus presentaciones (§3.7), y con eso se ubica casi siempre cada id. Solo si queda alguno sin ubicar (una presentación sin su base en la lista, o una inactiva sin ventas) se lee su `producto_base_id` en `existencias.sql` y se vuelve a pedir `ventas_unidades_base.sql` con los bases. Si algún id era de una presentación, `ajustes` lleva `presentacion_cambiada_por_su_base` (§4.5). `ids_no_encontrados` son los ids que no existen.
+- `existencias` acepta los dos sin cambiar nada (§3.11): el id de un base trae sus existencias; el de una presentación, `existencias_base` y el último conteo de su base, y `alcanza_para`.
 
 Para todo `periodo`: `n` de 1 a 366; rangos al revés, futuros o de más de 366 días se rechazan (003 §4).
 
@@ -797,6 +802,7 @@ Un parámetro que no aplica a la llamada **no da error**: se ignora, la herramie
 | `no_aplica_sin_orden` | `existencias` | `limite` | `orden` es `null`; se devuelven hasta 20 filas |
 | `no_aplica_al_tipo_de_periodo` | `ventas`, `perdidas`, `resumen` | `periodo.<campo>`: `periodo.n`, `periodo.dia_semana`, `periodo.mes`, `periodo.anio`, `periodo.desde` o `periodo.hasta` | El campo no es `null` y el `tipo` no lo usa. No cambia las fechas |
 | `parametro_desconocido` | las seis | El nombre que llegó, o `(otro)` | La herramienta no tiene un parámetro con ese nombre |
+| `presentacion_cambiada_por_su_base` | `ventas` | `producto_ids` | Algún id era de una presentación y se cambió por su producto base (§4.4). No se ignora nada: el resultado es del base, con la presentación en el desglose |
 
 Campos de `periodo` que usa cada `tipo`: `hace_n_dias` y `ultimos_n_dias`, `n`; `dia_semana`, `dia_semana`; `mes`, `mes` y `anio`; `dia`, `desde`; `rango`, `desde` y `hasta`. Los demás tipos no usan ninguno.
 
@@ -871,3 +877,4 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 | 11 | Consulta nueva `registros_tardios.sql` (§3.15) | 002 §3.7: el 25/11 se registraron 5 ventas del 24/11 (Q363) después del reporte de ese día. No cambia ninguna función |
 | 12 | Respuestas de las herramientas (29/11/2026): campo `ajustes` (§4.5), y coincidencia directa y campo `sinonimos` en `buscar_productos` (§4.6). En `ventas`, productos ganan sobre categorías. Aprobado por Julio, con los dos efectos de los sinónimos | Un parámetro que no aplica no gasta una de las 3 rondas del modelo, y el habla del bar («chelas») llega a su producto o categoría diciendo qué se tradujo. No cambia ningún esquema de §4.3, ninguna función ni ninguna consulta |
 | 13 | `buscar_productos`: con al menos una coincidencia directa devuelve **solo** las directas (§4.6, 29/11/2026). Aprobado por Julio. Antes devolvía todas las filas de la consulta | Evita el ruido de letras a media palabra («ron» en «corona»), que el modelo podía sumar o listar como si fuera lo pedido. No cambia ningún esquema de §4.3, ninguna función ni ninguna consulta |
+| 14 | `ventas` acepta en `producto_ids` cualquier id de `buscar_productos` y lo pasa a su producto base; motivo `presentacion_cambiada_por_su_base` en `ajustes` (§4.4, §4.5; 29/11/2026). Cambia la descripción de `producto_ids` en `ventas` (§4.3) | En el banco, el modelo barato confundía `producto_base_id` (ventas) con `producto_id` (existencias). Quitar la distinción en el servidor sale más barato que subir de modelo. No cambia ninguna función ni ninguna consulta |

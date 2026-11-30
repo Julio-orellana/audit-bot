@@ -5,7 +5,8 @@ import catalogoJson from "../banco/catalogo.json";
 import contrato from "../../db/consultas/CONTRATO.md?raw";
 import bancoMd from "../../spec/features/003-bot-preguntas/banco-preguntas.md?raw";
 import {
-  completarPeriodo, construirCatalogo, HERRAMIENTAS, llamadaEsperada, resolverContrato, TIPOS_CASO,
+  buscarEnCatalogo, completarPeriodo, construirCatalogo, filtrarConjunto, HERRAMIENTAS, llamadaEsperada,
+  resolverContrato, TIPOS_CASO,
   type Banco, type Caso, type CatalogoJson, type LlamadaEsperada,
 } from "../banco/ejecutar";
 import { TIPOS_PERIODO } from "../src/herramientas/periodo";
@@ -13,6 +14,31 @@ import { normalizar } from "../src/normalizar";
 import { validarEsquema } from "./validar_esquema";
 
 const banco = preguntas as unknown as Banco;
+const nucleo = filtrarConjunto(banco, "nucleo");
+
+/**
+ * Las celdas de §4 a §7 que no entran como caso. §8 de banco-preguntas.md dice por qué;
+ * agregar o quitar una obliga a cambiar los dos sitios.
+ */
+const SIN_CASO = [
+  "V10-c", "V19-c", "I10-b", "I10-c", // decisiones de Julio
+  "V13-c", "V14-b", "V18-c", "V19-d", "V20-b", "V20-c", "V21-b", // sin verbo
+  "V22-c", "I11-c", // les falta de qué se habla
+  "C13-a", // no es texto
+];
+
+/** Cada celda de las tablas §4 a §7 con el id que le toca: la base es «a»; las variantes, b, c… */
+function variantesDelMd(): { id: string; texto: string }[] {
+  const tablas = bancoMd.slice(bancoMd.indexOf("## 4. Banco"), bancoMd.indexOf("## 8."));
+  return [...tablas.matchAll(/^\| ([VIPC]\d\d) \|(.*)\|$/gm)].flatMap(([, fila, resto]) => {
+    const columnas = resto!.split("|").map(c => c.trim());
+    // En §7 no hay columna de pregunta base: la primera es la situación y la segunda, los ejemplos.
+    const textos = fila!.startsWith("C")
+      ? columnas[1]!.split(" · ").map(t => t.replace(/^\(.*?\) *| *\(.*?\)$/g, ""))
+      : [columnas[0]!, ...columnas[1]!.split(" · ")];
+    return textos.map((texto, i) => ({ id: `${fila}-${String.fromCharCode(97 + i)}`, texto }));
+  });
+}
 const catalogo = construirCatalogo(catalogoJson as CatalogoJson);
 
 /** Todas las llamadas esperadas del banco (incluidas las alternativas de las ambiguas). */
@@ -136,11 +162,81 @@ describe("preguntas.json", () => {
   });
 });
 
-describe("cobertura del banco núcleo (T17, CA-4, CA-6, CA-15)", () => {
-  test("tiene al menos 30 preguntas, unas 80", () => {
-    expect(banco.casos.length).toBeGreaterThanOrEqual(30);
-    expect(banco.casos.length).toBeGreaterThanOrEqual(75);
-    expect(banco.casos.length).toBeLessThanOrEqual(90);
+describe("banco completo: las tablas de §4 a §7", () => {
+  const variantes = variantesDelMd();
+
+  test("cada variante tiene su caso, con su id y su texto, salvo las anotadas en §8", () => {
+    expect(variantes).toHaveLength(167);
+    const casos = new Map(banco.casos.map(c => [c.id, c]));
+    for (const { id, texto } of variantes) {
+      if (SIN_CASO.includes(id)) {
+        expect(banco.casos.some(c => c.texto === texto), `${id} está en la lista de las que no entran`).toBe(false);
+        continue;
+      }
+      expect(casos.get(id), `${id}: ${texto}`).toMatchObject({ texto, origen: "banco" });
+    }
+  });
+
+  test("no hay casos de origen «banco» que no salgan de una celda", () => {
+    const ids = new Set(variantes.map(v => v.id));
+    expect(banco.casos.filter(c => c.origen === "banco" && !ids.has(c.id)).map(c => c.id)).toEqual([]);
+  });
+
+  test("§8 nombra cada variante que no entra", () => {
+    const seccion = bancoMd.slice(bancoMd.indexOf("## 8."), bancoMd.indexOf("## 9."));
+    for (const id of SIN_CASO) expect(seccion, id).toContain(`\`${id}\``);
+  });
+
+  test("§8 dice cuántos casos hay en cada conjunto", () => {
+    const seccion = bancoMd.slice(bancoMd.indexOf("## 8."), bancoMd.indexOf("## 9."));
+    expect(seccion).toContain(`| \`nucleo\` | ${nucleo.casos.length} |`);
+    expect(seccion).toContain(`| \`completo\` | ${banco.casos.length} |`);
+  });
+
+  test("las tablas de §8 por tipo y por herramienta cuadran con preguntas.json", () => {
+    const seccion = bancoMd.slice(bancoMd.indexOf("## 8."), bancoMd.indexOf("## 9."));
+    const fila = (nombre: string, cuenta: (c: Caso) => boolean) =>
+      expect(seccion).toContain(`| ${nombre} | ${nucleo.casos.filter(cuenta).length} | ${banco.casos.filter(cuenta).length} |`);
+    for (const tipo of TIPOS_CASO) fila(tipo.replaceAll("_", " "), c => c.tipo === tipo);
+    const sinHerramienta = (c: Caso) => c.tipo !== "normal" && c.tipo !== "seguimiento";
+    for (const herramienta of HERRAMIENTAS) {
+      fila(`\`${herramienta}\``, c => (c.tipo === "normal" || c.tipo === "seguimiento") && c.esperado.herramienta === herramienta);
+    }
+    fila("ninguna (ambiguas, escritura y fuera de alcance)", sinHerramienta);
+    fila("ambiguas que además aceptan `ventas` por separado (dentro de «ninguna»)",
+      c => c.tipo === "ambigua" && c.esperado.comportamiento === "aclarar_o_separar");
+  });
+
+  test("hay 84 casos de núcleo y 164 en el completo, que incluye al núcleo", () => {
+    expect(nucleo.casos).toHaveLength(84);
+    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(164);
+    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(80);
+    expect(filtrarConjunto(banco, "completo").referencia).toBe(nucleo.referencia);
+  });
+
+  test("lo que el modelo falso busca encuentra los productos esperados", () => {
+    // El modelo falso no mira los resultados: sin esto, el 100 % no diría nada de la búsqueda.
+    for (const caso of banco.casos) {
+      for (const esperada of llamadas(caso)) {
+        if (!esperada.productos) continue;
+        const filas = buscarEnCatalogo(catalogo, esperada.busqueda!).productos;
+        // `ventas` pide productos base; `existencias`, el producto que salió en la búsqueda.
+        const campo = esperada.herramienta === "ventas" ? "producto_base_id" : "producto_id";
+        const ids = new Set(filas.map(f => f[campo]));
+        for (const clave of esperada.productos) {
+          expect(ids.has(catalogo.porClave.get(clave)!.id), `${caso.id}: «${esperada.busqueda}» no trae ${clave}`).toBe(true);
+        }
+      }
+    }
+  });
+});
+
+describe.each([["nucleo", nucleo], ["completo", banco]] as const)("cobertura del conjunto %s (CA-4, CA-6, CA-15)", (_nombre, banco) => {
+  test("los seguimientos apuntan a un caso del mismo conjunto", () => {
+    const ids = new Set(banco.casos.map(c => c.id));
+    for (const caso of banco.casos) {
+      if (caso.tipo === "seguimiento") expect(ids.has(caso.anterior), caso.id).toBe(true);
+    }
   });
 
   test("cubre los cinco tipos de caso", () => {

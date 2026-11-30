@@ -98,8 +98,9 @@ Para cambiar de modelo se editan `MODELO_ID` y los dos precios del entorno, y se
 ## Banco de preguntas
 
 ```bash
-npm run banco                       # modelo falso que contesta lo esperado: debe dar 84/84
-npm run banco -- --modelo=errado    # modelo falso que se equivoca: termina con código 1
+npm run banco                          # modelo falso que contesta lo esperado, conjunto núcleo: 84/84
+npm run banco -- --conjunto=completo   # el banco entero: 164/164
+npm run banco -- --modelo=errado       # modelo falso que se equivoca: termina con código 1
 ```
 
 Con el modelo real (003-T18). Gasta dinero del proveedor y nunca corre en la CI:
@@ -113,10 +114,11 @@ npm run banco -- --modelo=real --modelo-id=gpt-6.1-terra --precio-entrada=1 --pr
 
 | Opción | Para qué |
 | --- | --- |
+| `--conjunto=nucleo\|completo` | Qué casos correr (`banco-preguntas.md` §8). Por defecto, `nucleo`. Vale también con los modelos falsos |
 | `--modelo-id=<id>` | Qué modelo medir. Por defecto, el `MODELO_ID` de desarrollo |
 | `--proveedor=openai\|anthropic` | Por defecto, el `MODELO_PROVEEDOR` de desarrollo. Con `anthropic` la clave es `ANTHROPIC_API_KEY` |
 | `--precio-entrada`, `--precio-salida` | USD por millón de tokens, para el costo. Si el modelo es el de algún entorno de `wrangler.toml`, se toman de ahí |
-| `--salida=<ruta>` | Dónde escribir el informe. Por defecto, `banco/resultados-<modelo>.md` |
+| `--salida=<ruta>` | Dónde escribir el informe. Por defecto, `banco/resultados-<modelo>.md` (con `completo`, `resultados-<modelo>-completo.md`) |
 | `--en-seco` | Sin clave ni red: comprueba que todo carga y arma la primera petición |
 
 El informe dice el modelo usado, los aciertos por criterio de `banco-preguntas.md` §8, el tiempo p95, los tokens y el costo por pregunta. Usa el catálogo sintético de `banco/catalogo.json`: no lleva datos del negocio. Mide qué herramienta y qué parámetros elige el modelo; la redacción y la guarda de cifras (CA-5) se prueban aparte.

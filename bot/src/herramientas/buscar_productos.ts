@@ -1,5 +1,5 @@
 import { normalizar } from "../normalizar";
-import { esCoincidenciaDirecta, intercalar, sinonimosPara, textoDeBusqueda } from "./busqueda";
+import { intercalar, sinonimosPara, soloDirectas, textoDeBusqueda } from "./busqueda";
 import { columnas, ErrorHerramienta, type Contexto, type Definicion } from "./comun";
 
 export const definicion = {
@@ -40,19 +40,21 @@ export function textoBuscado(texto: string): string {
 }
 
 /**
- * Busca por nombre. Solo si no hay ninguna coincidencia directa aplica los sinónimos del
- * habla del bar, y dice cuáles usó en `sinonimos`; los productos son entonces los de esas
- * búsquedas. Si ningún sinónimo aplica, quedan las filas que haya dado la base.
+ * Busca por nombre (§4.6). Si alguna fila de la base es coincidencia directa, devuelve
+ * solo las directas. Si ninguna lo es, aplica los sinónimos del habla del bar y dice cuáles
+ * usó en `sinonimos`; los productos son entonces los de esas búsquedas. Si ningún sinónimo
+ * aplica, quedan las filas que haya dado la base.
  */
 export async function ejecutar({ texto }: Argumentos, contexto: Contexto) {
   const buscado = textoBuscado(texto);
   const buscar = (valor: string) => contexto.consultor.consulta("buscar_productos", { texto: valor });
   const [encontradas, datos_hasta] = await Promise.all([buscar(buscado), contexto.datosHasta()]);
-  const directa = encontradas.some((f) => esCoincidenciaDirecta(buscado, String(f.nombre)));
-  const sinonimos = directa ? [] : sinonimosPara(texto, buscado);
-  const filas = sinonimos.length
-    ? intercalar(await Promise.all(sinonimos.flatMap((s) => s.busquedas).map(buscar)), (f) => f.producto_id)
-    : encontradas;
+  const directas = soloDirectas(buscado, encontradas, (f) => String(f.nombre));
+  const sinonimos = directas.length ? [] : sinonimosPara(texto, buscado);
+  const filas = directas.length ? directas
+    : sinonimos.length
+      ? intercalar(await Promise.all(sinonimos.flatMap((s) => s.busquedas).map(buscar)), (f) => f.producto_id)
+      : encontradas;
   return {
     texto_buscado: buscado,
     productos: filas.map((f) => columnas(f, COLUMNAS)),

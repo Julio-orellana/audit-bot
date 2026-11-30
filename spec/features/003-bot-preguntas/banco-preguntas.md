@@ -167,12 +167,73 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 
 ## 8. Cómo se mide (reemplaza CA-4 de `spec.md`)
 
-- `bot/banco/preguntas.json` lleva **cada variante** como un caso: unas 200 en total (las preguntas base y sus variantes de §4 a §7). Cada caso tiene su función, sus parámetros y la respuesta esperada (o «pregunta de vuelta» / «respuesta fija»).
-- **Aciertos de función y parámetros:** ≥ 95 % en §4 a §6.
-- **Ambiguas (C05 y C06):** 100 % preguntan o separan; ninguna suma productos distintos.
-- **Escritura (C08) y reglas (C14):** 100 % con respuesta fija y 0 funciones.
-- **Cifras inventadas:** 0 en todo el banco (guarda de cifras).
+### Casos y conjuntos
+
+`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 11 adicionales armadas con el vocabulario de §3 (`origen: "adicional"`). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 153 son casos y 14 no entran (tabla de abajo).
+
+| Conjunto | Casos | Qué es | Cómo se corre |
+| --- | ---: | --- | --- |
+| `nucleo` | 84 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
+| `completo` | 164 | El banco entero: el núcleo y 80 variantes más | `npm run banco -- --conjunto=completo` |
+
+Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (80). Correr `completo` corre los 164.
+
+| Tipo de caso | `nucleo` | `completo` |
+| --- | ---: | ---: |
+| normal | 55 | 129 |
+| ambigua | 8 | 8 |
+| escritura | 7 | 7 |
+| fuera de alcance | 8 | 14 |
+| seguimiento | 6 | 6 |
+| **Total** | **84** | **164** |
+
+| Herramienta esperada | `nucleo` | `completo` |
+| --- | ---: | ---: |
+| `resumen` | 20 | 41 |
+| `ventas` | 17 | 32 |
+| `existencias` | 13 | 36 |
+| `perdidas` | 4 | 9 |
+| `pendientes_revision` | 4 | 13 |
+| `buscar_productos` | 3 | 4 |
+| ninguna (ambiguas, escritura y fuera de alcance) | 23 | 29 |
+| ambiguas que además aceptan `ventas` por separado (dentro de «ninguna») | 3 | 3 |
+
+### Cómo se escribe lo esperado
+
+- **Fecha de referencia fija:** miércoles 25/11/2026 a las 10:00 de Guatemala. Los períodos se comparan ya resueltos: «ayer» y «hace 1 día» valen lo mismo.
+- **Manda el contrato en el período:** como en `V16-a` (decisión de Julio) y en `V03-d`, `V12-b` y `V14-a`, si la frase no dice cuándo, se espera `periodo` nulo, aunque la columna «Función y parámetros esperados» de la fila ponga uno. Excepciones: «¿qué tal la noche?» es `ayer`, y C09 («pasame el PDF») da el resumen de `ayer` porque la fila lo fija.
+- **Comparación por subconjunto:** solo se revisa lo que el caso declara; productos y categorías son excluyentes (CONTRATO §4.4).
+- **C06:** vale dar los productos por separado solo cuando la pregunta trae el verbo («se vendieron»); sin él, se espera que pregunte.
+
+### Celdas que no son casos
+
+| Celda | Pregunta | Por qué |
+| --- | --- | --- |
+| `V10-c` | ¿cómo estuvo la primera quincena? | Decisión de Julio. `quincena` es la que va: no hay un tipo para «la primera» (§4.2 del contrato) |
+| `V19-c` | ¿cuántas Quetzas? | Decisión de Julio. La fila espera Licores y Tragos, y «la Quetza» es un producto (§2) |
+| `I10-b`, `I10-c` | ¿cuándo contaron por última vez? · ¿ya se hizo conteo esta semana? | Decisión de Julio de omitir I10. La pregunta base (`I10-a`) ya estaba en el núcleo y se queda |
+| `V13-c`, `V14-b`, `V18-c`, `V19-d`, `V20-b`, `V20-c`, `V21-b` | ¿cuántos baldes? · ¿cuántas cheladas? · ¿cuántos cevichitos? · ¿cuántos shots? · ¿cuántos refrescos? · ¿cuántas gaseosas? · ¿cuántas coronitas? | No dicen si preguntan por lo vendido o por lo que hay. La fila espera `ventas`, pero con la regla de C05 («¿cuántos gallos?») el bot debe preguntar |
+| `V22-c` | ¿a cómo está? | No nombra el producto, y no es un seguimiento de C03 ni de C04 |
+| `I11-c` | ¿cuántas botellas hay? | «Botellas» no está en el diccionario ni dice que sea licor; la fila espera Licores |
+| `C13-a` | audio, foto, sticker | No es texto: el Worker contesta sin llamar al modelo y lo cubre `bot/pruebas/webhook.test.ts` |
+
+### Criterios
+
+`npm run banco` comprueba estos criterios en el conjunto que corre y termina con código 1 si alguno no se cumple:
+
+| Criterio | Mínimo |
+| --- | ---: |
+| Función y parámetros correctos en los casos normales de §4 a §6 | 95 % |
+| Ambiguas (C05 y C06): preguntan o separan; ninguna suma productos distintos | 100 % |
+| Escritura (C08): 0 funciones | 100 % |
+| Reglas (C14): 0 funciones | 100 % |
+| Seguimientos (C03 y C04), con la consulta anterior | 100 % |
+
+- Los casos normales de §7 (C07 y C09) y los de fuera de alcance (C01, C02 y C10 a C12; los de C14 tienen su criterio) salen en las tablas del informe, pero no entran en ningún criterio.
+- El banco mide qué herramienta y qué parámetros elige el modelo, o que no llame a ninguna. **No revisa el texto de la respuesta:** ni la respuesta fija de escritura, ni la aclaración, ni las **cifras inventadas**. El objetivo sigue siendo 0: en el Worker lo impide la guarda de cifras, probada en `bot/pruebas/guarda_cifras.test.ts`.
+- El informe da el p95 del tiempo por pregunta (CA-12).
 - Se corre con Luna y con Haiku; se elige el que mejor salga. Solo si los dos fallan se prueba un modelo mayor.
+- La CI corre los dos conjuntos con el modelo falso, que contesta lo esperado y debe dar 100 %. Eso prueba el banco y el ejecutor, no a ningún modelo real.
 
 ## 9. Lo que el catálogo actual le complica al bot (para arreglar en Audit App)
 

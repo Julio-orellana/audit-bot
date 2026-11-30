@@ -1,8 +1,8 @@
 /**
- * Cómo `buscar_productos` usa el diccionario de sinónimos cuando no hay coincidencia
- * directa. Aquí no se consulta: la herramienta busca en la base y el banco en su
- * catálogo sintético, y los dos usan estas funciones. El banco la carga con Node: rutas
- * con `.ts`.
+ * Qué cuenta como coincidencia directa en `buscar_productos` y cómo usa el diccionario
+ * de sinónimos cuando no hay ninguna. Aquí no se consulta: la herramienta busca en la
+ * base y el banco en su catálogo sintético, y los dos usan estas funciones. El banco la
+ * carga con Node: rutas con `.ts`.
  */
 import { normalizar, sinPlural } from "../normalizar.ts";
 import { buscarProductoOCategoria } from "../sinonimos.ts";
@@ -25,6 +25,15 @@ export function textoDeBusqueda(texto: string): string {
 export function esCoincidenciaDirecta(buscado: string, nombre: string): boolean {
   const conInicios = ` ${normalizar(nombre)}`;
   return buscado.split(" ").every((palabra) => conInicios.includes(` ${palabra}`));
+}
+
+/**
+ * Las filas que son coincidencia directa, en el mismo orden. Si hay alguna, son lo único
+ * que devuelve `buscar_productos` (§4.6): lo que la base encontró a media palabra («ron»
+ * en «corona») es ruido. Si no hay ninguna, sale vacía.
+ */
+export function soloDirectas<T>(buscado: string, filas: readonly T[], nombre: (fila: T) => string): T[] {
+  return filas.filter((fila) => esCoincidenciaDirecta(buscado, nombre(fila)));
 }
 
 export interface SinonimoUsado {

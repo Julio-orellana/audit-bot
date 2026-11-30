@@ -6,7 +6,7 @@
 // con `catalogo.json`, que es sintético. El informe no lleva datos del negocio.
 
 import {
-  esCoincidenciaDirecta, intercalar, sinonimosPara, textoDeBusqueda, type SinonimoUsado,
+  intercalar, MAX_PRODUCTOS, sinonimosPara, soloDirectas, textoDeBusqueda, type SinonimoUsado,
 } from "../src/herramientas/busqueda.ts";
 import { ErrorHerramienta } from "../src/herramientas/errores.ts";
 import { resolver, type PeriodoModelo } from "../src/herramientas/periodo.ts";
@@ -85,9 +85,14 @@ export interface LlamadaEsperada {
   periodo_resuelto?: { desde: string; hasta: string };
 }
 
+/** `nucleo`: el banco del MVP. `completo`: lo que se agrega para el banco entero. */
+export const CONJUNTOS = ["nucleo", "completo"] as const;
+export type Conjunto = (typeof CONJUNTOS)[number];
+
 interface CasoBase {
   id: string;
   texto: string;
+  conjunto: Conjunto;
   /** `banco`: la variante aparece tal cual en banco-preguntas.md. `adicional`: armada con el vocabulario de §3. */
   origen: "banco" | "adicional";
   nota?: string;
@@ -119,6 +124,11 @@ export interface Banco {
   /** Instante fijo (ISO con zona) contra el que se resuelven los períodos. */
   referencia: string;
   casos: Caso[];
+}
+
+/** El conjunto `completo` es el banco entero; `nucleo`, solo sus casos marcados así. */
+export function filtrarConjunto(banco: Banco, conjunto: Conjunto): Banco {
+  return conjunto === "completo" ? banco : { ...banco, casos: banco.casos.filter(c => c.conjunto === "nucleo") };
 }
 
 export interface ProductoCatalogo {
@@ -196,8 +206,8 @@ const NIVELES = ["exacta", "prefijo", "palabra", "contiene"] as const;
 
 /**
  * Simula `buscar_productos` sobre el catálogo sintético: la búsqueda imita a
- * `buscar_productos.sql` (CONTRATO §3.13), y cuándo y cómo se aplican los sinónimos lo
- * deciden las mismas funciones que usa la herramienta.
+ * `buscar_productos.sql` (CONTRATO §3.13), y qué se devuelve (las directas, o los
+ * sinónimos) lo deciden las mismas funciones que usa la herramienta (§4.6).
  */
 export function buscarEnCatalogo(
   catalogo: Catalogo,
@@ -224,9 +234,12 @@ export function buscarEnCatalogo(
 
   const buscado = textoDeBusqueda(texto);
   const encontradas = coincidencias(buscado);
-  const directa = encontradas.some(f => esCoincidenciaDirecta(buscado, f.producto.nombre));
-  const sinonimos = directa ? [] : sinonimosPara(texto, buscado);
-  const listas = sinonimos.length ? sinonimos.flatMap(s => s.busquedas).map(coincidencias) : [encontradas];
+  // Como la herramienta: las directas se buscan entre las filas que da la consulta (hasta 10).
+  const directas = soloDirectas(buscado, encontradas.slice(0, MAX_PRODUCTOS), f => f.producto.nombre);
+  const sinonimos = directas.length ? [] : sinonimosPara(texto, buscado);
+  const listas = directas.length ? [directas]
+    : sinonimos.length ? sinonimos.flatMap(s => s.busquedas).map(coincidencias)
+    : [encontradas];
   const productos = intercalar(listas, fila => fila.producto.id).map(({ producto, nivel }) => {
     const base = producto.base ? catalogo.porClave.get(producto.base)! : producto;
     return {
@@ -597,11 +610,12 @@ function pct(valor: number): string {
   return `${valor.toFixed(1).replace(/\.0$/, "").replace(".", ",")} %`;
 }
 
-export function informeMarkdown(r: ResultadoBanco): string {
+export function informeMarkdown(r: ResultadoBanco, conjunto?: Conjunto): string {
   const m = r.metricas;
   const lineas: string[] = [];
   lineas.push(`# Banco de preguntas · ${r.modelo}`, "");
   lineas.push(`- Referencia de fechas: \`${r.referencia}\` (los períodos esperados se resuelven contra ella).`);
+  if (conjunto) lineas.push(`- Conjunto: \`${conjunto}\`.`);
   lineas.push(`- Casos: ${m.total} · correctos: ${m.ok} (${pct(porcentaje(m.ok, m.total))}).`);
   lineas.push(`- Tiempo por pregunta, p95: ${Math.round(m.p95Ms)} ms (CA-12 pide < 12 000 ms con el proveedor real).`);
   lineas.push(`- Veredicto: **${m.cumple ? "CUMPLE" : "NO CUMPLE"}** los criterios de §8.`, "");

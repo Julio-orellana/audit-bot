@@ -819,7 +819,8 @@ La respuesta lleva `texto_buscado` (el texto normalizado y sin la «s» final, �
 
 1. Es directa si **cada** palabra buscada **empieza** alguna palabra del nombre. Las palabras se separan por espacios y el orden no importa: `litro gallo` es directa en `Gallo litro`, y `gall` también.
 2. Las letras a media palabra no cuentan, aunque la consulta sí las encuentre (nivel `contiene`): `chela` no es directa en `Michelada gallo`. Si contara, «chelas» nunca llegaría a ser Cervezas.
-3. Basta con **una** fila directa para que no se apliquen sinónimos. Entonces se devuelven todas las filas de la consulta, también las que no son directas.
+3. **Si hay al menos una fila directa, `productos` son solo las directas** (Julio, 29/11/2026), en el orden de la consulta, y no se aplican sinónimos. Lo que la consulta encontró a media palabra se descarta: al buscar `ron` queda `Ron zacapa` y sale `corona`.
+4. El filtro se aplica sobre las filas que da la consulta (hasta 10, §3.13) y no busca otras en su lugar: `productos` puede traer menos de las que dio la consulta.
 
 No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa (`gall` en `cubetazo gallo`) o no (`allo`).
 
@@ -828,6 +829,7 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 - Si algún sinónimo aplica, `productos` son **solo** los de sus búsquedas y las filas de `texto_buscado` se descartan. Los resultados se juntan por turnos (el primero de cada búsqueda, luego el segundo…), sin repetidos y hasta 10. La columna `coincidencia` compara con lo que buscó el sinónimo, no con `texto_buscado`.
 - Si la frase es una categoría, no se busca por nombre: se informa en `sinonimos`. Si no hay otra frase que busque productos, `productos` queda vacío; el siguiente paso es llamar a `ventas` o `existencias` con esa categoría.
 - Si ningún sinónimo aplica, quedan las filas que haya dado la consulta, aunque no sean directas, y no hay `sinonimos`.
+- El filtro de la regla 3 es solo para las filas de `texto_buscado`. Las de las búsquedas de un sinónimo salen como las da la consulta.
 - No se repite una búsqueda ya hecha, incluida la de `texto_buscado`, y hay como máximo 6 búsquedas adicionales. Un sinónimo que no aporta ninguna búsqueda ni nombra categorías no se informa.
 
 **`sinonimos`** es una lista, en el orden en que las frases aparecen en el texto:
@@ -842,7 +844,7 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 
 **Dos efectos aprobados** (Julio, 29/11/2026):
 
-1. **Con una coincidencia directa no se aplican sinónimos**, aunque el texto sea una frase del diccionario: si algún nombre tiene una palabra que empiece con «litro», se devuelve lo que encontró la consulta, no lo que el diccionario fija para «litro» (Gallo litro).
+1. **Con una coincidencia directa no se aplican sinónimos**, aunque el texto sea una frase del diccionario: si algún nombre tiene una palabra que empiece con «litro», se devuelven las coincidencias directas de la consulta, no lo que el diccionario fija para «litro» (Gallo litro).
 2. **Sin coincidencia directa basta con reconocer una parte del texto:** si «modelo negra» no existe, se devuelve lo que se encuentre para «modelo», y `sinonimos` lo dice.
 
 ## 5. Versión y compatibilidad
@@ -868,3 +870,4 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 | 10 | De `auth_user`, `reportes_definidor` solo puede leer `id`, `username`, `first_name` y `last_name` (permiso por columna) | 001 R5: aunque una función tuviera un error, no podría sacar contraseñas ni correos |
 | 11 | Consulta nueva `registros_tardios.sql` (§3.15) | 002 §3.7: el 25/11 se registraron 5 ventas del 24/11 (Q363) después del reporte de ese día. No cambia ninguna función |
 | 12 | Respuestas de las herramientas (29/11/2026): campo `ajustes` (§4.5), y coincidencia directa y campo `sinonimos` en `buscar_productos` (§4.6). En `ventas`, productos ganan sobre categorías. Aprobado por Julio, con los dos efectos de los sinónimos | Un parámetro que no aplica no gasta una de las 3 rondas del modelo, y el habla del bar («chelas») llega a su producto o categoría diciendo qué se tradujo. No cambia ningún esquema de §4.3, ninguna función ni ninguna consulta |
+| 13 | `buscar_productos`: con al menos una coincidencia directa devuelve **solo** las directas (§4.6, 29/11/2026). Aprobado por Julio. Antes devolvía todas las filas de la consulta | Evita el ruido de letras a media palabra («ron» en «corona»), que el modelo podía sumar o listar como si fuera lo pedido. No cambia ningún esquema de §4.3, ninguna función ni ninguna consulta |

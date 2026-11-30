@@ -1,4 +1,4 @@
-// `npm run banco`: corre el banco núcleo contra un modelo y escribe el informe.
+// `npm run banco`: corre el banco contra un modelo y escribe el informe.
 //
 // Modelos falsos (los que usa la CI; no salen a la red):
 //   npm run banco                        → «falso-esperado»: contesta lo esperado, debe dar 100 %
@@ -14,7 +14,10 @@
 //   npm run banco -- --modelo=real --en-seco               → sin clave ni red: comprueba que todo carga
 //                                                            y arma la primera petición (lo corre la CI)
 //
-//   npm run banco -- --salida=ruta.md    → dónde escribir el informe (por defecto, resultados-<modelo>.md)
+//   npm run banco -- --conjunto=completo → el banco entero; por defecto, `nucleo` (el del MVP).
+//                                          Vale con cualquier modelo
+//   npm run banco -- --salida=ruta.md    → dónde escribir el informe (por defecto,
+//                                          resultados-<modelo>.md, o resultados-<modelo>-completo.md)
 // Termina con código 1 si no se cumplen los criterios de banco-preguntas.md §8, y con 2 si
 // falta configuración.
 
@@ -23,8 +26,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  construirCatalogo, ejecutarBanco, informeMarkdown, modeloErrado, modeloEsperado,
-  type Banco, type CatalogoJson,
+  CONJUNTOS, construirCatalogo, ejecutarBanco, filtrarConjunto, informeMarkdown, modeloErrado, modeloEsperado,
+  type Banco, type CatalogoJson, type Conjunto,
 } from "./ejecutar.ts";
 import type { ModeloReal } from "./modelo_real.ts";
 
@@ -38,7 +41,12 @@ const argumentos = new Map(
   }),
 );
 
-const banco = leer<Banco>("preguntas.json");
+const conjunto = (argumentos.get("conjunto") ?? "nucleo") as Conjunto;
+if (!CONJUNTOS.includes(conjunto)) {
+  console.error(`Conjunto desconocido «${conjunto}». Los que hay: ${CONJUNTOS.join(" | ")}.`);
+  process.exit(2);
+}
+const banco = filtrarConjunto(leer<Banco>("preguntas.json"), conjunto);
 const catalogo = construirCatalogo(leer<CatalogoJson>("catalogo.json"));
 
 // ---------------------------------------------------------------------------
@@ -158,10 +166,11 @@ if (modelo === null) {
 
 const resultado = await ejecutarBanco(modelo, banco, catalogo);
 const nombreArchivo = modelo.nombre.replace(/[^A-Za-z0-9._-]+/g, "-");
-const salida = resolve(argumentos.get("salida") ?? join(carpeta, `resultados-${nombreArchivo}.md`));
-writeFileSync(salida, informeMarkdown(resultado) + (real ? `\n${seccionDeCorrida(real.modelo, real.proveedor, real.precios, resultado.casos.length)}` : ""));
+const sufijo = conjunto === "nucleo" ? "" : `-${conjunto}`;
+const salida = resolve(argumentos.get("salida") ?? join(carpeta, `resultados-${nombreArchivo}${sufijo}.md`));
+writeFileSync(salida, informeMarkdown(resultado, conjunto) + (real ? `\n${seccionDeCorrida(real.modelo, real.proveedor, real.precios, resultado.casos.length)}` : ""));
 
 const m = resultado.metricas;
-console.log(`${modelo.nombre}: ${m.ok}/${m.total} casos correctos · ${m.cumple ? "CUMPLE" : "NO CUMPLE"} §8`);
+console.log(`${modelo.nombre} · conjunto ${conjunto}: ${m.ok}/${m.total} casos correctos · ${m.cumple ? "CUMPLE" : "NO CUMPLE"} §8`);
 console.log(`Informe: ${salida}`);
 process.exit(m.cumple ? 0 : 1);

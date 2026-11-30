@@ -347,6 +347,28 @@ describe("aclaración entre productos («¿Gallo o Gallo lata?»)", () => {
       expect(opcionesElegidas(mensaje, tres)).toEqual([tres[0]]);
     });
 
+    // Pedido de Julio sobre el PR #21: «solo» junto a una palabra que nombra una opción es relleno.
+    test.each(["solo la lata", "la lata nomás", "solo lata", "la lata sola", "solamente la lata", "solo las latas", "nomás la lata"])(
+      "«%s» → Gallo lata: «solo» y «nomás» son relleno junto al nombre", (mensaje) => {
+        expect(opcionesElegidas(mensaje, dos)).toEqual([dos[1]]);
+        expect(opcionesElegidas(mensaje, tres)).toEqual([tres[1]]);
+      },
+    );
+
+    test.each(["solo", "la sola", "sola", "solos", "solo el gallo", "gallo solo", "el gallo nomás solo"])(
+      "«%s» → Gallo: por sí solas, o junto a un nombre que no distingue, siguen eligiendo la normal", (mensaje) => {
+        expect(opcionesElegidas(mensaje, dos)).toEqual([dos[0]]);
+        expect(opcionesElegidas(mensaje, tres)).toEqual([tres[0]]);
+      },
+    );
+
+    test("«solo» es relleno solo junto a un nombre: con «normal» de por medio no hay atajo", () => {
+      expect(opcionesElegidas("solo la lata normal", dos)).toBeNull();
+      expect(opcionesElegidas("solo la de litro", tres)).toEqual([tres[2]]);
+      expect(opcionesElegidas("solo corona", dos)).toBeNull();
+      expect(opcionesElegidas("nomás", dos)).toBeNull();
+    });
+
     test("«los dos», «ambos» y «todos» eligen todas; «los dos» con tres productos no", () => {
       expect(opcionesElegidas("los dos", dos)).toEqual(dos);
       expect(opcionesElegidas("ambos por favor", dos)).toEqual(dos);

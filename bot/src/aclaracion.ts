@@ -82,9 +82,20 @@ const RELLENO: ReadonlySet<string> = new Set([
   "solo", "ya", "son", "cosas", "quiero", "ver", "dime", "digame",
 ]);
 
-/** En una aclaración entre productos, «solo» es la palabra de «el normal», no relleno; «un», «una», sí. */
-const RELLENO_PRODUCTO: ReadonlySet<string> = new Set([...RELLENO, "un", "una", "uno", "unos", "unas", "esa", "ese", "esos", "esas"]
-  .filter((p) => !(PALABRAS_NORMAL as readonly string[]).includes(p)));
+/**
+ * En una aclaración entre productos, «solo» no es relleno sin más (abajo, `SOLO`); «un»,
+ * «una», «nomás» y «solamente», sí: «la lata nomás» es «la lata».
+ */
+const RELLENO_PRODUCTO: ReadonlySet<string> = new Set([
+  ...RELLENO, "un", "una", "uno", "unos", "unas", "esa", "ese", "esos", "esas", "nomas", "solamente",
+].filter((p) => !(PALABRAS_NORMAL as readonly string[]).includes(p)));
+
+/**
+ * «solo» y «sola» tienen dos lecturas. Junto a otra palabra que nombra UNA opción son
+ * relleno: «solo la lata» y «la lata sola» piden Gallo lata. Por sí solas («solo», «la
+ * sola»), o junto a un nombre que no distingue («solo gallo»), piden «el normal».
+ */
+const SOLO: ReadonlySet<string> = new Set(["solo", "sola"]);
 
 export type HerramientaOpcion = keyof typeof PALABRAS_CLAVE;
 
@@ -360,8 +371,9 @@ export function opcionesElegidas(mensaje: string, opciones: readonly Opcion[]): 
 /**
  * Entre productos. Las palabras se comparan enteras y sin la «s» final («latas» → lata).
  * «normal», «sola»… eligen la opción cuyo nombre está contenido en el de todas las demás
- * (Gallo frente a Gallo lata y Gallo litro). Si coincide con más de una opción, o con
- * ninguna, no es la respuesta: va como pregunta nueva.
+ * (Gallo frente a Gallo lata y Gallo litro); pero «solo» junto a una palabra que ya nombra
+ * una sola opción es relleno («solo la lata» → Gallo lata). Si coincide con más de una
+ * opción, o con ninguna, no es la respuesta: va como pregunta nueva.
  */
 function opcionesDeProducto(palabras: readonly string[], opciones: readonly Opcion[]): Opcion[] | null {
   const herramienta = opciones[0]!.herramienta;
@@ -374,12 +386,19 @@ function opcionesDeProducto(palabras: readonly string[], opciones: readonly Opci
   const significativas = palabras.filter((p) => !ignorar(p)).map((p) => sinPlural(p));
   if (significativas.length === 0) return null;
   const enAlgunNombre = (p: string) => nombres.some((n) => n.has(p));
-  const pideNormal = significativas.some((p) => (PALABRAS_NORMAL as readonly string[]).includes(p) && !enAlgunNombre(p));
-  const delNombre = significativas.filter((p) => !(PALABRAS_NORMAL as readonly string[]).includes(p) || enAlgunNombre(p));
+  const esNormal = (p: string) => (PALABRAS_NORMAL as readonly string[]).includes(p) && !enAlgunNombre(p);
+  const delNombre = significativas.filter((p) => !esNormal(p));
+  const conEseNombre = opciones.filter((_, i) => delNombre.every((p) => nombres[i]!.has(p)));
 
+  // «solo la lata», «la lata sola»: si lo demás ya nombra una sola opción, «solo» es relleno.
+  const soloEsRelleno = delNombre.length > 0 && significativas.filter(esNormal).every((p) => SOLO.has(p));
+  if (soloEsRelleno && conEseNombre.length === 1) return [conEseNombre[0]!];
+
+  const pideNormal = significativas.some(esNormal);
   const contenido = (a: Set<string>, b: Set<string>) => a.size < b.size && [...a].every((p) => b.has(p));
-  const candidatas = opciones.filter((_, i) =>
-    delNombre.every((p) => nombres[i]!.has(p))
-    && (!pideNormal || nombres.every((otro, j) => j === i || contenido(nombres[i]!, otro))));
+  const candidatas = conEseNombre.filter((opcion) => {
+    const i = opciones.indexOf(opcion);
+    return !pideNormal || nombres.every((otro, j) => j === i || contenido(nombres[i]!, otro));
+  });
   return candidatas.length === 1 ? [candidatas[0]!] : null;
 }

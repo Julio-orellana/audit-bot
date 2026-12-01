@@ -7,6 +7,9 @@
  * - 15 s por petición al modelo y 25 s para todo, contados desde que llegó el mensaje
  *   (`vence`). Cloudflare corta `waitUntil` a los 30 s: los 5 de diferencia son para
  *   enviar la respuesta.
+ * - Con `presupuesto` (A2-05), ninguna petición sale si lo reservado para la pregunta no
+ *   alcanza para su entrada, y su tope de salida se baja a lo que queda. Una petición que
+ *   falla sin que el proveedor diga cuánto cobró cuenta por su cota, no por cero.
  * - Nunca lanza: una falla sale en `error`, con los tokens ya gastados en `uso` y, en
  *   `ejecuciones`, las herramientas que sí alcanzaron a responder: con ellas quien llama
  *   puede armar una respuesta aunque el modelo no haya terminado (spec R3).
@@ -15,8 +18,8 @@
  */
 import type { Definicion } from "../herramientas/comun.ts";
 import {
-  ErrorModelo, SIN_USO,
-  type Adaptador, type CodigoModelo, type Mensaje, type ResultadoLlamada, type Uso,
+  cotaTokensEntrada, ErrorModelo, SIN_USO,
+  type Adaptador, type CodigoModelo, type Mensaje, type ResultadoLlamada, type Solicitud, type Uso,
 } from "./tipos.ts";
 
 export interface Limites {
@@ -52,8 +55,25 @@ export interface Ejecucion {
   duracionMs: number;
 }
 
-/** `tiempo_total`: se acabó el presupuesto de 25 s. `herramienta`: una herramienta falló sin remedio. */
-export type CodigoConversacion = CodigoModelo | "tiempo_total" | "herramienta";
+/**
+ * `tiempo_total`: se acabó el presupuesto de 25 s. `herramienta`: una herramienta falló sin
+ * remedio. `presupuesto`: lo reservado para la pregunta no alcanza para otra petición (A2-05).
+ */
+export type CodigoConversacion = CodigoModelo | "tiempo_total" | "herramienta" | "presupuesto";
+
+/**
+ * Lo que la pregunta puede gastar (A2-05), en millonésimas de USD: tokens × precio por
+ * millón de tokens da directamente millonésimas.
+ */
+export interface Presupuesto {
+  /** Lo reservado para toda la pregunta al admitirla. */
+  reservaMicro: number;
+  precioEntradaUsdMtok: number;
+  precioSalidaUsdMtok: number;
+}
+
+/** Con menos tokens de salida que estos no vale la pena pedir: la respuesta saldría cortada. */
+export const MIN_TOKENS_SALIDA = 512;
 
 export interface Conversacion {
   /** La respuesta redactada por el modelo; vacía si hubo `error` o si no escribió nada. */
@@ -97,6 +117,12 @@ export interface EntradaConversacion {
   limites?: Partial<Limites>;
   /** Códigos de error de herramienta que no tiene sentido mostrarle al modelo (la base no responde). */
   fatales?: ReadonlySet<string>;
+  /**
+   * Si viene, antes de CADA petición se comprueba que lo reservado alcance para su entrada
+   * (por su cota) y se baja el tope de salida a lo que queda. Si no alcanza, la conversación
+   * termina con `presupuesto` sin hacer la petición.
+   */
+  presupuesto?: Presupuesto;
   reloj?: () => number;
 }
 
@@ -187,20 +213,38 @@ export async function conversar(entrada: EntradaConversacion): Promise<Conversac
     const control = new AbortController();
     const temporizador = setTimeout(() => control.abort(), Math.min(limites.porLlamadaMs, restante));
     const permitirHerramientas = !entrada.iniciales && conversacion.rondas < limites.rondas;
+    const solicitud: Solicitud = {
+      instrucciones: entrada.instrucciones,
+      mensajes,
+      herramientas: entrada.herramientas,
+      permitirHerramientas,
+      paralelas: true,
+      maxTokensSalida: limites.maxTokensSalida,
+    };
+    // Lo más que puede costar esta petición: la cota de su entrada y su tope de salida.
+    const cotaEntrada = cotaTokensEntrada(solicitud);
+    if (entrada.presupuesto) {
+      const { reservaMicro, precioEntradaUsdMtok, precioSalidaUsdMtok } = entrada.presupuesto;
+      const gastado = conversacion.uso.entrada * precioEntradaUsdMtok + conversacion.uso.salida * precioSalidaUsdMtok;
+      const paraSalida = Math.floor((reservaMicro - gastado - cotaEntrada * precioEntradaUsdMtok) / precioSalidaUsdMtok);
+      if (!(paraSalida >= Math.min(MIN_TOKENS_SALIDA, limites.maxTokensSalida))) {
+        clearTimeout(temporizador);
+        return fallar("presupuesto");
+      }
+      solicitud.maxTokensSalida = Math.min(limites.maxTokensSalida, paraSalida);
+    }
+    /** Si el proveedor no llega a decir cuánto cobró, se cuenta esto: nunca cero (A2-05). */
+    const cota: Uso = { entrada: cotaEntrada, salida: solicitud.maxTokensSalida };
     let turno;
     conversacion.peticiones++;
     try {
-      turno = await entrada.adaptador.pedir({
-        instrucciones: entrada.instrucciones,
-        mensajes,
-        herramientas: entrada.herramientas,
-        permitirHerramientas,
-        paralelas: true,
-        maxTokensSalida: limites.maxTokensSalida,
-      }, control.signal);
+      turno = await entrada.adaptador.pedir(solicitud, control.signal);
     } catch (error) {
-      if (!(error instanceof ErrorModelo)) return fallar("modelo_respuesta");
-      conversacion.uso = sumar(conversacion.uso, error.uso);
+      if (!(error instanceof ErrorModelo)) {
+        conversacion.uso = sumar(conversacion.uso, cota);
+        return fallar("modelo_respuesta");
+      }
+      conversacion.uso = sumar(conversacion.uso, error.usoConocido ? error.uso : cota);
       // Si la petición se cortó porque ya no quedaban 15 s, lo que se acabó es el presupuesto.
       if (error.codigo === "modelo_tiempo" && porPresupuesto) return fallar("tiempo_total");
       return fallar(error.codigo, error.http === undefined ? {} : { http: error.http });

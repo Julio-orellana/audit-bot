@@ -472,7 +472,7 @@ describe("lectura de respuestas", () => {
 
   test("OpenAI: argumentos que no son JSON llegan como null (la herramienta los rechaza)", () => {
     const turno = leerRespuestaOpenai({
-      status: "completed", usage: {},
+      status: "completed", usage: { input_tokens: 0, output_tokens: 0 },
       output: [{ type: "function_call", call_id: "c1", name: "ventas", arguments: "{no es json" }],
     });
     expect(turno.llamadas).toEqual([{ id: "c1", nombre: "ventas", argumentos: null }]);

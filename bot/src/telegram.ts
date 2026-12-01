@@ -20,7 +20,16 @@ export interface Update {
   message?: Mensaje;
 }
 
-/** Valida la forma mínima de un update sin confiar en el resto del cuerpo. */
+/** Límite de Telegram para un mensaje de texto (recibido o enviado), en unidades UTF-16 (lo que mide `String.length`). */
+export const LIMITE_MENSAJE = 4096;
+
+const TIPOS_DE_CHAT: ReadonlySet<string> = new Set(["private", "group", "supergroup", "channel"]);
+
+/**
+ * Valida la forma mínima de un update sin confiar en el resto del cuerpo. Un mensaje tiene
+ * que cumplir entero el tipo `Mensaje`: su `message_id`, un chat con id y un tipo de los
+ * que existen, y, si trae texto, de no más de lo que Telegram deja escribir (A2-14).
+ */
 export function esUpdate(valor: unknown): valor is Update {
   if (typeof valor !== "object" || valor === null) return false;
   const u = valor as Record<string, unknown>;
@@ -28,14 +37,13 @@ export function esUpdate(valor: unknown): valor is Update {
   if (u.message === undefined) return true;
   if (typeof u.message !== "object" || u.message === null) return false;
   const m = u.message as Record<string, unknown>;
+  if (!Number.isSafeInteger(m.message_id)) return false;
   if (typeof m.chat !== "object" || m.chat === null) return false;
   const c = m.chat as Record<string, unknown>;
-  return Number.isSafeInteger(c.id) && typeof c.type === "string" &&
-    (m.text === undefined || typeof m.text === "string");
+  return Number.isSafeInteger(c.id) && typeof c.type === "string" && TIPOS_DE_CHAT.has(c.type) &&
+    (m.text === undefined || (typeof m.text === "string" && m.text.length <= LIMITE_MENSAJE));
 }
 
-/** Límite de Telegram para `sendMessage`, en unidades UTF-16 (lo que mide `String.length`). */
-export const LIMITE_MENSAJE = 4096;
 
 /** Dónde se puede cortar: espacio, tabulador o salto de línea. El espacio duro (U+00A0) no. */
 const ES_CORTE = /[ \t\r\n]/;
@@ -84,21 +92,37 @@ export function partirMensaje(texto: string, limite = LIMITE_MENSAJE): string[] 
   return trozos;
 }
 
-export type ResultadoEnvio = { ok: true } | { ok: false; http?: number };
+export type ResultadoEnvio = { ok: true } | { ok: false; http?: number; sinTiempo?: true };
 
-const TIEMPO_ENVIO_MS = 10_000;
+/** Lo más que espera un `sendMessage`. */
+export const TIEMPO_ENVIO_MS = 10_000;
 
-/** Envía un texto plano (sin parse_mode) y lo parte si pasa de 4096 caracteres. */
-export async function enviarMensaje(env: Env, chatId: number, texto: string): Promise<ResultadoEnvio> {
+/** Hasta cuándo se puede seguir enviando: un instante absoluto, en ms del `reloj`. */
+export interface Plazo {
+  vence: number;
+  reloj?: () => number;
+}
+
+/**
+ * Envía un texto plano (sin parse_mode) y lo parte si pasa de 4096 caracteres.
+ *
+ * Con `plazo`, cada trozo espera como mucho el tiempo que QUEDA hasta `vence` (y nunca más
+ * de 10 s): Cloudflare corta `waitUntil` a los 30 s, así que un trozo al final del plazo no
+ * recibe 10 s nuevos (A2-11). Sin tiempo, el trozo no se envía.
+ */
+export async function enviarMensaje(env: Env, chatId: number, texto: string, plazo?: Plazo): Promise<ResultadoEnvio> {
   const url = `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`;
+  const reloj = plazo?.reloj ?? Date.now;
   for (const trozo of partirMensaje(texto)) {
+    const tiempo = plazo === undefined ? TIEMPO_ENVIO_MS : Math.min(TIEMPO_ENVIO_MS, Math.floor(plazo.vence - reloj()));
+    if (tiempo <= 0) return { ok: false, sinTiempo: true };
     let respuesta: Response;
     try {
       respuesta = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ chat_id: chatId, text: trozo, link_preview_options: { is_disabled: true } }),
-        signal: AbortSignal.timeout(TIEMPO_ENVIO_MS),
+        signal: AbortSignal.timeout(tiempo),
       });
     } catch {
       // El mensaje del error puede traer la URL, y la URL lleva el token: no se propaga.

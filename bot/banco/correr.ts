@@ -116,9 +116,11 @@ async function probarEnSeco(modelo: ModeloReal, proveedor: string): Promise<neve
   let cuerpo: { tools?: unknown[]; store?: unknown } = {};
   globalThis.fetch = async (_url, init) => {
     cuerpo = JSON.parse(String(init?.body));
+    // Con su `usage`, como una respuesta de verdad: sin él, el adaptador no la acepta (A2-05).
+    const usage = { input_tokens: 0, output_tokens: 0 };
     return Response.json(proveedor === "openai"
-      ? { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "en seco" }] }], usage: {} }
-      : { stop_reason: "end_turn", content: [{ type: "text", text: "en seco" }], usage: {} });
+      ? { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "en seco" }] }], usage }
+      : { stop_reason: "end_turn", content: [{ type: "text", text: "en seco" }], usage });
   };
   const respuesta = await modelo.responder({ texto: banco.casos[0]!.texto, historial: [], ahora: new Date(banco.referencia) });
   const bien = respuesta.tipo === "texto" && cuerpo.tools?.length === 6 && (proveedor !== "openai" || cuerpo.store === false);

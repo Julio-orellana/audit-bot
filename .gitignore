@@ -2,6 +2,7 @@
 .env
 .env.*
 .dev.vars
+.dev.vars.*
 *.pem
 
 # Bases locales y salidas de verificación (pueden tener datos del negocio)

@@ -47,13 +47,22 @@ const COLUMNAS = [
   "ultimo_conteo_fecha", "ultimo_conteo_cantidad", "ultimo_conteo_ocurrido_en",
 ] as const;
 
-export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
+/**
+ * La preparación de una llamada, sin tocar la base (A2-07): los ids y el límite ya
+ * validados. La comparten `ejecutar` y las opciones de una aclaración. Lanza `ErrorHerramienta`.
+ */
+export function preparar(argumentos: Argumentos) {
   const producto_ids = ids(argumentos.producto_ids, 20);
   // Sin `orden` no hay lista corta que recortar: `limite` no aplica y no se valida.
   const ajustes: Ajuste[] = argumentos.orden === null && argumentos.limite !== null
     ? [{ parametro: "limite", motivo: "no_aplica_sin_orden" }]
     : [];
   const filasPedidas = argumentos.orden === null ? MAX_FILAS : limite(argumentos.limite, 10);
+  return { producto_ids, ajustes, filasPedidas };
+}
+
+export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
+  const { producto_ids, ajustes, filasPedidas } = preparar(argumentos);
   const categorias = await idsDeCategorias(argumentos.categorias, contexto);
   const [filas, datos_hasta] = await Promise.all([
     contexto.consultor.consulta("existencias", {
@@ -79,4 +88,21 @@ export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
       : {}),
     datos_hasta,
   }, ajustes);
+}
+
+/** Los parámetros efectivos de una llamada que respondió bien (A2-03); ver `ventas.ts`. */
+export function efectivos(argumentos: Argumentos, resultado: Record<string, unknown>): Argumentos | null {
+  const producto_ids = ids(argumentos.producto_ids, 20);
+  const pidioCategorias = (argumentos.categorias?.length ?? 0) > 0;
+  // Los nombres del catálogo que resolvió el servidor; nunca los que escribió el modelo.
+  const delCatalogo = Array.isArray(resultado.categorias)
+    ? resultado.categorias.filter((c): c is string => typeof c === "string")
+    : [];
+  if (pidioCategorias && delCatalogo.length === 0) return null;
+  return {
+    producto_ids,
+    categorias: pidioCategorias ? delCatalogo : null,
+    orden: argumentos.orden,
+    limite: argumentos.orden === null ? null : argumentos.limite,
+  };
 }

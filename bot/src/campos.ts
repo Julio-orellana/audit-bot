@@ -58,8 +58,6 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   contado: "cantidad", diferencia: "cantidad", diferencia_original: "cantidad", cantidad_confirmada: "cantidad",
   // Cuántos puestos se pidieron en «lo más vendido»: respalda «los 5 más vendidos».
   limite: "cantidad",
-  // Límites que acompañan a un error («de 1 a 20»).
-  minimo: "cantidad", maximo: "cantidad",
 
   // ---- porcentaje
   porcentaje: "porcentaje",
@@ -77,11 +75,8 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   motivo: "texto", quien: "texto", registrado_por: "texto", registrado_por_username: "texto",
   // Los escribe el servidor con las fechas que él mismo resolvió.
   etiqueta: "texto", datos_hasta_texto: "texto",
-  texto_buscado: "texto",
   // `sinonimos` (§4.6) se lee entero como texto: sus claves de adentro no necesitan tipo.
   sinonimos: "texto",
-  // Nombres del catálogo que acompañan a `categoria_desconocida`.
-  validas: "texto", desconocidas: "texto",
 
   // ---- grupo
   periodo_resuelto: "grupo", periodo_anterior: "grupo",
@@ -92,7 +87,7 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   categorias: "grupo",
   // Filas de `perdidas` y el objeto `detalle` de «Para revisar».
   detalle: "grupo",
-  elementos: "grupo", antes: "grupo", despues: "grupo", error: "grupo",
+  elementos: "grupo", antes: "grupo", despues: "grupo",
 
   // ---- medida
   actual: "medida", anterior: "medida",
@@ -110,6 +105,11 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   con_datos: "otro", reloj_sospechoso: "otro",
   modo: "otro", origen: "otro", tipo: "otro", coincidencia: "otro", registro: "otro", cambios: "otro",
   ajustes: "otro", codigo: "otro", campo: "otro", version: "otro", zona: "otro",
+  // Un error no respalda nada (A2-01): la guarda no lo abre. Sus límites («de 1 a 20») y
+  // los nombres que repite son de la validación, no datos del negocio.
+  error: "otro", minimo: "otro", maximo: "otro", validas: "otro", desconocidas: "otro",
+  // Eco de lo que se buscó (lo escribió el modelo con palabras del dueño): no es un dato de la base.
+  texto_buscado: "otro",
 };
 
 /** Dentro de una medida (`vendio`, `productos_vendidos`…) estas claves toman su tipo. */

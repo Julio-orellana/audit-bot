@@ -148,7 +148,7 @@ function dormir(ms: number, senal?: AbortSignal | null): Promise<void> {
  * Reemplaza `fetch`: nada sale a la red.
  *   - Telegram: se guarda cada `sendMessage` (`enviados`) y cada `sendChatAction` (`acciones`).
  *   - Proveedor del modelo: contesta el guion, un paso por petición, y guarda cada
- *     petición (`peticiones`). Sin guion, o cuando se acaba, contesta un texto sin cifras.
+ *     petición (`peticiones`). Sin guion, o cuando se acaba, contesta la clave GRACIAS (el dueño recibe `TEXTOS.cortesia`).
  *   - Cualquier otra dirección hace fallar la prueba: ninguna llama a una API real.
  */
 export function interceptarRed(guion: readonly Paso[] = []) {
@@ -165,7 +165,7 @@ export function interceptarRed(guion: readonly Paso[] = []) {
       return Response.json({ ok: true, result: {} });
     }
     if (url === URL_OPENAI || url === URL_ANTHROPIC) {
-      const paso = guion[peticiones.length] ?? { texto: "Con gusto." };
+      const paso = guion[peticiones.length] ?? { texto: "GRACIAS" };
       peticiones.push({ url, encabezados: Object.fromEntries(new Headers(init?.headers).entries()), cuerpo });
       if (paso.demoraMs) await dormir(paso.demoraMs, init?.signal);
       if (paso.http) return Response.json({ error: { message: "mensaje-del-proveedor", type: "error" } }, { status: paso.http });

@@ -270,8 +270,10 @@ describe("cada cifra se respalda solo con campos de su tipo (campos.ts)", () => 
     expect(camposSinTipo(RESUMEN)).toEqual([]);
   });
 
-  test("lo que escribió el dueño respalda por valor, con cualquier tipo", () => {
-    expect(revisar("Todavía no llega a Q1,000: vendió Q575.", [RESUMEN], "¿ya llegamos a 1000?").ok).toBe(true);
+  test("lo que escribió el dueño respalda el mismo dato, con su tipo (A2-01)", () => {
+    expect(revisar("Todavía no llega a Q1,000: vendió Q575.", [RESUMEN], "¿ya llegamos a Q1,000?").ok).toBe(true);
+    // Sin la «Q», el 1000 de la pregunta es una cantidad: no respalda un importe.
+    expect(revisar("Todavía no llega a Q1,000: vendió Q575.", [RESUMEN], "¿ya llegamos a 1000?").sinRespaldo).toEqual(["q:1000"]);
     expect(revisar("No encuentro ventas del 15 de noviembre.", [], "¿y el 15?").ok).toBe(true);
     expect(revisar("No encuentro ventas del 16 de noviembre.", [], "¿y el 15?").ok).toBe(false);
   });

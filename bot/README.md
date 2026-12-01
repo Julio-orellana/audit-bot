@@ -6,15 +6,17 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 
 | Archivo | Qué hace |
 | --- | --- |
-| `src/index.ts` | Webhook: secreto, lista blanca, 200 inmediato, duplicados y topes |
-| `src/pregunta.ts` | Una pregunta de punta a punta: modelo → herramientas → guarda → texto |
+| `src/index.ts` | Webhook: secreto, tope de bytes del cuerpo, lista blanca, 200 inmediato, admisión (duplicados y topes), reserva del gasto y entrega con plazo |
+| `src/pregunta.ts` | Una pregunta de punta a punta: modelo → herramientas → intención cerrada o guarda → texto |
 | `src/modelo/` | Interfaz común y los adaptadores de OpenAI (Responses API) y Anthropic (Messages API); rondas y tiempos límite en `conversar.ts` |
 | `src/herramientas/` | Las 6 funciones fijas, con esquema estricto (`db/consultas/CONTRATO.md` §4) |
 | `src/guarda_cifras.ts` y `src/plantilla.ts` | Ningún número sale sin respaldo; si falta, se envía la plantilla armada con los resultados |
 | `src/campos.ts` | El tipo de cada campo de los resultados (dinero, cantidad, fecha…). Una columna nueva se clasifica aquí: sin tipo no respalda nada y `pruebas/campos.test.ts` falla |
-| `src/aclaracion.ts` | Las opciones de una aclaración («¿vendidos o los que quedan?») en KV y las palabras clave con que el dueño elige una |
-| `src/textos.ts` | Respuestas fijas e instrucciones del modelo |
-| `src/seguimiento.ts`, `src/topes.ts`, `src/registro.ts` | Estado en KV y registros sin texto |
+| `src/aclaracion.ts` | Las opciones de una aclaración («¿vendidos o los que quedan?»), validadas como se van a ejecutar, y las palabras clave con que el dueño elige una |
+| `src/textos.ts` | Respuestas fijas, intenciones cerradas (lo único que el modelo puede elegir sin consultar) e instrucciones del modelo |
+| `src/seguimiento.ts` | La última consulta del chat en KV: solo parámetros efectivos, sin texto |
+| `src/topes.ts` | Mensajes por chat y gasto del día: un cargo por pregunta, con reserva antes de llamar al modelo |
+| `src/registro.ts` | Registros sin texto: evento, función y códigos son listas cerradas |
 | `banco/` | Banco de preguntas para elegir el modelo |
 
 ## Pruebas
@@ -27,6 +29,8 @@ npm test
 ```
 
 Ninguna prueba llama a una API real: el proveedor del modelo y Telegram están simulados (`pruebas/utiles.ts`), y las claves de `vitest.config.ts` son inventadas. Las pruebas corren con el entorno `produccion` de `wrangler.toml`.
+
+`pruebas/auditoria_a2.test.ts` tiene una sección por hallazgo corregido de la auditoría de seguridad A2 (abajo), y las pruebas que documentan qué garantiza KV y qué no (A2-04).
 
 Las pruebas que ejecutan herramientas necesitan un Postgres local con los casos de referencia. Sin él se saltan; en la CI son obligatorias.
 
@@ -56,31 +60,33 @@ Cada entorno tiene su propio KV (el gasto y los topes de las pruebas no se mezcl
 
 ### Preparar un entorno (una sola vez)
 
-Los pasos son los mismos; para producción se agrega `--env produccion` a cada comando. Los ids que devuelven los dos primeros reemplazan los marcadores `MARCADOR_ID_…` de `wrangler.toml`.
+Antes, `npm ci --ignore-scripts` (instala el wrangler del lockfile). Los pasos son los mismos; para producción se agrega `--env produccion` a cada comando. Los ids que devuelven los dos primeros reemplazan los marcadores `MARCADOR_ID_…` de `wrangler.toml`.
 
 ```bash
 cd bot
 
-# 1. KV para el estado (duplicados, topes, gasto, última consulta).
-npx wrangler kv namespace create ESTADO                      # [--env produccion]
+# 1. KV para el estado (duplicados, topes, cargos de gasto, última consulta, aclaraciones).
+npx --no-install wrangler kv namespace create ESTADO                      # [--env produccion]
 
 # 2. Hyperdrive con el rol reportes_lector y la caché de consultas DESACTIVADA
 #    (para que «datos hasta» sea real). La cadena de conexión se escribe solo en la terminal.
-npx wrangler hyperdrive create aylupita-lector --connection-string="postgres://reportes_lector:…" --caching-disabled
+npx --no-install wrangler hyperdrive create aylupita-lector --connection-string="postgres://reportes_lector:…" --caching-disabled
 
 # 3. Secretos. Nunca van en wrangler.toml ni en el repositorio.
 for secreto in TELEGRAM_BOT_TOKEN TELEGRAM_WEBHOOK_SECRET TELEGRAM_CHAT_IDS TELEGRAM_CHAT_ID_ADMIN OPENAI_API_KEY INTERNO_SECRETO; do
-  npx wrangler secret put "$secreto"                         # [--env produccion]
+  npx --no-install wrangler secret put "$secreto"                         # [--env produccion]
 done
 ```
 
-Con `MODELO_PROVEEDOR = "anthropic"` el secreto es `ANTHROPIC_API_KEY` en lugar de `OPENAI_API_KEY`. Antes de usar un comando de wrangler por primera vez, confirme sus opciones con `--help`: cambian entre versiones.
+Con `MODELO_PROVEEDOR = "anthropic"` el secreto es `ANTHROPIC_API_KEY` en lugar de `OPENAI_API_KEY`.
+
+Wrangler está fijado con versión exacta en `package.json` y en el lockfile (auditoría A2-13). Por eso los comandos llevan `npx --no-install`: usan el que instaló `npm ci` y, si falta, fallan en lugar de bajar otra versión. Para actualizarlo se cambia la versión en `package.json` y se regenera el lockfile en un PR. Antes de usar un comando por primera vez, confirme sus opciones con `--help`: cambian entre versiones.
 
 ### Desplegar
 
 ```bash
-npx wrangler deploy                      # desarrollo
-npx wrangler deploy --env produccion     # producción
+npx --no-install wrangler deploy                      # desarrollo
+npx --no-install wrangler deploy --env produccion     # producción
 ```
 
 Después del primer despliegue se configura el webhook de ese bot (003 plan §7), con los chat id ya obtenidos con `getUpdates`:
@@ -96,6 +102,33 @@ curl -s "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
 Orden para pasar a producción: medir el modelo con el banco (abajo), desplegar producción solo con el chat de Julio en `TELEGRAM_CHAT_IDS` y, cuando responda bien, agregar a los dueños.
 
 Para cambiar de modelo se editan `MODELO_ID` y los dos precios del entorno, y se despliega: el costo de cada pregunta se calcula con esos precios.
+
+## Seguridad: auditoría A2 (29/11/2026)
+
+Lo que se corrigió antes de abrir el bot a los dueños. El detalle de cada regla está en `spec/features/003-bot-preguntas/` (spec R1 a R6; plan §2, §5 y §6).
+
+| Hallazgo | Qué hace ahora el Worker | Dónde |
+| --- | --- | --- |
+| A2-01 | Un número de la pregunta solo respalda ese mismo dato, con su tipo; los errores no respaldan nada | `guarda_cifras.ts`, `campos.ts` |
+| A2-02 | La guarda revisa exactamente el texto que se envía | `pregunta.ts` |
+| A2-03 | El seguimiento guarda solo parámetros efectivos y validados | `seguimiento.ts`, `herramientas/` |
+| A2-05 | El gasto de una pregunta se reserva antes de llamar al modelo; un costo desconocido no cuenta cero | `topes.ts`, `modelo/` |
+| A2-06 | `funcion` del registro es una lista cerrada | `registro.ts` |
+| A2-07 | Una opción de aclaración se valida como se va a ejecutar | `aclaracion.ts` |
+| A2-08 | Una aclaración queda activa solo después de entregarse | `index.ts` |
+| A2-09 | El cuerpo se limita a 128 KB antes de interpretarlo; un texto de más de 1000 caracteres no va al modelo | `index.ts` |
+| A2-11 | El envío a Telegram usa el tiempo que queda del plazo | `telegram.ts` |
+| A2-12 | `.gitignore` cubre `.dev.vars.<entorno>` | `.gitignore` |
+| A2-13 | `wrangler` fijado con versión exacta | `package.json` |
+| A2-14 | El validador del update exige el mensaje completo | `telegram.ts` |
+| A2-15 | Con el cupo agotado, un mensaje descartado no escribe en KV | `index.ts`, `topes.ts` |
+| A2-16 | Sin ninguna herramienta ejecutada, el texto es del servidor (intenciones cerradas) | `pregunta.ts`, `textos.ts` |
+
+**Mitigado, con riesgo residual (A2-04).** KV no tiene operaciones atómicas. La admisión va en el orden más seguro posible (leer todo de una vez, escribir la marca del update antes de salir a la red) y cada pregunta tiene su propio cargo de gasto, pero dos entregas o dos mensajes **simultáneos** todavía pueden pasar los dos. Qué se garantiza y qué no está en plan §6 («Riesgo residual de A2-04») y como pruebas en `auditoria_a2.test.ts`. El gasto sigue acotado por el presupuesto diario del Worker y por el límite de gasto del proyecto en OpenAI.
+
+**Diferido al sprint 2** (`tasks.md`): A2-04 con Durable Objects, y A2-10 (acotar el detalle en SQL), que cambia consultas que también usa el PDF.
+
+Al cambiar de modelo: los dos precios del entorno tienen que ser los de ese modelo, porque con ellos se calcula la reserva y el costo. Un precio en 0 no se acepta.
 
 ## Banco de preguntas
 

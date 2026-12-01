@@ -14,7 +14,7 @@ import { procesar } from "../src/index";
 import { hashChat } from "../src/registro";
 import { claveUltima, consultasParaRecordar, guardarUltima, leerUltima, TTL_ULTIMA_S } from "../src/seguimiento";
 import { TEXTOS } from "../src/textos";
-import { claves, gastoDelDia, momentoGuatemala } from "../src/topes";
+import { gastoDelDia, gastoDelDiaMicro } from "../src/topes";
 import {
   DUENO, PROVEEDORES, SECRETO, TOKEN, URL_OPENAI, env, envCon, interceptarRed, llamar, periodo, solicitud, update,
   type Paso, type Peticion,
@@ -41,8 +41,11 @@ const RESPUESTA_VENTAS =
 const OPCION_VENTAS: Opcion = { herramienta: "ventas", parametros: { ...VENTAS_GALLO.argumentos, periodo: null } };
 const OPCION_EXISTENCIAS: Opcion = { herramienta: "existencias", parametros: EXISTENCIAS_GALLO.argumentos };
 const OPCIONES = [OPCION_VENTAS, OPCION_EXISTENCIAS];
+/** Lo que escribe el modelo; al dueño le llega la pregunta del servidor (`TEXTOS.aclararVendidoOQueda`, A2-16). */
 const ACLARACION = "¿Cuántos Gallos se vendieron o cuántos quedan?";
 const CON_BLOQUE = `${ACLARACION}\n<opciones>${JSON.stringify(OPCIONES)}</opciones>`;
+/** Una llamada que falla sin tocar la base: deja una herramienta ejecutada, y con eso el modelo ya puede redactar. */
+const MUY_LARGO = { nombre: "resumen", argumentos: { periodo: periodo("ultimos_n_dias", { n: 900 }) } };
 
 const METODOS = ["log", "info", "warn", "error", "debug"] as const;
 
@@ -124,21 +127,39 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     expect(mensaje).not.toContain("Consulta anterior");
   });
 
-  test("una aclaración sin cifras pasa tal cual; con markdown, se limpia", async () => {
-    const { textos } = await preguntar("¿cuántos gallos?", [{ texto: "**¿Cuántos se vendieron o cuántos quedan?**" }], { entorno });
-    expect(textos).toEqual(["¿Cuántos se vendieron o cuántos quedan?"]);
+  test("sin ninguna herramienta, lo que redacte el modelo no se envía: se pide la pregunta completa (A2-16)", async () => {
+    for (const delModelo of ["**¿Cuántos se vendieron o cuántos quedan?**", "Ayer se vendieron 40 cervezas.", "Las existencias están agotadas."]) {
+      const { textos, registros } = await preguntar("¿cuántas cervezas?", [{ texto: delModelo }], { entorno });
+      expect(textos, delModelo).toEqual([TEXTOS.repetir]);
+      expect(registros.map((r) => [r.evento, r.funcion])).toEqual([["respuesta_sin_consulta", "sin_herramienta"], ["mensaje", "sin_herramienta"]]);
+      vi.restoreAllMocks();
+    }
   });
 
-  test("guarda: sin resultados, una cifra inventada se bloquea y no hay con qué armar la plantilla", async () => {
-    const { textos, registros } = await preguntar("¿cuántas cervezas se vendieron ayer?", [{ texto: "Ayer se vendieron 40 cervezas." }], { entorno });
-    expect(textos).toEqual([TEXTOS.sinDato]);
-    expect(registros).toContainEqual(expect.objectContaining({ evento: "cifra_sin_respaldo", funcion: "sin_herramienta" }));
+  test.each([
+    ["SALUDO", "saludo", "saludo"], ["GRACIAS", "cortesia", "cortesia"], ["AYUDA", "ayuda", "ayuda"],
+    ["NO_REGISTRADO", "noRegistrado", "no_registrado"], ["SIN_DATO", "sinDato", "sin_dato"],
+    ["SOLO_DATOS", "soloDatos", "solo_datos"], ["ACLARAR", "repetir", "aclarar"],
+  ] as const)("intención cerrada %s: el texto es del servidor (A2-16)", async (clave, deTextos, funcion) => {
+    const { textos, registros } = await preguntar("hola", [{ texto: clave }], { entorno });
+    expect(textos).toEqual([TEXTOS[deTextos]]);
+    expect(registros.map((r) => [r.evento, r.funcion])).toEqual([["mensaje", funcion]]);
   });
 
-  test("guarda: una cifra que el dueño escribió en la pregunta pasa", async () => {
-    const { textos, registros } = await preguntar("¿se puede saber lo de hace 400 días?", [{ texto: "No tengo datos de hace 400 días." }], { entorno });
-    expect(textos).toEqual(["No tengo datos de hace 400 días."]);
+  test("guarda: con una herramienta ejecutada, una cifra que el dueño escribió en la pregunta pasa", async () => {
+    const { textos, registros } = await preguntar("¿y los últimos 900 días?", [
+      { llamadas: [MUY_LARGO] }, { texto: "No puedo consultar los últimos 900 días: es demasiado tiempo." },
+    ], { entorno });
+    expect(textos).toEqual(["No puedo consultar los últimos 900 días: es demasiado tiempo."]);
     expect(registros.map((r) => r.evento)).not.toContain("cifra_sin_respaldo");
+  });
+
+  test("guarda: con una herramienta que solo dio error, una cifra inventada se bloquea y sale el mensaje del servidor para ese error", async () => {
+    const { textos, registros } = await preguntar("¿y los últimos 900 días?", [
+      { llamadas: [MUY_LARGO] }, { texto: "En los últimos 900 días se vendieron 40 cervezas." },
+    ], { entorno });
+    expect(textos).toEqual(["Ese período es demasiado largo para consultarlo de una vez. Pregunte por uno más corto."]);
+    expect(registros).toContainEqual(expect.objectContaining({ evento: "cifra_sin_respaldo", funcion: "resumen" }));
   });
 
   test("el costo sale de usage × precios y se suma al gasto del día", async () => {
@@ -146,27 +167,28 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     const { registros } = await preguntar("hola", guion, { entorno });
     // 2000 × 0.10 + 300 × 0.50 = 350 millonésimas de USD.
     expect(registros.at(-1)).toMatchObject({ evento: "mensaje", tokens_entrada: 2_000, tokens_salida: 300, costo_usd: 0.00035 });
-    expect(await env.ESTADO.get(claves.gasto(momentoGuatemala(AHORA).dia))).toBe("350");
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(350);
     vi.restoreAllMocks();
     await preguntar("gracias", guion, { entorno });
     expect(await gastoDelDia(env, AHORA)).toBeCloseTo(0.0007, 10);
   });
 
   test("CA-9 con el costo real: pasado el presupuesto no se llama más al modelo ese día, y al siguiente sí", async () => {
-    const caro = envCon(proveedor, { PRESUPUESTO_DIARIO_USD: "0.00003" });
-    const guion = [{ texto: "Con gusto." }]; // 100 de entrada y 20 de salida = 20 millonésimas
+    const caro = envCon(proveedor, { PRESUPUESTO_DIARIO_USD: "0.01" });
+    // 40 000 de entrada y 2 000 de salida = 5 000 millonésimas: caben dos preguntas en 10 000.
+    const guion = [{ texto: "GRACIAS", uso: { entrada: 40_000, salida: 2_000 } }];
     const primera = await preguntar("hola", guion, { entorno: caro });
     vi.restoreAllMocks();
     const segunda = await preguntar("hola", guion, { entorno: caro });
     vi.restoreAllMocks();
     const tercera = await preguntar("hola", guion, { entorno: caro });
     vi.restoreAllMocks();
-    expect([primera.textos, segunda.textos, tercera.textos]).toEqual([["Con gusto."], ["Con gusto."], [TEXTOS.topeDia]]);
+    expect([primera.textos, segunda.textos, tercera.textos]).toEqual([[TEXTOS.cortesia], [TEXTOS.cortesia], [TEXTOS.topeDia]]);
     expect(tercera.peticiones).toEqual([]);
     expect(tercera.acciones).toEqual([]);
     expect(tercera.registros.at(-1)).toMatchObject({ evento: "tope_gasto" });
     const manana = await preguntar("hola", guion, { entorno: caro, ahora: new Date(AHORA.getTime() + 86_400_000) });
-    expect(manana.textos).toEqual(["Con gusto."]);
+    expect(manana.textos).toEqual([TEXTOS.cortesia]);
   });
 
   test.each([401, 500])("si el proveedor falla (HTTP %i): la respuesta fija y el código en el registro", async (http) => {
@@ -205,7 +227,8 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
   test("aclaración: el bloque <opciones> no le llega al dueño y queda en KV solo como llamadas", async () => {
     const chat = await hashChat(DUENO, SECRETO);
     const { textos, registros, lineas } = await preguntar("¿cuántos gallos?", [{ texto: CON_BLOQUE }], { entorno });
-    expect(textos).toEqual([ACLARACION]);
+    // La pregunta es la del servidor, no la que redactó el modelo (A2-16).
+    expect(textos).toEqual([TEXTOS.aclararVendidoOQueda]);
     const guardado = (await env.ESTADO.get(claveAclaracion(chat)))!;
     expect(JSON.parse(guardado)).toEqual({ en: AHORA.getTime(), opciones: OPCIONES });
     // Ni la pregunta del dueño ni el texto de la respuesta: solo herramienta y parámetros.
@@ -219,29 +242,34 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     ["una sola opción", `${ACLARACION} <opciones>${JSON.stringify([OPCION_VENTAS])}</opciones>`],
     ["sin cerrar", `${ACLARACION} <opciones>${JSON.stringify(OPCIONES)}`],
     ["parámetros con texto", `${ACLARACION} <opciones>${JSON.stringify([OPCION_VENTAS, { herramienta: "existencias", parametros: { nota: "¿cuántos gallos quedan?" } }])}</opciones>`],
-  ])("aclaración con un bloque inválido (%s): se envía la pregunta y no se guarda nada", async (_caso, delModelo) => {
+  ])("aclaración con un bloque inválido (%s): no se guarda nada y, sin consulta, se pide la pregunta completa", async (_caso, delModelo) => {
     const chat = await hashChat(DUENO, SECRETO);
     const { textos, registros } = await preguntar("¿cuántos gallos?", [{ texto: delModelo }], { entorno });
-    expect(textos).toEqual([ACLARACION]);
+    expect(textos).toEqual([TEXTOS.repetir]);
     expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
-    expect(registros.map((r) => r.evento)).toEqual(["aclaracion_invalida", "mensaje"]);
+    expect(registros.map((r) => r.evento)).toEqual(["aclaracion_invalida", "respuesta_sin_consulta", "mensaje"]);
   });
 
-  test("aclaración: si la guarda bloquea la pregunta del modelo, no se guarda (el dueño no la vio)", async () => {
+  test("aclaración: lo que redacte el modelo junto al bloque no llega al dueño, ni una cifra inventada", async () => {
     const chat = await hashChat(DUENO, SECRETO);
-    const conCifra = `¿De los 40 Gallos, los vendidos o los que quedan?\n<opciones>${JSON.stringify(OPCIONES)}</opciones>`;
-    const { textos, registros } = await preguntar("¿cuántos gallos?", [{ texto: conCifra }], { entorno });
-    expect(textos).toEqual([TEXTOS.sinDato]);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
-    expect(registros.map((r) => r.evento)).toEqual(["cifra_sin_respaldo", "mensaje"]);
+    for (const delModelo of ["¿De los 40 Gallos, los vendidos o los que quedan?", "ACLARAR", ""]) {
+      const conBloque = `${delModelo}\n<opciones>${JSON.stringify(OPCIONES)}</opciones>`;
+      const { textos, registros } = await preguntar("¿cuántos gallos?", [{ texto: conBloque }], { entorno });
+      expect(textos, delModelo).toEqual([TEXTOS.aclararVendidoOQueda]);
+      // Lo que se guarda y lo que se le preguntó salen de las mismas opciones.
+      expect(JSON.parse((await env.ESTADO.get(claveAclaracion(chat)))!).opciones).toEqual(OPCIONES);
+      expect(registros.map((r) => [r.evento, r.funcion])).toEqual([["aclaracion_guardada", "aclarar"], ["mensaje", "aclarar"]]);
+      vi.restoreAllMocks();
+      await env.ESTADO.delete(claveAclaracion(chat));
+    }
   });
 
   test("aclaración: si el mensaje siguiente no coincide con una opción, se borra y va como pregunta nueva", async () => {
     const chat = await hashChat(DUENO, SECRETO);
     await guardarAclaracion(env, chat, OPCIONES, AHORA);
     const despues = new Date(AHORA.getTime() + 60_000);
-    const otra = await preguntar("vendidos ayer", [{ texto: "¿De qué producto?" }], { entorno, ahora: despues });
-    expect(otra.textos).toEqual(["¿De qué producto?"]);
+    const otra = await preguntar("vendidos ayer", [{ texto: "ACLARAR" }], { entorno, ahora: despues });
+    expect(otra.textos).toEqual([TEXTOS.repetir]);
     expect(mensajeRecibido(otra.peticiones[0]!)).toContain("<mensaje_del_dueno>\nvendidos ayer\n</mensaje_del_dueno>");
     expect(herramientasAbiertas(otra.peticiones[0]!)).toBe(true);
     expect(otra.registros.map((r) => r.evento)).toEqual(["mensaje"]);
@@ -249,7 +277,7 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     vi.restoreAllMocks();
 
     // Ya no hay aclaración: «vendidos» a secas también es una pregunta nueva.
-    const tarde = await preguntar("vendidos", [{ texto: "¿De qué producto?" }], { entorno, ahora: new Date(despues.getTime() + 1_000) });
+    const tarde = await preguntar("vendidos", [{ texto: "ACLARAR" }], { entorno, ahora: new Date(despues.getTime() + 1_000) });
     expect(mensajeRecibido(tarde.peticiones[0]!)).toContain("<mensaje_del_dueno>\nvendidos\n</mensaje_del_dueno>");
     expect(tarde.registros.map((r) => r.evento)).toEqual(["mensaje"]);
   });
@@ -257,10 +285,10 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
   test("aclaración: a los 10 minutos ya venció y «vendidos» va como pregunta nueva", async () => {
     const chat = await hashChat(DUENO, SECRETO);
     await guardarAclaracion(env, chat, OPCIONES, AHORA);
-    const { peticiones, registros, textos } = await preguntar("vendidos", [{ texto: "¿De qué producto?" }], {
+    const { peticiones, registros, textos } = await preguntar("vendidos", [{ texto: "ACLARAR" }], {
       entorno, ahora: new Date(AHORA.getTime() + 10 * 60_000),
     });
-    expect(textos).toEqual(["¿De qué producto?"]);
+    expect(textos).toEqual([TEXTOS.repetir]);
     expect(mensajeRecibido(peticiones[0]!)).toContain("<mensaje_del_dueno>\nvendidos\n</mensaje_del_dueno>");
     expect(registros.map((r) => r.evento)).toEqual(["mensaje"]);
     expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
@@ -268,7 +296,7 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
 
   test("aclaración: la de un chat no vale para otro", async () => {
     await guardarAclaracion(env, await hashChat(DUENO, SECRETO), OPCIONES, AHORA);
-    const { peticiones, registros } = await preguntar("vendidos", [{ texto: "¿De qué producto?" }], { entorno, chat: 5550002222 });
+    const { peticiones, registros } = await preguntar("vendidos", [{ texto: "ACLARAR" }], { entorno, chat: 5550002222 });
     expect(mensajeRecibido(peticiones[0]!)).toContain("<mensaje_del_dueno>\nvendidos\n</mensaje_del_dueno>");
     expect(registros.map((r) => r.evento)).toEqual(["mensaje"]);
   });
@@ -281,13 +309,13 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     expect(registros).toContainEqual(expect.objectContaining({ evento: "herramienta", funcion: "resumen", error_herramienta: "base_no_disponible" }));
     expect(registros.at(-1)).toMatchObject({ evento: "error", codigo_error: "herramienta", error_herramienta: "base_no_disponible", funcion: "resumen" });
     // Los tokens de la petición que sí se hizo se cobran igual.
-    expect(await env.ESTADO.get(claves.gasto(momentoGuatemala(AHORA).dia))).toBe("20");
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(20);
   });
 
   test("una respuesta de más de 4096 caracteres se parte y llega entera (CA-14)", async () => {
     const largo = Array.from({ length: 700 }, (_, i) => `palabra${"abcdefghij"[i % 10]}`).join(" ");
     expect(largo.length).toBeGreaterThan(4096);
-    const { textos } = await preguntar("hola", [{ texto: largo }], { entorno });
+    const { textos } = await preguntar("¿y los últimos 900 días?", [{ llamadas: [MUY_LARGO] }, { texto: largo }], { entorno });
     expect(textos.length).toBe(2);
     for (const trozo of textos) expect(trozo.length).toBeLessThanOrEqual(4096);
     expect(textos.join(" ")).toBe(largo);
@@ -311,6 +339,7 @@ describe("seguimiento: ultima:<hash> (T12)", () => {
     expect(TTL_ULTIMA_S).toBe(900);
     const guardado = await env.ESTADO.get(claveUltima(chat));
     expect(JSON.parse(guardado!)).toEqual({
+      v: 2,
       en: AHORA.getTime(),
       consultas: [{ funcion: "ventas", parametros: VENTAS_GALLO.argumentos }],
     });
@@ -334,16 +363,20 @@ describe("seguimiento: ultima:<hash> (T12)", () => {
   });
 
   test("qué se recuerda", () => {
+    const resumen = (tipo: string) => ({ periodo: periodo(tipo) });
+    const existencias = { producto_ids: [3], categorias: null, orden: null, limite: null };
     // Las consultas en paralelo de la última ronda con datos.
     expect(consultasParaRecordar([
-      ejecucion(1, "ventas", { a: 1 }), ejecucion(2, "ventas", { a: 2 }), ejecucion(2, "existencias", { a: 3 }),
-    ])).toEqual([{ funcion: "ventas", parametros: { a: 2 } }, { funcion: "existencias", parametros: { a: 3 } }]);
-    // Una consulta que falló no se recuerda.
-    expect(consultasParaRecordar([ejecucion(1, "ventas", { a: 1 }, { error: { codigo: "fecha_futura" } })])).toEqual([]);
-    // Solo búsqueda (pregunta de precio): lo que normalizó el servidor, y solo si encontró algo.
+      ejecucion(1, "resumen", resumen("ayer")), ejecucion(2, "resumen", resumen("hoy")), ejecucion(2, "existencias", existencias),
+    ])).toEqual([{ funcion: "resumen", parametros: resumen("hoy") }, { funcion: "existencias", parametros: existencias }]);
+    // Una consulta que falló no se recuerda; tampoco una función que no existe o con parámetros fuera del esquema.
+    expect(consultasParaRecordar([ejecucion(1, "resumen", resumen("ayer"), { error: { codigo: "fecha_futura" } })])).toEqual([]);
+    expect(consultasParaRecordar([ejecucion(1, "otra_funcion", resumen("ayer"))])).toEqual([]);
+    expect(consultasParaRecordar([ejecucion(1, "resumen", { periodo: "ayer" })])).toEqual([]);
+    // Solo búsqueda (pregunta de precio): los ids que encontró, nunca el texto, y solo si encontró algo (A2-03).
     expect(consultasParaRecordar([
-      ejecucion(1, "buscar_productos", { texto: "¿A cómo está la Michelada, pues?" }, { texto_buscado: "michelada", productos: [{}] }),
-    ])).toEqual([{ funcion: "buscar_productos", parametros: { texto: "michelada" } }]);
+      ejecucion(1, "buscar_productos", { texto: "¿A cómo está la Michelada, pues?" }, { texto_buscado: "michelada", productos: [{ producto_id: 7, nombre: "Michelada" }] }),
+    ])).toEqual([{ funcion: "buscar_productos", parametros: { producto_ids: [7] } }]);
     expect(consultasParaRecordar([
       ejecucion(1, "buscar_productos", { texto: "una frase cualquiera del dueño" }, { texto_buscado: "una frase cualquiera del dueño", productos: [] }),
     ])).toEqual([]);
@@ -352,7 +385,7 @@ describe("seguimiento: ultima:<hash> (T12)", () => {
 
   test("algo mal guardado cuenta como nada", async () => {
     const chat = await hashChat(DUENO, SECRETO);
-    for (const valor of ["no es json", "{}", '{"en":"x","consultas":[]}', JSON.stringify({ en: AHORA.getTime(), consultas: [{ funcion: "DROP TABLE", parametros: {} }, 5, null] })]) {
+    for (const valor of ["no es json", "{}", '{"v":2,"en":"x","consultas":[]}', JSON.stringify({ v: 2, en: AHORA.getTime(), consultas: [{ funcion: "DROP TABLE", parametros: {} }, 5, null] })]) {
       await env.ESTADO.put(claveUltima(chat), valor);
       expect(await leerUltima(env, chat, AHORA)).toEqual([]);
     }
@@ -501,7 +534,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     const chat = await hashChat(DUENO, SECRETO);
     // 1. El dueño pregunta algo ambiguo; el modelo busca el producto y pregunta, con el bloque.
     const primera = await preguntar("¿cuántos gallos?", [{ llamadas: [BUSCAR_GALLO] }, { texto: CON_BLOQUE }], { entorno });
-    expect(primera.textos).toEqual([ACLARACION]);
+    expect(primera.textos).toEqual([TEXTOS.aclararVendidoOQueda]);
     expect(primera.registros.map((r) => r.evento)).toEqual(["herramienta", "aclaracion_guardada", "mensaje"]);
     expect(JSON.parse((await env.ESTADO.get(claveAclaracion(chat)))!).opciones).toEqual(OPCIONES);
     vi.restoreAllMocks();
@@ -529,6 +562,17 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     // La aclaración se gastó y la consulta queda como «última», para un «¿y antier?».
     expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
     expect(JSON.parse((await env.ESTADO.get(claveUltima(chat)))!).consultas).toEqual([{ funcion: "ventas", parametros: OPCION_VENTAS.parametros }]);
+  });
+
+  test("un bloque de opciones junto a una respuesta con datos no la convierte en pregunta", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    const { textos, registros } = await preguntar("¿cuántos gallos se vendieron ayer?", [
+      { llamadas: [BUSCAR_GALLO] }, { llamadas: [VENTAS_GALLO] },
+      { texto: `${RESPUESTA_VENTAS}\n<opciones>${JSON.stringify(OPCIONES)}</opciones>` },
+    ], { entorno });
+    expect(textos).toEqual([RESPUESTA_VENTAS]);
+    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(registros.map((r) => r.evento)).toEqual(["herramienta", "herramienta", "aclaracion_invalida", "mensaje"]);
   });
 
   test("aclaración: «los dos» ejecuta las dos opciones", async () => {
@@ -566,7 +610,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
       { herramienta: "existencias", parametros: { ...OPCION_EXISTENCIAS.parametros, producto_ids: null, categorias } },
     ])}</opciones>`;
     const buena = await preguntar("¿cuántas chelas?", [{ texto: porCategoria(["cerveza"]) }], { entorno });
-    expect(buena.textos).toEqual(["¿Las vendidas o las que quedan?"]);
+    expect(buena.textos).toEqual([TEXTOS.aclararVendidoOQueda]);
     expect(buena.registros.map((r) => r.evento)).toEqual(["aclaracion_guardada", "mensaje"]);
     const guardado = JSON.parse((await env.ESTADO.get(claveAclaracion(chat)))!);
     expect(guardado.opciones.map((o: Opcion) => o.parametros.categorias)).toEqual([["Cervezas"], ["Cervezas"]]);
@@ -574,8 +618,8 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     await env.ESTADO.delete(claveAclaracion(chat));
 
     const mala = await preguntar("¿cuántas chelas?", [{ texto: porCategoria(["las chelas que pidió el dueño"]) }], { entorno });
-    expect(mala.textos).toEqual(["¿Las vendidas o las que quedan?"]);
-    expect(mala.registros.map((r) => r.evento)).toEqual(["aclaracion_invalida", "mensaje"]);
+    expect(mala.textos).toEqual([TEXTOS.repetir]);
+    expect(mala.registros.map((r) => r.evento)).toEqual(["aclaracion_invalida", "respuesta_sin_consulta", "mensaje"]);
     expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
   });
 
@@ -589,7 +633,8 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     const primera = await preguntar("¿cuántos gallos quedan?", [
       { llamadas: [BUSCAR_GALLO] }, { texto: `${pregunta}\n<opciones>${JSON.stringify([opcion(1), opcion(2)])}</opciones>` },
     ], { entorno });
-    expect(primera.textos).toEqual([pregunta]);
+    // La pregunta la escribe el servidor con los nombres del catálogo de las opciones (A2-16).
+    expect(primera.textos).toEqual(["¿De cuál: Gallo o Gallo lata? Puede contestar con el nombre o «los dos»."]);
     expect(primera.registros.map((r) => r.evento)).toEqual(["herramienta", "aclaracion_guardada", "mensaje"]);
     const crudo = (await env.ESTADO.get(claveAclaracion(chat)))!;
     expect(JSON.parse(crudo).opciones).toEqual([{ ...opcion(1), nombre: "gallo" }, { ...opcion(2), nombre: "gallo lata" }]);
@@ -625,7 +670,8 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     vi.restoreAllMocks();
     // Sin buscar_productos en esa conversación, ni siquiera los ids buenos valen.
     const sinBusqueda = await preguntar("¿cuántos gallos quedan?", [{ texto: bloque.replaceAll("99", "2") }], { entorno });
-    expect(sinBusqueda.registros.map((r) => r.evento)).toEqual(["aclaracion_invalida", "mensaje"]);
+    expect(sinBusqueda.textos).toEqual([TEXTOS.repetir]);
+    expect(sinBusqueda.registros.map((r) => r.evento)).toEqual(["aclaracion_invalida", "respuesta_sin_consulta", "mensaje"]);
     expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
   });
 
@@ -768,7 +814,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     }
 
     // Estado: el gasto del día y la última consulta (las dos de la última ronda).
-    expect(await env.ESTADO.get(claves.gasto("2026-11-19"))).toBe("870");
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(870);
     expect(JSON.parse((await env.ESTADO.get(claveUltima(chat)))!).consultas).toEqual([
       { funcion: "ventas", parametros: VENTAS_GALLO.argumentos },
       { funcion: "existencias", parametros: EXISTENCIAS_GALLO.argumentos },

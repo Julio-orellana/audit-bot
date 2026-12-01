@@ -235,10 +235,16 @@ describe("banco completo: las tablas de §4 a §7", () => {
     expect(banco.casos.find(c => c.id === "C07-a")).toMatchObject({ esperado: { herramienta: "buscar_productos" } });
   });
 
-  test("hay 84 casos de núcleo y 176 en el completo, que incluye al núcleo", () => {
+  test("cada decisión sobre el PR #23 y la presentación pedida tienen su caso en el completo", () => {
+    for (const id of ["V22-e", "I02-f", "V21-e", "I09-e", "V14-d"]) {
+      expect(banco.casos.find(c => c.id === id), id).toMatchObject({ conjunto: "completo", origen: "adicional" });
+    }
+  });
+
+  test("hay 84 casos de núcleo y 181 en el completo, que incluye al núcleo", () => {
     expect(nucleo.casos).toHaveLength(84);
-    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(176);
-    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(92);
+    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(181);
+    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(97);
     expect(filtrarConjunto(banco, "completo").referencia).toBe(nucleo.referencia);
   });
 
@@ -248,9 +254,10 @@ describe("banco completo: las tablas de §4 a §7", () => {
       for (const esperada of llamadas(caso)) {
         if (!esperada.productos) continue;
         const filas = buscarEnCatalogo(catalogo, esperada.busqueda!).productos;
-        // `ventas` pide productos base; `existencias`, el producto que salió en la búsqueda.
-        const campo = esperada.herramienta === "ventas" ? "producto_base_id" : "producto_id";
-        const ids = new Set(filas.map(f => f[campo]));
+        // `ventas` pide productos base o la presentación que nombró el dueño (`V14-d`);
+        // `existencias`, el producto que salió en la búsqueda.
+        const campos = esperada.herramienta === "ventas" ? ["producto_base_id", "producto_id"] : ["producto_id"];
+        const ids = new Set(filas.flatMap(f => campos.map(campo => f[campo])));
         for (const clave of esperada.productos) {
           expect(ids.has(catalogo.porClave.get(clave)!.id), `${caso.id}: «${esperada.busqueda}» no trae ${clave}`).toBe(true);
         }

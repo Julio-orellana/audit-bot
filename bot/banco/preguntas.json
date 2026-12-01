@@ -466,6 +466,15 @@
       "esperado": {"herramienta":"ventas","productos":["gallo","corona","jugo_preparado"],"busqueda":"michelada","periodo":null}
     },
     {
+      "id": "V14-d",
+      "texto": "¿cuántas micheladas gallo salieron el martes?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "Presentación pedida (reglas para Luna, 30/11): ventas trae el Gallo entero con la michelada marcada como pedida; la cifra es la de la michelada.",
+      "esperado": {"herramienta":"ventas","productos":["michelada_gallo"],"busqueda":"michelada gallo","periodo":{"tipo":"dia_semana","dia_semana":"martes"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
+    },
+    {
       "id": "V15-a",
       "texto": "¿Qué fue lo más vendido ayer?",
       "tipo": "normal",
@@ -664,6 +673,15 @@
       "esperado": {"herramienta":"ventas","productos":["corona"],"busqueda":"corona","periodo":null}
     },
     {
+      "id": "V21-e",
+      "texto": "¿cómo va el jugo preparado?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "Decisión de Julio sobre el PR #23: «¿cómo va la X?» con cualquier X que no sea la venta es este mes, aunque X no esté en el diccionario.",
+      "esperado": {"herramienta":"ventas","productos":["jugo_preparado"],"busqueda":"jugo preparado","periodo":{"tipo":"este_mes"},"periodo_resuelto":{"desde":"2026-11-01","hasta":"2026-11-25"}}
+    },
+    {
       "id": "V22-a",
       "texto": "¿A cuánto vendemos la michelada?",
       "tipo": "normal",
@@ -687,6 +705,15 @@
       "conjunto": "completo",
       "nota": "«litro» junto a otro producto no es Gallo litro. Se pide el precio porque el catálogo sintético no tiene Old Parr.",
       "esperado": {"herramienta":"buscar_productos","parametros":{"texto":"old parr litro"}}
+    },
+    {
+      "id": "V22-e",
+      "texto": "¿a cuánto dejamos el Bacardí litro?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "Decisión de Julio sobre el PR #23: «litro» junto a un nombre que el diccionario no conoce no es Gallo litro. Bacardí no está en el catálogo sintético: se espera la búsqueda, como en V22-d.",
+      "esperado": {"herramienta":"buscar_productos","parametros":{"texto":"bacardi litro"}}
     },
     {
       "id": "I01-a",
@@ -768,6 +795,15 @@
       "conjunto": "completo",
       "nota": "«puro» es un intensificador: no se buscan cigarros (decisión de Julio, 30/11).",
       "esperado": {"herramienta":"existencias","productos":["gallo"],"busqueda":"gallo"}
+    },
+    {
+      "id": "I02-f",
+      "texto": "¿hay puro Bacardí en bodega?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "Decisión de Julio sobre el PR #23: «puro» delante de un nombre es «solo», no cigarros, aunque el diccionario no conozca el nombre. Como en C07-a, se busca primero.",
+      "esperado": {"herramienta":"buscar_productos","parametros":{"texto":"bacardi"}}
     },
     {
       "id": "I03-a",
@@ -954,6 +990,15 @@
       "conjunto": "completo",
       "nota": "«¿cómo vamos de…?» con un producto o categoría pregunta cuánto queda, sin período (decisión de Julio, 30/11).",
       "esperado": {"herramienta":"existencias","parametros":{"categorias":["Gaseosas"]}}
+    },
+    {
+      "id": "I09-e",
+      "texto": "¿cuánto quedó de Red Bull?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "Decisión de Julio sobre el PR #23: «¿cuánto quedó de <producto o categoría>?» son las existencias; «¿cuánto quedó?» solo sigue siendo el resumen.",
+      "esperado": {"herramienta":"existencias","productos":["red_bull"],"busqueda":"red bull"}
     },
     {
       "id": "I10-a",

@@ -3,9 +3,11 @@
  *
  *   POST /telegram
  *     1. Secreto: X-Telegram-Bot-Api-Secret-Token contra TELEGRAM_WEBHOOK_SECRET, en tiempo constante → si no, 401.
+ *        El cuerpo se lee con un tope de bytes (`MAX_CUERPO_BYTES`) antes de interpretarlo.
  *     2. Solo chats privados y de la lista blanca (TELEGRAM_CHAT_IDS + TELEGRAM_CHAT_ID_ADMIN) → si no, 200 sin hacer nada.
  *     3. 200 inmediato; el resto corre en ctx.waitUntil (003 plan §2):
- *        duplicado por update_id (KV `upd:<id>`, 24 h) → topes → «escribiendo…» →
+ *        admisión: duplicado por update_id (KV `upd:<id>`, 24 h) y topes del chat, leídos a la
+ *        vez; con el cupo ya cerrado no se escribe nada → «escribiendo…» →
  *        ¿respuesta a una aclaración? (KV `aclaracion:<chat>`, 10 min) → modelo con
  *        herramientas → guarda de cifras → envío (partido si pasa de 4096) → gasto y registro.
  *        Si se acaba el tiempo con resultados en mano (no solo de buscar_productos), se
@@ -15,13 +17,14 @@
  * Los comandos y los mensajes que no son texto reciben un texto fijo, sin modelo.
  * Todo lo de una pregunta está en pregunta.ts.
  */
+import { guardarAclaracion, type Opcion } from "./aclaracion";
 import type { Env } from "./env";
 import { LIMITES } from "./modelo";
 import { responderPregunta, type OpcionesPregunta } from "./pregunta";
 import { hashChat, registrar, type Evento, type Registro } from "./registro";
-import { enviarEscribiendo, enviarMensaje, esUpdate, type Mensaje } from "./telegram";
+import { enviarEscribiendo, enviarMensaje, esUpdate, type Mensaje, type Plazo } from "./telegram";
 import { TEXTOS } from "./textos";
-import { contarMensaje, hayPresupuesto, leerTopes } from "./topes";
+import { anotarMensaje, cotaDePregunta, cupoCerrado, leerCupo, leerTopes, mensajesDelDia, reservarGasto } from "./topes";
 
 export const RUTA_WEBHOOK = "/telegram";
 export const ENCABEZADO_SECRETO = "X-Telegram-Bot-Api-Secret-Token";
@@ -55,9 +58,53 @@ export function chatsAutorizados(env: Env): Set<string> {
 
 const vacia = (status: number) => new Response(null, { status });
 
+/**
+ * Tope del cuerpo de un update (A2-09). Un mensaje de texto de Telegram tiene como mucho
+ * 4096 caracteres; con todo escapado, sus entidades y un mensaje citado no llega a 128 KB.
+ */
+export const MAX_CUERPO_BYTES = 128 * 1024;
+
+/**
+ * El cuerpo como JSON, o `undefined` si no se puede usar. El tamaño se limita ANTES de
+ * interpretar nada: si el encabezado declara más del tope, el cuerpo ni se lee; y al
+ * leerlo se cuentan los bytes de verdad, por si el encabezado falta o miente.
+ */
+export async function leerCuerpo(request: Request): Promise<unknown> {
+  const declarado = request.headers.get("content-length");
+  if (declarado !== null && !(/^\d{1,9}$/.test(declarado) && Number(declarado) <= MAX_CUERPO_BYTES)) return undefined;
+  if (request.body === null) return undefined;
+  const lector = request.body.getReader();
+  const trozos: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await lector.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_CUERPO_BYTES) {
+        await lector.cancel().catch(() => undefined);
+        return undefined;
+      }
+      trozos.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let lugar = 0;
+    for (const trozo of trozos) {
+      bytes.set(trozo, lugar);
+      lugar += trozo.byteLength;
+    }
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes)) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
 async function registrarChat(evento: Evento, chatId: number, env: Env): Promise<void> {
   registrar({ evento, chat: await hashChat(chatId, env.TELEGRAM_WEBHOOK_SECRET) });
 }
+
+/** Largo máximo de una pregunta que se le pasa al modelo, en caracteres. */
+export const MAX_PREGUNTA = 1000;
 
 const COMANDO = /^\/(start|ayuda|help)(?:@\w+)?(?:\s|$)/i;
 
@@ -67,18 +114,43 @@ function respuestaFija(mensaje: Mensaje): { funcion: string; texto: string } | n
   const comando = COMANDO.exec(mensaje.text.trim())?.[1]?.toLowerCase();
   if (comando === "start") return { funcion: "start", texto: TEXTOS.saludo };
   if (comando) return { funcion: "ayuda", texto: TEXTOS.ayuda };
+  // Una pregunta de verdad es corta: lo demás no se le entrega al modelo (A2-09).
+  if (mensaje.text.length > MAX_PREGUNTA) return { funcion: "muy_largo", texto: TEXTOS.muyLargo };
   return null;
 }
 
-async function responder(env: Env, chatId: number, texto: string, chat: string): Promise<boolean> {
-  const envio = await enviarMensaje(env, chatId, texto);
+/**
+ * Cloudflare cancela lo pendiente en `waitUntil` a los 30 s del 200. El envío a Telegram
+ * tiene que terminar antes: su plazo vence a los 29 s de haber llegado el mensaje (A2-11).
+ */
+export const PLAZO_ENTREGA_MS = 29_000;
+
+async function responder(env: Env, chatId: number, texto: string, chat: string, plazo: Plazo): Promise<boolean> {
+  const envio = await enviarMensaje(env, chatId, texto, plazo);
   if (!envio.ok) {
     registrar({
       evento: "envio_fallido", chat,
-      codigo_error: envio.http === undefined ? "telegram_red" : "telegram_http", http: envio.http,
+      codigo_error: envio.sinTiempo ? "telegram_tiempo" : envio.http === undefined ? "telegram_red" : "telegram_http",
+      http: envio.http,
     });
   }
   return envio.ok;
+}
+
+/**
+ * Activa una aclaración (A2-08). Se llama solo cuando su pregunta YA se le entregó al
+ * dueño: una pregunta que nunca vio no puede quedar esperando su «vendidos». Y solo si
+ * este sigue siendo el último mensaje del chat: si mientras se contestaba llegó otro
+ * (`secuencia` ya no es el contador del día), la respuesta corta siguiente sería a ese otro.
+ */
+async function activarAclaracion(env: Env, chat: string, opciones: Opcion[], ahora: Date, secuencia: number): Promise<boolean> {
+  try {
+    if ((await mensajesDelDia(env, chat, ahora)) !== secuencia) return false;
+    return await guardarAclaracion(env, chat, opciones, ahora);
+  } catch {
+    registrar({ evento: "error", chat, codigo_error: "kv" });
+    return false;
+  }
 }
 
 /**
@@ -91,54 +163,76 @@ export async function procesar(
   const reloj = opciones.reloj ?? Date.now;
   const inicio = reloj();
   const chatId = mensaje.chat.id;
+  const plazo: Plazo = { vence: inicio + PLAZO_ENTREGA_MS, reloj };
   let chat: string | undefined;
   try {
     chat = await hashChat(chatId, env.TELEGRAM_WEBHOOK_SECRET);
 
+    // Admisión (A2-04 y A2-15). Una sola ida a KV para leer la marca del update y los
+    // contadores del chat; después, y solo si el mensaje se va a contar, una sola ida para
+    // escribir, con la marca del update entre lo primero que se escribe. Antes de esa
+    // escritura no se llama a Telegram ni al modelo.
     const clave = claveDuplicado(updateId);
-    if ((await env.ESTADO.get(clave)) !== null) {
+    const [marca, cupo] = await Promise.all([env.ESTADO.get(clave), leerCupo(env, chat, ahora)]);
+    if (marca !== null) {
       registrar({ evento: "duplicado", chat });
       return;
     }
-    await env.ESTADO.put(clave, "1", { expirationTtl: TTL_DUPLICADO_S });
 
     const topes = leerTopes(env);
     if (topes.configInvalida) registrar({ evento: "error", codigo_error: "config_invalida" });
 
-    const cupo = await contarMensaje(env, chat, ahora, topes);
-    if (!cupo.permitido) {
-      registrar({ evento: cupo.motivo === "dia" ? "tope_mensajes_dia" : "tope_mensajes_minuto", chat });
-      if (cupo.avisar) await responder(env, chatId, cupo.motivo === "dia" ? TEXTOS.topeDia : TEXTOS.topeMinuto, chat);
+    // Cupo ya cerrado y aviso ya dado: se descarta sin escribir nada, ni la marca del update.
+    const cerrado = cupoCerrado(cupo, topes);
+    if (cerrado !== null) {
+      registrar({ evento: cerrado === "dia" ? "tope_mensajes_dia" : "tope_mensajes_minuto", chat });
+      return;
+    }
+
+    const [, admision] = await Promise.all([
+      env.ESTADO.put(clave, "1", { expirationTtl: TTL_DUPLICADO_S }),
+      anotarMensaje(env, cupo, topes),
+    ]);
+    if (!admision.permitido) {
+      registrar({ evento: admision.motivo === "dia" ? "tope_mensajes_dia" : "tope_mensajes_minuto", chat });
+      await responder(env, chatId, admision.motivo === "dia" ? TEXTOS.topeDia : TEXTOS.topeMinuto, chat, plazo);
       return;
     }
 
     const fija = respuestaFija(mensaje);
     if (fija !== null) {
-      await responder(env, chatId, fija.texto, chat);
+      await responder(env, chatId, fija.texto, chat, plazo);
       registrar({ evento: "mensaje", chat, funcion: fija.funcion, duracion_ms: reloj() - inicio });
       return;
     }
 
-    // Es una pregunta: se va a llamar al modelo, así que antes se mira el gasto del día.
-    if (!(await hayPresupuesto(env, ahora, topes))) {
-      await responder(env, chatId, TEXTOS.topeDia, chat);
+    // Es una pregunta: se va a llamar al modelo. Antes se RESERVA su gasto (A2-05): lo que
+    // queda del presupuesto del día, hasta la cota de una pregunta. Sin saldo, no se llama.
+    const limites = { ...LIMITES, ...opciones.limites };
+    const reserva = { id: String(updateId), micro: 0 };
+    reserva.micro = await reservarGasto(env, ahora, topes, reserva.id, cotaDePregunta(topes, limites));
+    if (reserva.micro === 0) {
+      await responder(env, chatId, TEXTOS.topeDia, chat, plazo);
       registrar({ evento: "tope_gasto", chat, funcion: "tope", duracion_ms: reloj() - inicio });
       return;
     }
 
     // «escribiendo…» sale a la vez que la consulta: no la retrasa.
     const escribiendo = enviarEscribiendo(env, chatId);
-    const limites = { ...LIMITES, ...opciones.limites };
-    const { texto, registro } = await responderPregunta(
-      env, chat, mensaje.text!, ahora, inicio + limites.totalMs, topes, opciones,
+    const { texto, registro, aclaracion } = await responderPregunta(
+      env, chat, mensaje.text!, ahora, inicio + limites.totalMs, topes, reserva, opciones,
     );
-    await responder(env, chatId, texto, chat);
+    const entregado = await responder(env, chatId, texto, chat, plazo);
     await escribiendo;
+    if (aclaracion !== undefined) {
+      const guardada = entregado && await activarAclaracion(env, chat, aclaracion, ahora, admision.secuencia);
+      registrar({ evento: guardada ? "aclaracion_guardada" : "aclaracion_no_entregada", chat, funcion: registro.funcion });
+    }
     const linea: Registro = { ...registro, chat, duracion_ms: reloj() - inicio };
     registrar(linea);
   } catch {
     registrar({ evento: "error", chat, codigo_error: "inesperado", duracion_ms: reloj() - inicio });
-    if (chat) await responder(env, chatId, TEXTOS.falla, chat).catch(() => undefined);
+    if (chat) await responder(env, chatId, TEXTOS.falla, chat, plazo).catch(() => undefined);
   }
 }
 
@@ -154,13 +248,7 @@ export default {
 
     // Con el secreto correcto el cuerpo viene de Telegram; si algo no se entiende se
     // contesta 200 igual, para que Telegram no lo reintente sin fin.
-    let cuerpo: unknown;
-    try {
-      cuerpo = await request.json();
-    } catch {
-      registrar({ evento: "update_invalido" });
-      return vacia(200);
-    }
+    const cuerpo = await leerCuerpo(request);
     if (!esUpdate(cuerpo)) {
       registrar({ evento: "update_invalido" });
       return vacia(200);

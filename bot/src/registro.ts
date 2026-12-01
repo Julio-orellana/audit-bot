@@ -3,11 +3,11 @@
  * la duración, los tokens, el costo, las rondas y un código de error.
  *
  * Nunca el texto de la pregunta ni de la respuesta, ni tokens o secretos. Por eso
- * no hay ningún campo de texto libre: `evento` y `codigo_error` son listas
- * cerradas y los mensajes de las excepciones no se registran (un fallo de `fetch`
+ * no hay ningún campo de texto libre: `evento`, `funcion`, `codigo_error` y
+ * `error_herramienta` son listas cerradas y los mensajes de las excepciones no se registran (un fallo de `fetch`
  * puede traer la URL de Telegram, que lleva el token del bot).
  */
-import { CODIGOS_ERROR } from "./herramientas";
+import { CODIGOS_ERROR, HERRAMIENTAS } from "./herramientas";
 import { CODIGOS_MODELO, type CodigoConversacion } from "./modelo";
 
 export type Evento =
@@ -24,14 +24,18 @@ export type Evento =
   | "envio_fallido"
   /** Una herramienta que pidió el modelo (una línea por llamada). */
   | "herramienta"
+  /** El modelo redactó sin haber ejecutado ninguna herramienta: su texto no se envió (A2-16). */
+  | "respuesta_sin_consulta"
   /** La guarda de cifras bloqueó la respuesta del modelo y se envió la plantilla (003 R1). */
   | "cifra_sin_respaldo"
   /** Se acabó el tiempo con resultados en mano y se envió la plantilla con ellos (003 R3). */
   | "fuera_de_tiempo_plantilla"
-  /** El modelo pidió una aclaración y sus opciones quedaron guardadas en `aclaracion:` (plan §6). */
+  /** El modelo pidió una aclaración, la pregunta se entregó y sus opciones quedaron guardadas en `aclaracion:` (plan §6). */
   | "aclaracion_guardada"
   /** El modelo mandó un bloque de opciones que no pasó la validación: no se guardó nada. */
   | "aclaracion_invalida"
+  /** La pregunta de la aclaración no se le pudo entregar al dueño, o llegó otro mensaje antes: no quedó activa. */
+  | "aclaracion_no_entregada"
   /** El dueño eligió una opción con un mensaje corto y el servidor la ejecutó sin pasar el texto al modelo. */
   | "aclaracion_elegida"
   | "error";
@@ -41,6 +45,8 @@ export type CodigoError =
   | "kv"
   | "telegram_http"
   | "telegram_red"
+  /** No quedaba tiempo del plazo de entrega para enviar (o seguir enviando) la respuesta. */
+  | "telegram_tiempo"
   | "inesperado"
   /** Fallas de la conversación con el modelo (`modelo/tipos.ts` y `modelo/conversar.ts`). */
   | CodigoConversacion;
@@ -68,17 +74,35 @@ export interface Registro {
 const EVENTOS = new Set<string>([
   "secreto_invalido", "update_invalido", "update_ignorado", "duplicado", "no_autorizado",
   "no_privado", "mensaje", "tope_mensajes_dia", "tope_mensajes_minuto", "tope_gasto", "envio_fallido",
-  "herramienta", "cifra_sin_respaldo", "fuera_de_tiempo_plantilla",
-  "aclaracion_guardada", "aclaracion_invalida", "aclaracion_elegida", "error",
+  "herramienta", "respuesta_sin_consulta", "cifra_sin_respaldo", "fuera_de_tiempo_plantilla",
+  "aclaracion_guardada", "aclaracion_invalida", "aclaracion_no_entregada", "aclaracion_elegida", "error",
 ]);
 const CODIGOS = new Set<string>([
-  "config_invalida", "kv", "telegram_http", "telegram_red", "inesperado",
-  ...CODIGOS_MODELO, "tiempo_total", "herramienta",
+  "config_invalida", "kv", "telegram_http", "telegram_red", "telegram_tiempo", "inesperado",
+  ...CODIGOS_MODELO, "tiempo_total", "herramienta", "presupuesto",
 ]);
 /** Lo único que puede salir en `error_herramienta`: los códigos cerrados de las herramientas. */
 const CODIGOS_HERRAMIENTA = new Set<string>([...CODIGOS_ERROR, "demasiadas_llamadas"]);
 const HASH = /^[0-9a-f]{16}$/;
 const FUNCION = /^[a-z_]{1,40}$/;
+
+/**
+ * Los motivos internos que pueden ir en `funcion`, además de las 6 herramientas: qué
+ * respuesta fija se envió o qué eligió el dueño en una aclaración.
+ */
+export const FUNCIONES_INTERNAS = [
+  "solo_texto", "start", "ayuda", "muy_largo", "tope", "modelo", "solo_consulta", "sin_herramienta", "las_dos", "todas",
+  // Intenciones cerradas del modelo cuando no consultó nada, y la aclaración que escribe el servidor (A2-16).
+  "saludo", "cortesia", "no_registrado", "sin_dato", "solo_datos", "aclarar",
+] as const;
+
+/**
+ * Lo único que puede salir en `funcion` (A2-06). El nombre de una herramienta lo escribe
+ * el proveedor del modelo: uno que no sea de las 6 es texto ajeno, aunque parezca un
+ * nombre, y en su lugar sale `FUNCION_DESCONOCIDA`.
+ */
+const FUNCIONES = new Set<string>([...HERRAMIENTAS.map((h) => h.name), ...FUNCIONES_INTERNAS]);
+export const FUNCION_DESCONOCIDA = "desconocida";
 
 function numero(valor: unknown): number | undefined {
   return typeof valor === "number" && Number.isFinite(valor) ? valor : undefined;
@@ -93,7 +117,9 @@ export function depurar(entrada: Registro): Record<string, string | number> {
     evento: EVENTOS.has(entrada.evento) ? entrada.evento : "error",
   };
   if (typeof entrada.chat === "string" && HASH.test(entrada.chat)) salida.chat = entrada.chat;
-  if (typeof entrada.funcion === "string" && FUNCION.test(entrada.funcion)) salida.funcion = entrada.funcion;
+  if (typeof entrada.funcion === "string" && FUNCION.test(entrada.funcion)) {
+    salida.funcion = FUNCIONES.has(entrada.funcion) ? entrada.funcion : FUNCION_DESCONOCIDA;
+  }
   for (const campo of ["duracion_ms", "tokens_entrada", "tokens_salida", "costo_usd", "http", "rondas", "peticiones"] as const) {
     const valor = numero(entrada[campo]);
     if (valor !== undefined) salida[campo] = valor;

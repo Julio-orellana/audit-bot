@@ -49,28 +49,29 @@ describe("mensajes por chat", () => {
     const resultados = [];
     for (let i = 0; i < 5; i++) resultados.push(await contarMensaje(env, CHAT, NOCHE, topes));
     expect(resultados).toEqual([
-      { permitido: true }, { permitido: true }, { permitido: true },
+      { permitido: true, secuencia: 1 }, { permitido: true, secuencia: 2 }, { permitido: true, secuencia: 3 },
       { permitido: false, motivo: "dia", avisar: true },
       { permitido: false, motivo: "dia", avisar: false },
     ]);
     // Pasado el tope ya no se escribe: el contador se queda en límite + 1.
     expect(await env.ESTADO.get(claves.mensajesDia(CHAT, "2026-11-29"))).toBe("4");
-    expect(await contarMensaje(env, CHAT, MEDIANOCHE, topes)).toEqual({ permitido: true });
+    expect(await contarMensaje(env, CHAT, MEDIANOCHE, topes)).toEqual({ permitido: true, secuencia: 1 });
   });
 
   test("cada chat tiene su propio contador", async () => {
     for (let i = 0; i < 4; i++) await contarMensaje(env, CHAT, NOCHE, topes);
-    expect(await contarMensaje(env, "fedcba9876543210", NOCHE, topes)).toEqual({ permitido: true });
+    expect(await contarMensaje(env, "fedcba9876543210", NOCHE, topes)).toEqual({ permitido: true, secuencia: 1 });
   });
 
   test("tope por minuto", async () => {
     const porMinuto = { ...topes, mensajesDia: 100, mensajesMinuto: 2 };
     const t = new Date("2026-11-29T18:00:05Z");
-    expect(await contarMensaje(env, CHAT, t, porMinuto)).toEqual({ permitido: true });
-    expect(await contarMensaje(env, CHAT, t, porMinuto)).toEqual({ permitido: true });
+    expect(await contarMensaje(env, CHAT, t, porMinuto)).toEqual({ permitido: true, secuencia: 1 });
+    expect(await contarMensaje(env, CHAT, t, porMinuto)).toEqual({ permitido: true, secuencia: 2 });
     expect(await contarMensaje(env, CHAT, t, porMinuto)).toEqual({ permitido: false, motivo: "minuto", avisar: true });
     expect(await contarMensaje(env, CHAT, t, porMinuto)).toEqual({ permitido: false, motivo: "minuto", avisar: false });
-    expect(await contarMensaje(env, CHAT, new Date("2026-11-29T18:01:00Z"), porMinuto)).toEqual({ permitido: true });
+    // Los descartados con el minuto ya cerrado no se cuentan (A2-15): al minuto siguiente va el cuarto del día.
+    expect(await contarMensaje(env, CHAT, new Date("2026-11-29T18:01:00Z"), porMinuto)).toEqual({ permitido: true, secuencia: 4 });
   });
 
   test("con límite 0 no pasa ningún mensaje", async () => {

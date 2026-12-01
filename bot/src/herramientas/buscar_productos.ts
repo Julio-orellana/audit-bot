@@ -62,3 +62,18 @@ export async function ejecutar({ texto }: Argumentos, contexto: Contexto) {
     datos_hasta,
   };
 }
+
+/** Cuántos productos devuelve como mucho la búsqueda (`buscar_productos.sql`). */
+const MAX_ENCONTRADOS = 10;
+
+/**
+ * Lo que se recuerda de una búsqueda para el seguimiento (A2-03): los ids de los productos
+ * que encontró. El texto buscado NO: lo escribe el modelo con palabras del dueño.
+ */
+export function efectivos(_argumentos: Argumentos, resultado: Record<string, unknown>): { producto_ids: number[] } | null {
+  const productos = Array.isArray(resultado.productos) ? resultado.productos : [];
+  const producto_ids = [...new Set(productos
+    .map((p) => (typeof p === "object" && p !== null ? (p as { producto_id?: unknown }).producto_id : undefined))
+    .filter((id): id is number => Number.isSafeInteger(id) && (id as number) >= 1))].slice(0, MAX_ENCONTRADOS);
+  return producto_ids.length ? { producto_ids } : null;
+}

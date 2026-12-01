@@ -119,12 +119,17 @@ describe("lo que queda en KV: aclaracion:<hash>", () => {
 
     const delModelo: Opcion[] = [
       { herramienta: "ventas", parametros: { ...VENTAS.parametros, producto_ids: null, categorias: ["CERVEZA", "cubetazos"] } },
-      { herramienta: "existencias", parametros: { ...EXISTENCIAS.parametros, producto_ids: null, categorias: [] } },
+      { herramienta: "existencias", parametros: { ...EXISTENCIAS.parametros, producto_ids: null, categorias: ["cervezas"] } },
     ];
     const limpias = await opcionesParaGuardar(delModelo, contexto);
     expect(limpias![0]!.parametros.categorias).toEqual(["Cervezas", "Cubetazos"]);
-    expect(limpias![1]!.parametros.categorias).toBeNull();
+    expect(limpias![1]!.parametros.categorias).toEqual(["Cervezas"]);
     expect(consultas).toEqual(["categorias"]);
+
+    // Una lista vacía es «sin categorías»: ventas de unas categorías y existencias de todo no
+    // hablan de lo mismo, y la aclaración no se guarda (A2-07).
+    const sinCategorias = { herramienta: "existencias", parametros: { ...EXISTENCIAS.parametros, producto_ids: null, categorias: [] } } as Opcion;
+    expect(await opcionesParaGuardar([delModelo[0]!, sinCategorias], contexto)).toBeNull();
   });
 
   test("una categoría que no está en el catálogo (un texto cualquiera) no se guarda", async () => {
@@ -340,6 +345,28 @@ describe("aclaración entre productos («¿Gallo o Gallo lata?»)", () => {
     test.each(["normal", "el normal", "gallo normal", "la sola", "solo", "el sencillo"])("«%s» → Gallo, el que no tiene más palabras", (mensaje) => {
       expect(opcionesElegidas(mensaje, dos)).toEqual([dos[0]]);
       expect(opcionesElegidas(mensaje, tres)).toEqual([tres[0]]);
+    });
+
+    // Pedido de Julio sobre el PR #21: «solo» junto a una palabra que nombra una opción es relleno.
+    test.each(["solo la lata", "la lata nomás", "solo lata", "la lata sola", "solamente la lata", "solo las latas", "nomás la lata"])(
+      "«%s» → Gallo lata: «solo» y «nomás» son relleno junto al nombre", (mensaje) => {
+        expect(opcionesElegidas(mensaje, dos)).toEqual([dos[1]]);
+        expect(opcionesElegidas(mensaje, tres)).toEqual([tres[1]]);
+      },
+    );
+
+    test.each(["solo", "la sola", "sola", "solos", "solo el gallo", "gallo solo", "el gallo nomás solo"])(
+      "«%s» → Gallo: por sí solas, o junto a un nombre que no distingue, siguen eligiendo la normal", (mensaje) => {
+        expect(opcionesElegidas(mensaje, dos)).toEqual([dos[0]]);
+        expect(opcionesElegidas(mensaje, tres)).toEqual([tres[0]]);
+      },
+    );
+
+    test("«solo» es relleno solo junto a un nombre: con «normal» de por medio no hay atajo", () => {
+      expect(opcionesElegidas("solo la lata normal", dos)).toBeNull();
+      expect(opcionesElegidas("solo la de litro", tres)).toEqual([tres[2]]);
+      expect(opcionesElegidas("solo corona", dos)).toBeNull();
+      expect(opcionesElegidas("nomás", dos)).toBeNull();
     });
 
     test("«los dos», «ambos» y «todos» eligen todas; «los dos» con tres productos no", () => {

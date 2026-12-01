@@ -14,8 +14,18 @@
  *
  * Qué tipo tiene cada campo está en un solo lugar: `campos.ts`. Un campo sin tipo no
  * respalda nada. Los textos de la base (nombres, motivos, etiquetas) respaldan las cifras
- * que traen escritas, cada una con el tipo con que está escrita. Lo que escribió el dueño
- * en la pregunta respalda por valor, con cualquier tipo: repetírselo no es inventar.
+ * que traen escritas, cada una con el tipo con que está escrita. El resultado de una
+ * herramienta que dio error no respalda nada: sus límites («de 1 a 20») y los nombres que
+ * repite son datos de la validación, no del negocio (A2-01).
+ *
+ * LA PREGUNTA DEL DUEÑO (A2-01, decisión de Julio del 29/11/2026). Un número que escribió
+ * el dueño solo respalda ESE MISMO dato, con su tipo: «los 5 más vendidos» si pidió «el
+ * top cinco», «Q1,000» si preguntó «¿ya llegamos a Q1,000?». Nunca cambia de tipo (un «3»
+ * de la pregunta no respalda «Q3») y nunca vale como lo que se vendió, lo que queda, lo que
+ * se ganó o lo que se perdió: si la respuesta lo afirma así («se vendieron 40», «quedan
+ * 40», «Q1,000 de ganancia») y los resultados no lo traen, queda sin respaldo. Esa última
+ * parte mira las palabras pegadas a la cifra (`afirmaUnDato`): es una red para las formas
+ * directas, no un lector de frases.
  *
  * Si una sola cifra no tiene respaldo, la respuesta del modelo NO se envía: quien llama
  * responde con la plantilla de `plantilla.ts`, armada solo con los resultados.
@@ -25,8 +35,8 @@
  * cuenta («bajó Q50» contra una diferencia de −50). Una fecha se compara entera: «18 de
  * octubre» no la respalda un 18 de noviembre.
  *
- * Lo que la guarda NO hace: comprobar que la cifra esté junto al concepto correcto
- * (que «Q146» sea la ganancia y no el costo). Eso lo miden las instrucciones y el banco.
+ * Lo que la guarda NO hace: comprobar que una cifra de los RESULTADOS esté junto al concepto
+ * correcto (que «Q146» sea la ganancia y no el costo). Eso lo miden las instrucciones y el banco.
  */
 import { tipoDeCampo, type TipoCampo } from "./campos";
 import { instanteEnGuatemala } from "./formato";
@@ -253,6 +263,10 @@ function tipoPorContexto(texto: string, inicio: number, fin: number): TipoNumero
 export interface Extraccion {
   /** En el orden en que aparecen en el texto. */
   cifras: Cifra[];
+  /** Dónde está cada cifra de `cifras` en `analizado`: `[inicio, fin]`. */
+  lugares: [number, number][];
+  /** El texto tal como se analizó (minúsculas, sin tildes): a él se refieren los `lugares`. */
+  analizado: string;
   /** Cantidades que no se pueden normalizar («el doble», dígitos de otra escritura). */
   sinValor: number;
 }
@@ -265,14 +279,14 @@ export interface Extraccion {
 export function extraerCifras(texto: string): Extraccion {
   const original = paraAnalizar(texto);
   let resto = original;
-  const encontradas: { lugar: number; cifra: Cifra }[] = [];
+  const encontradas: { lugar: number; fin: number; cifra: Cifra }[] = [];
   /** Busca `patron` en lo que queda. Lo que `usar` acepta se borra para los pasos siguientes. */
   const pasar = (patron: RegExp, usar: (m: RegExpExecArray) => Cifra[] | null) => {
     const tramos: [number, number][] = [];
     for (const m of resto.matchAll(patron)) {
       const cifras = usar(m);
       if (cifras === null) continue;
-      for (const cifra of cifras) encontradas.push({ lugar: m.index, cifra });
+      for (const cifra of cifras) encontradas.push({ lugar: m.index, fin: m.index + m[0].length, cifra });
       tramos.push([m.index, m.index + m[0].length]);
     }
     for (const [a, b] of tramos) resto = resto.slice(0, a) + " ".repeat(b - a) + resto.slice(b);
@@ -320,11 +334,13 @@ export function extraerCifras(texto: string): Extraccion {
   pasar(/\bpor ciento\b/g, () => []);
   sinValor += (resto.match(CANTIDAD_SIN_NUMERO) ?? []).length;
   for (const n of numerosEnPalabrasConLugar(resto)) {
-    encontradas.push({ lugar: n.inicio, cifra: numero(tipoPorContexto(original, n.inicio, n.fin), String(n.valor)) });
+    encontradas.push({ lugar: n.inicio, fin: n.fin, cifra: numero(tipoPorContexto(original, n.inicio, n.fin), String(n.valor)) });
   }
 
   encontradas.sort((a, b) => a.lugar - b.lugar);
-  return { cifras: encontradas.map((e) => e.cifra), sinValor };
+  return {
+    cifras: encontradas.map((e) => e.cifra), lugares: encontradas.map((e) => [e.lugar, e.fin]), analizado: original, sinValor,
+  };
 }
 
 // ------------------------------------------------------------------ respaldo
@@ -352,8 +368,13 @@ export interface Respaldo {
   /** Horas, como `h:<hora>:<minutos>`. */
   horas: Set<Cifra>;
   fechas: FechaParcial[];
-  /** Lo que escribió el dueño en la pregunta, por valor: números, y horas como `h:…`. */
-  pregunta: Set<string>;
+  /**
+   * Las cifras que escribió el dueño en la pregunta, CON su tipo (`q:1000`, `c:5`, `d:3`,
+   * `h:7:00`): cada una respalda solo la misma cifra de la respuesta.
+   */
+  pregunta: Set<Cifra>;
+  /** El día, el mes y el año de las fechas de la pregunta, y sus números sueltos («el 15»): solo respaldan fechas. */
+  fechasDeLaPregunta: Set<string>;
 }
 
 const NUMERO_EXACTO = /^-?(\d+(?:\.\d+)?)$/;
@@ -461,10 +482,14 @@ export interface Fuentes {
   pregunta: string;
 }
 
+const esError = (resultado: unknown): boolean =>
+  typeof resultado === "object" && resultado !== null && !Array.isArray(resultado)
+  && typeof (resultado as { error?: unknown }).error === "object" && (resultado as { error?: unknown }).error !== null;
+
 function respaldoVacio(): Respaldo {
   return {
     dinero: new Set(), cantidad: new Set(), porcentaje: new Set(), dias: new Set(), horas: new Set(),
-    fechas: [], pregunta: new Set(),
+    fechas: [], pregunta: new Set(), fechasDeLaPregunta: new Set(),
   };
 }
 
@@ -472,12 +497,19 @@ function respaldoVacio(): Respaldo {
 export function cifrasConRespaldo(fuentes: Fuentes): Respaldo {
   const respaldo = respaldoVacio();
   const sinTipo = new Set<string>();
-  for (const resultado of fuentes.resultados) recorrer(resultado, "grupo", respaldo, sinTipo);
+  for (const resultado of fuentes.resultados) {
+    // Un resultado de error no respalda nada, traiga lo que traiga (A2-01).
+    if (esError(resultado)) continue;
+    recorrer(resultado, "grupo", respaldo, sinTipo);
+  }
   for (const cifra of extraerCifras(fuentes.pregunta).cifras) {
-    if (cifra[0] === "h") respaldo.pregunta.add(cifra);
-    else if (cifra[0] === "f") {
-      for (const parte of Object.values(partesDeFecha(cifra))) respaldo.pregunta.add(String(parte));
-    } else respaldo.pregunta.add(cifra.slice(2));
+    if (cifra[0] === "f") {
+      for (const parte of Object.values(partesDeFecha(cifra))) respaldo.fechasDeLaPregunta.add(String(parte));
+      continue;
+    }
+    respaldo.pregunta.add(cifra);
+    // «¿y el 15?»: un número suelto de la pregunta puede ser el día o el año de una fecha.
+    if (cifra[0] === "c") respaldo.fechasDeLaPregunta.add(cifra.slice(2));
   }
   return respaldo;
 }
@@ -489,13 +521,57 @@ export function camposSinTipo(resultado: unknown): string[] {
   return [...sinTipo].sort();
 }
 
-function tieneRespaldo(cifra: Cifra, respaldo: Respaldo): boolean {
+// ---- una cifra de la pregunta no vale como dato del negocio (A2-01)
+
+/** Dónde termina una frase: de ahí para atrás (o para adelante) ya no se mira. */
+const CORTE_DE_FRASE = /[.;,\n()?!¿¡]/;
+/** Hasta tres palabras antes de la cifra: «se vendieron», «quedan», «ganancia de», «total de». */
+const MEDIDA_ANTES = /^(?:vend|venta|qued|existencia|inventario|bodega|ganancia|gano$|ganaron$|gana$|ganan$|perdi|cost|importe|total|ingres|entro$|entraron$|salio$|salieron$|llev|suma)/;
+/** Justo antes de la cifra: «hay 40», «son 40», «van Q1,000». */
+const VERBO_PEGADO = /^(?:hay|habia|son|es|fue|fueron|era|eran|va|van|vamos|tiene|tienen|tenemos)$/;
+/** Después de la cifra: «40 vendidos», «40 Gallos vendidos», «Q300 de ganancia», «40 en bodega». */
+const MEDIDA_DESPUES = /^(?:vendid|ganancia|perdid|costo|existencia|inventario|bodega|disponible|restante)/;
+/** Entre la cifra y su medida: «40 unidades vendidas», «Q300 de ganancia». */
+const SIN_PESO = new Set(["de", "en", "unidades", "unidad", "quetzales", "quetzal", "por", "ciento"]);
+
+const palabrasDe = (texto: string) => texto.match(/[a-zñ]+/g) ?? [];
+
+/**
+ * ¿La respuesta da esta cifra como un dato del negocio? Mira solo las palabras pegadas a
+ * ella, dentro de su frase: «se vendieron 40», «quedan 40», «Q300 de ganancia». «Los 5 más
+ * vendidos» no lo es: ahí el 5 dice cuántos renglones hay, no cuánto se vendió.
+ */
+export function afirmaUnDato(analizado: string, inicio: number, fin: number): boolean {
+  let desde = inicio;
+  while (desde > 0 && !CORTE_DE_FRASE.test(analizado[desde - 1]!)) desde--;
+  const antes = palabrasDe(analizado.slice(desde, inicio));
+  // La «Q» pegada a la cifra es su tipo, no una palabra.
+  if (antes.at(-1) === "q") antes.pop();
+  if (antes.length > 0 && VERBO_PEGADO.test(antes.at(-1)!)) return true;
+  if (antes.slice(-3).some((palabra) => MEDIDA_ANTES.test(palabra))) return true;
+
+  let hasta = fin;
+  while (hasta < analizado.length && !CORTE_DE_FRASE.test(analizado[hasta]!)) hasta++;
+  const despues = palabrasDe(analizado.slice(fin, hasta)).filter((palabra) => !SIN_PESO.has(palabra));
+  // «Los 5 más vendidos», «los 3 menos vendidos»: cuántos renglones, no cuánto se vendió.
+  if (despues[0] === "mas" || despues[0] === "menos") return false;
+  return despues.slice(0, 2).some((palabra) => MEDIDA_DESPUES.test(palabra));
+}
+
+/**
+ * `afirmada`: la respuesta da la cifra como un dato del negocio (`afirmaUnDato`). Entonces
+ * solo la respaldan los resultados, nunca la pregunta.
+ */
+function tieneRespaldo(cifra: Cifra, respaldo: Respaldo, afirmada: boolean): boolean {
   const valor = cifra.slice(2);
+  const enLaPregunta = !afirmada && respaldo.pregunta.has(cifra);
   switch (cifra[0]) {
-    case "q": return respaldo.dinero.has(valor) || respaldo.pregunta.has(valor);
-    case "c": return respaldo.cantidad.has(valor) || respaldo.pregunta.has(valor);
-    case "p": return respaldo.porcentaje.has(valor) || respaldo.pregunta.has(valor);
-    case "d": return respaldo.dias.has(valor) || respaldo.cantidad.has(valor) || respaldo.pregunta.has(valor);
+    case "q": return respaldo.dinero.has(valor) || enLaPregunta;
+    case "c": return respaldo.cantidad.has(valor) || enLaPregunta;
+    case "p": return respaldo.porcentaje.has(valor) || enLaPregunta;
+    // «Los últimos 7 días»: el dueño pudo escribir «7 días» o solo «7».
+    case "d": return respaldo.dias.has(valor) || respaldo.cantidad.has(valor)
+      || respaldo.pregunta.has(cifra) || respaldo.pregunta.has(`c:${valor}`);
     case "h": return respaldo.horas.has(cifra) || respaldo.pregunta.has(cifra);
     case "f": {
       const { anio, mes, dia } = partesDeFecha(cifra);
@@ -503,7 +579,7 @@ function tieneRespaldo(cifra: Cifra, respaldo: Respaldo): boolean {
       if (respaldo.fechas.some((f) => igual(anio, f.anio) && igual(mes, f.mes) && igual(dia, f.dia))) return true;
       // Contra la pregunta, por valor: el día y el año que escribió el dueño (el mes puede ir con nombre).
       const escritos = [dia, anio].filter((parte) => parte !== undefined);
-      return escritos.length > 0 && escritos.every((parte) => respaldo.pregunta.has(String(parte)));
+      return escritos.length > 0 && escritos.every((parte) => respaldo.fechasDeLaPregunta.has(String(parte)));
     }
     default: return false;
   }
@@ -533,8 +609,9 @@ export interface Revision {
 export function revisarCifras(respuesta: string, fuentes: Fuentes): Revision {
   const respaldo = cifrasConRespaldo(fuentes);
   const texto = paraAnalizar(respuesta).replace(HORA_DEL_REPORTE, " ").replace(NUMERO_DE_LISTA, "$1");
-  const { cifras, sinValor } = extraerCifras(texto);
-  const sinRespaldo = cifras.filter((cifra) => !tieneRespaldo(cifra, respaldo));
+  const { cifras, lugares, analizado, sinValor } = extraerCifras(texto);
+  const sinRespaldo = cifras.filter((cifra, i) =>
+    !tieneRespaldo(cifra, respaldo, "qcp".includes(cifra[0]!) && afirmaUnDato(analizado, lugares[i]![0], lugares[i]![1])));
   for (let i = 0; i < sinValor; i++) sinRespaldo.push("sin_valor");
   return { ok: sinRespaldo.length === 0, total: cifras.length + sinValor, sinRespaldo };
 }

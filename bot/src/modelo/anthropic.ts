@@ -9,7 +9,7 @@
  * - La API no guarda la conversación: cada petición la lleva entera.
  */
 import {
-  ErrorModelo, esObjeto, pedirJson, tokens,
+  ErrorModelo, esObjeto, pedirJson, tokens, tokensInformados,
   type Adaptador, type Llamada, type Mensaje, type Solicitud, type Turno, type Uso,
 } from "./tipos.ts";
 
@@ -66,18 +66,19 @@ export function cuerpoAnthropic(modelo: string, solicitud: Solicitud): Record<st
   };
 }
 
-function usoAnthropic(valor: unknown): Uso {
+/** `null` si la respuesta no dice cuántos tokens cobró: el costo no se da por cero (A2-05). */
+function usoAnthropic(valor: unknown): Uso | null {
   // Lo leído y lo escrito en caché viene aparte de `input_tokens`; se suma todo a
   // precio de entrada (hoy no se usa caché, así que normalmente es 0).
   const u = esObjeto(valor) ? valor : {};
-  return {
-    entrada: tokens(u.input_tokens) + tokens(u.cache_creation_input_tokens) + tokens(u.cache_read_input_tokens),
-    salida: tokens(u.output_tokens),
-  };
+  const entrada = tokensInformados(u.input_tokens);
+  const salida = tokensInformados(u.output_tokens);
+  if (entrada === null || salida === null) return null;
+  return { entrada: entrada + tokens(u.cache_creation_input_tokens) + tokens(u.cache_read_input_tokens), salida };
 }
 
 export function leerRespuestaAnthropic(json: unknown): Turno {
-  if (!esObjeto(json)) throw new ErrorModelo("modelo_respuesta");
+  if (!esObjeto(json)) throw new ErrorModelo("modelo_respuesta", undefined, null);
   const uso = usoAnthropic(json.usage);
   // Se mira `stop_reason` antes de leer `content`: en un rechazo o un corte, el
   // contenido puede venir vacío o a medias.
@@ -101,6 +102,8 @@ export function leerRespuestaAnthropic(json: unknown): Turno {
       trozos.push(bloque.text);
     }
   }
+  // Una respuesta sin `usage` no se acepta: no habría con qué cobrarla.
+  if (uso === null) throw new ErrorModelo("modelo_respuesta", undefined, null);
   return { texto: trozos.join("").trim(), llamadas, uso, crudo: json.content };
 }
 

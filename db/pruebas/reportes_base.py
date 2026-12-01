@@ -19,6 +19,9 @@ REPORTES = DB / "reportes.sql"
 ROL_LECTOR = DB / "rol-solo-lectura.sql"
 HUELLA = DB / "verificacion" / "huella.sql"
 PERMISOS = DB / "verificacion" / "permisos_fuera_de_reportes.sql"
+MIGRACION = DB / "migraciones" / "1.1.0.sql"
+REVERSION_MIGRACION = DB / "migraciones" / "1.1.0-reversion.sql"
+ENDURECER = DB / "endurecer-public.sql"
 
 BASE = "reportes_pruebas"
 DUENO = "audit_app_dueno"
@@ -28,7 +31,7 @@ DEFINIDOR = "reportes_definidor"
 # Día D de los casos de referencia (spec.md §6).
 DIA_D = "2026-11-18"
 
-# Las funciones del contrato 1.0.0 y sus parámetros.
+# Las funciones del contrato 1.1.0 y sus parámetros.
 FUNCIONES = {
     "corte_datos": "",
     "existencias": "",
@@ -54,6 +57,18 @@ def aplicar(conninfo: str, ruta: pathlib.Path) -> None:
     """Ejecuta un archivo .sql completo, como `psql -v ON_ERROR_STOP=1 -f`."""
     with psycopg.connect(conninfo, autocommit=True) as con:
         con.execute(ruta.read_text(encoding="utf-8"))
+
+
+def transacciones(ruta: pathlib.Path) -> list[str]:
+    """Lo que hay entre cada `BEGIN;` y su `COMMIT;` de un archivo .sql, sin esas dos líneas.
+
+    Sirve para ensayar un archivo dentro de la transacción de una prueba, que
+    se deshace al terminar. Las reversiones documentadas van en comentarios
+    (`--   BEGIN;`) y no cuentan.
+    """
+    import re
+
+    return re.findall(r"^BEGIN;\n(.*?)^COMMIT;$", ruta.read_text(encoding="utf-8"), re.M | re.S)
 
 
 def lineas(con: psycopg.Connection, ruta: pathlib.Path) -> list[str]:

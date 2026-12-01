@@ -387,13 +387,20 @@ def frase_revisar(fila: Mapping, dia_reporte: date) -> str:
         return f"{texto}: {cita}." if cita else _punto(texto)
 
     if tipo == "faltante_reducido":
+        # Auditoría A1 (A09): la frase dice dos hechos y no los une. Lo que
+        # faltaba es contra el conteo original, y lo confirmado es lo que
+        # quedó al cerrarlo. La diferencia pudo salir del recálculo por
+        # registros atrasados y no de una decisión de quien lo cerró: la
+        # base no guarda cuál de las dos fue. Por eso no dice «pero», ni
+        # «solo», ni que alguien lo redujo; quién lo cerró va aparte.
         confirmadas = detalle.get("cantidad_confirmada")
         if confirmadas in (0, None):
-            pero = "pero no se confirmó ninguno"
+            al_cerrarlo = "al cerrarlo no se confirmó ninguno"
         else:
-            pero = f"pero solo se {plural(confirmadas, 'confirmó', 'confirmaron')} {entero(confirmadas)}"
+            al_cerrarlo = (f"al cerrarlo se {plural(confirmadas, 'confirmó', 'confirmaron')} "
+                           f"{entero(confirmadas)}")
         texto = (f"En el conteo {del_conteo} {plural(cantidad or 0, 'faltaba', 'faltaban')} "
-                 f"{_cuantos(cantidad, producto)}, {pero}. Lo hizo {quien}")
+                 f"{_cuantos(cantidad, producto)}; {al_cerrarlo}. Lo cerró {quien}")
         return f"{texto}: {cita}." if cita else _punto(texto)
 
     if tipo == "revisar_de_nuevo":

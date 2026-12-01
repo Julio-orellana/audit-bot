@@ -73,7 +73,7 @@ def test_estan_exactamente_las_funciones_del_contrato(lector):
 def test_cada_funcion_es_security_definer_con_search_path_fijo(lector):
     for f in _funciones(lector):
         assert f["prosecdef"] is True, f["proname"]
-        assert f["proconfig"] == ["search_path=pg_catalog, public"], f["proname"]
+        assert f["proconfig"] == ["search_path=pg_catalog, pg_temp"], f["proname"]
 
 
 def test_el_dueno_de_cada_funcion_es_reportes_definidor(lector):

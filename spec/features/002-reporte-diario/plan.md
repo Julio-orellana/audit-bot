@@ -62,7 +62,7 @@ Dependencias fijadas en `reporte/requirements.txt`: `psycopg[binary]`, `reportla
 | `faltante_sin_revisar` | En el conteo del lunes 16 faltan 3 botellas de Gallo (Q36). Todavía no se ha revisado, por eso no está sumado en la pérdida. |
 | `sobrante_sin_revisar` | En el conteo del lunes 16 sobran 2 botellas de Gallo. Todavía no se ha revisado. |
 | `faltante_descartado` | Se revisó un faltante de 1 Gallo lata del lunes 16 y se decidió no contarlo. Lo hizo Ana López: «(nota)». |
-| `faltante_reducido` | En el conteo del lunes 16 faltaban 6 Gallo, pero solo se confirmaron 2. Lo hizo Ana López. |
+| `faltante_reducido` | En el conteo del lunes 16 faltaban 6 Gallo; al cerrarlo se confirmaron 2. Lo cerró Ana López. **Cambio (29/11/2026, auditoría A1 · A09):** antes decía «pero solo se confirmaron 2. Lo hizo Ana López», que atribuía la diferencia a la persona; puede venir del recálculo por registros atrasados y la base no los distingue. |
 | `revisar_de_nuevo` | El faltante de Gallo del lunes 16 cambió porque llegaron registros atrasados. Hay que volver a revisarlo. |
 | `reloj_mal_puesto` | 2 ventas se registraron con la hora de la computadora mal puesta. |
 | `registro_tardio` (venta) | El martes 25, entre las 11:02 y las 11:52 a. m., Ana López registró 5 ventas del lunes 24 (Q363). Llegaron después del reporte de ese día, así que no aparecen en él. |

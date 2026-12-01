@@ -145,11 +145,15 @@ def test_descartado_reducido_y_revisar_de_nuevo():
                   "contarlo. Lo hizo Ana López: «(nota)».", "faltante_descartado")
     reducido = dp.revisar("faltante_reducido", 2, 1, producto="Gallo", cantidad=6, monto="48.00",
                           quien="Ana López", detalle={"fecha_conteo": "2026-11-16", "cantidad_confirmada": 2})
-    afirmar_igual(_frase(reducido), "En el conteo del lunes 16 faltaban 6 Gallo, pero solo se confirmaron 2. "
-                  "Lo hizo Ana López.", "faltante_reducido")
+    afirmar_igual(_frase(reducido), "En el conteo del lunes 16 faltaban 6 Gallo; al cerrarlo se confirmaron 2. "
+                  "Lo cerró Ana López.", "faltante_reducido")
     reducido["detalle"]["cantidad_confirmada"] = 0
-    afirmar(_frase(reducido).startswith("En el conteo del lunes 16 faltaban 6 Gallo, pero no se confirmó ninguno."),
-            "faltante_reducido a cero")
+    afirmar_igual(_frase(reducido), "En el conteo del lunes 16 faltaban 6 Gallo; al cerrarlo no se confirmó ninguno. "
+                  "Lo cerró Ana López.", "faltante_reducido a cero")
+    reducido["detalle"]["cantidad_confirmada"] = 1
+    afirmar_igual(_frase(dict(reducido, motivo="Se encontró una caja.")),
+                  "En el conteo del lunes 16 faltaban 6 Gallo; al cerrarlo se confirmó 1. "
+                  "Lo cerró Ana López: «Se encontró una caja».", "faltante_reducido con nota")
     de_nuevo = dp.revisar("revisar_de_nuevo", 4, 1, producto="Gallo", cantidad=3,
                           detalle={"fecha_conteo": "2026-11-16", "diferencia": -3})
     afirmar_igual(_frase(de_nuevo), "El faltante de Gallo del lunes 16 cambió porque llegaron registros "
@@ -426,3 +430,19 @@ def test_las_categorias_van_de_mayor_a_menor():
     leido["categorias"] = [dp.categoria_vendida(1, "B", "10.00", "60.00"), dp.categoria_vendida(2, "A", "50.00", "60.00")]
     k = textos.armar_diario(leido, D)
     afirmar_igual([c.categoria for c in k.categorias], ["A", "B"], "la de más ventas primero")
+
+
+@pytest.mark.parametrize("confirmadas", [0, 1, 2, 5, None])
+@pytest.mark.parametrize("nota", [None, "Se encontró una caja."])
+def test_faltante_reducido_no_atribuye_la_reduccion_a_nadie(confirmadas, nota):
+    """Auditoría A1, A09: la diferencia entre lo que faltaba y lo confirmado puede venir del
+    recálculo por registros atrasados. La frase dice los dos hechos y, aparte, quién lo cerró."""
+    fila = dp.revisar("faltante_reducido", 2, 1, producto="Gallo", cantidad=6, monto="48.00", quien="Ana López",
+                      motivo=nota, detalle={"fecha_conteo": "2026-11-16", "cantidad_confirmada": confirmadas})
+    frase = _frase(fila)
+    hechos, _, quien = frase.partition(". ")
+    afirmar(hechos.startswith("En el conteo del lunes 16 faltaban 6 Gallo; al cerrarlo "), "los dos hechos")
+    afirmar(quien.startswith("Lo cerró Ana López"), "quién lo cerró, en su propia oración")
+    afirmar("Ana" not in hechos, "la persona no aparece en la oración de las cantidades")
+    for palabra in ("redujo", "reduj", "rebaj", "pero", "solo", "sólo", "Lo hizo", "decidió", "quitó"):
+        afirmar(palabra not in frase, f"la frase no dice «{palabra}»")

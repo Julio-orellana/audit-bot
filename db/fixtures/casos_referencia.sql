@@ -23,7 +23,7 @@
 --   23:30  conteo: hay 67, el sistema decía 70     → faltan 3   (caso 5, sin revisar)
 -- Y con `Gallo lata` (empieza con 24):
 --   21:30  venta de 5, con el reloj del equipo adelantado (caso 7) → 19
---   23:35  conteo: hay 18, el sistema decía 19     → falta 1    (caso 9, descartado a las 23:50)
+--   23:35  conteo: hay 18, el sistema decía 19     → falta 1    (caso 9, descartado a las 23:40)
 -- Además: a las 22:00 se vendieron 3 `Michelada` (Q105) y a las 23:48
 -- un admin borró esa venta (caso 6). La fila ya no existe; queda la corrección.
 --
@@ -143,7 +143,7 @@ VALUES
    NULL,                     '2026-11-18 23:30:03-06', NULL, 3, 1, NULL),
   -- Caso 9: faltante de 1 Gallo lata, descartado.
   (4, 18,  19,  -1, 'descartada', false, NULL, NULL, '', 0,    'Se contó mal: sí estaban las 19.',
-   '2026-11-18 23:50:00-06', '2026-11-18 23:35:03-06', NULL, 4, 2, 1);
+   '2026-11-18 23:40:00-06', '2026-11-18 23:35:03-06', NULL, 4, 2, 1);
 
 -- ---------------------------------------------------------------------
 -- Caso 6: la venta 7 (3 Michelada a Q35 = Q105) eliminada por Ana a las

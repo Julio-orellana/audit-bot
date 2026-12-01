@@ -94,7 +94,7 @@ def test_volver_a_aplicar_el_rol_lector_y_reportes_no_cambia_nada(entorno):
 
     assert _estado(entorno.dueno) == antes
     with psycopg.connect(entorno.lector) as con:
-        assert con.execute("SELECT version FROM reportes.info()").fetchone()[0] == "1.0.0"
+        assert con.execute("SELECT version FROM reportes.info()").fetchone()[0] == "1.1.0"
 
 
 def test_si_algo_falla_no_queda_nada_a_medias(entorno):

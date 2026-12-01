@@ -1,6 +1,6 @@
 # Pruebas de `db/` (feature 001)
 
-Prueban `db/reportes.sql`, `db/rol-solo-lectura.sql`, `db/fixtures/casos_referencia.sql`, `db/verificacion/` y las consultas de `db/consultas/` (leídas con `reporte/consultas.py` y `reporte/datos.py`) contra un **Postgres 18 local**. Nunca se conectan a Neon: se niegan a correr si el servidor no es `127.0.0.1`, `localhost` o un socket local.
+Prueban `db/reportes.sql`, `db/rol-solo-lectura.sql`, `db/migraciones/`, `db/endurecer-public.sql`, `db/fixtures/casos_referencia.sql`, `db/verificacion/` y las consultas de `db/consultas/` (leídas con `reporte/consultas.py` y `reporte/datos.py`) contra un **Postgres 18 local**. Nunca se conectan a Neon: se niegan a correr si el servidor no es `127.0.0.1`, `localhost` o un socket local.
 
 ## Cómo correrlas
 
@@ -44,6 +44,8 @@ La base se arma como en Neon: el dueño de las tablas (`audit_app_dueno`) **no e
 | `test_reportes_ca11_migraciones.py` | CA-11: cambiar el tipo de una columna usada pasa sin error |
 | `test_reportes_reglas.py` | Reglas del contrato: negativos, redondeo, cada tipo de `para_revisar`, D1 y D3 |
 | `test_reportes_paridad_audit_app.py` | Ensayo local de CA-3 y CA-4 contra las fórmulas de Audit App transcritas |
+| `test_reportes_auditoria_a1.py` | Auditoría A1, lo corregido en 1.1.0: ruta de búsqueda (A01), `con_compras` (A05), conteos corregidos (A06), clases de valor del detalle (A07), corte de datos (A08), enteros de diez dígitos (A12), «alcanza para» (A13), las guardas del lector (A03, A04) y lo que viene de PUBLIC (A02, A19), con `db/endurecer-public.sql` ensayado en una transacción que se deshace |
+| `test_reportes_migracion.py` | `db/migraciones/1.1.0.sql` y su reversión: copia literal de `reportes.sql`, 1.0.0 → 1.1.0 igual que instalar de cero, lo que no acepta, permisos del lector y huella |
 | `test_consultas_contrato.py` | 001-T9: columnas y tipos de las 15 consultas según `db/consultas/CONTRATO.md` §3, y dinero con 2 decimales |
 | `test_consultas_referencia.py` | 001-T9: cada consulta da los valores de §6 sobre los casos de referencia, leída como `reportes_lector` |
 | `test_consultas_reglas.py` | 001-T9: porcentajes, inactivos, desempates, «qué se está acabando», orden de «para revisar» y búsqueda |
@@ -55,6 +57,8 @@ La base se arma como en Neon: el dueño de las tablas (`audit_app_dueno`) **no e
 El traductor de parámetros y la ventana de registros tardíos, que no necesitan base, se prueban en `reporte/pruebas/test_consultas.py`; los textos, el PDF, Telegram y `generar.py`, en el resto de `reporte/pruebas/`.
 
 El repositorio es público (002 spec R7): las pruebas del PDF comparan con `reporte/pruebas/ayudas_texto.py`, que al fallar no imprime el texto del PDF, cifras ni nombres. `PRUEBAS_MOSTRAR_TEXTO=1` lo muestra en el equipo propio.
+
+`db/endurecer-public.sql` es una propuesta que nadie aplica: ni estas pruebas al armar la base ni los flujos. Solo se ensaya dentro de transacciones que se deshacen.
 
 `reportes_base.py` tiene las rutas y los nombres comunes, `reportes_ayudas.py` inserta filas de prueba y `reportes_referencia.py` es la transcripción a Python de `MotorStockCosto` y `resumen_general()` de Audit App (commit `29762c2`).
 

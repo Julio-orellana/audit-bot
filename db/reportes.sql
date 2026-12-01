@@ -1,5 +1,5 @@
 -- =====================================================================
--- audit-bot · db/reportes.sql · versión 1.0.0
+-- audit-bot · db/reportes.sql · versión 1.1.0
 --
 -- Crea el esquema `reportes`: las funciones de SOLO LECTURA que definen
 -- en un solo lugar todos los números del PDF diario y del bot.
@@ -27,9 +27,13 @@
 --     `reportes_definidor`, que solo puede LEER esas 8 tablas. Por eso
 --     el lector (`reportes_lector`) no necesita ningún permiso sobre las
 --     tablas de Audit App: solo EXECUTE sobre estas funciones.
---   * `SET search_path = pg_catalog, public` y, además, todos los
---     nombres van con su esquema (`public.tabla`, `reportes.funcion`),
---     para que nadie pueda colar un objeto con el mismo nombre.
+--   * `SET search_path = pg_catalog, pg_temp` (auditoría A1, A01). Si
+--     el esquema temporal no se nombra, Postgres lo mira ANTES que
+--     `pg_catalog` para tablas y tipos; nombrado al final, nadie puede
+--     colar un tipo o una tabla temporal con el nombre de uno del
+--     sistema. `public` ya no está en la ruta: todo lo de Audit App va
+--     como `public.tabla` y todo lo propio como `reportes.funcion`. Si
+--     faltara un esquema, la función ni siquiera se podría crear.
 --   * STABLE: Postgres rechaza cualquier escritura dentro de una función
 --     que no sea VOLATILE.
 --   * Sin SQL dinámico. De `auth_user` solo sale un nombre para mostrar.
@@ -61,6 +65,9 @@
 --     de respaldo creada (spec/features/001-vistas-reportes/plan.md §7).
 --   * Después se ejecuta db/rol-solo-lectura.sql.
 --   * Se puede ejecutar las veces que haga falta: el resultado es el mismo.
+--   * Sobre una base que ya tiene la 1.0.0, en producción se usa
+--     db/migraciones/1.1.0.sql (mismas funciones, con comprobación de la
+--     versión de partida y sin tocar roles ni permisos de tablas).
 --   * Todo va en una transacción. Si algo falla, no queda nada a medias.
 --
 -- REVERSIÓN: al final del archivo.
@@ -69,6 +76,12 @@
 SET client_encoding = 'UTF8';
 
 BEGIN;
+
+-- Todo o nada. SAVEPOINT solo funciona dentro de una transacción: si una
+-- herramienta parte este archivo y manda cada sentencia por separado,
+-- falla aquí, antes de cambiar nada. Los pasos que borran o devuelven
+-- permisos lo vuelven a comprobar con `reportes.transaccion`.
+SAVEPOINT reportes_en_una_sola_transaccion;
 
 -- ---------------------------------------------------------------------
 -- 0. Comprobaciones antes de tocar nada
@@ -109,6 +122,9 @@ BEGIN
   IF NOT pg_catalog.has_schema_privilege('public', 'public', 'USAGE') THEN
     RAISE EXCEPTION 'PUBLIC no tiene USAGE sobre el esquema public. No se cambia nada: hay que decidir cómo dárselo a reportes_definidor.';
   END IF;
+
+  -- La marca de esta transacción (solo dura hasta el COMMIT).
+  PERFORM pg_catalog.set_config('reportes.transaccion', pg_catalog.txid_current()::text, true);
 END
 $guardas$;
 
@@ -166,7 +182,7 @@ TO reportes_definidor;
 GRANT SELECT (id, username, first_name, last_name) ON public.auth_user TO reportes_definidor;
 
 -- ---------------------------------------------------------------------
--- 4. Las funciones (contrato 1.0.0)
+-- 4. Las funciones (contrato 1.1.0)
 -- ---------------------------------------------------------------------
 
 -- 4.1 info: versión del contrato, zona horaria y hora de corte de jornada.
@@ -179,10 +195,10 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, pg_temp
 ROWS 1
 AS $cuerpo$
-  SELECT '1.0.0'::text,
+  SELECT '1.1.0'::text,
          'America/Guatemala'::text,
          0::integer   -- D1 = A: el día es la columna `fecha`
 $cuerpo$;
@@ -196,7 +212,7 @@ RETURNS text
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, pg_temp
 AS $cuerpo$
   SELECT btrim(
            regexp_replace(
@@ -229,7 +245,7 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, pg_temp
 AS $cuerpo$
   SELECT p.id,
          p.nombre::text,
@@ -276,7 +292,7 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, pg_temp
 AS $cuerpo$
   SELECT m.id,
          m.fecha,
@@ -338,7 +354,7 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, pg_temp
 AS $cuerpo$
   SELECT m.id,
          m.fecha,
@@ -393,7 +409,7 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, pg_temp
 AS $cuerpo$
   WITH v AS (
     SELECT x.fecha,
@@ -432,9 +448,54 @@ $cuerpo$;
 --                  directo × su factor_equivalencia ACTUAL)
 --       derivado = existencias de su base // factor  (división entera de
 --                  Python: redondea hacia abajo también con negativos)
---     Por eso se usa floor() sobre numeric y no la división entera de
---     Postgres, que con negativos redondea hacia cero.
+--     Se calcula con div() y mod(), que son exactos con cualquier
+--     tamaño: div() redondea hacia cero y se le resta 1 cuando sobra
+--     resto y los signos son distintos (A13). La división de numeric
+--     seguida de floor() redondeaba antes de tiempo con números enormes.
 --     Un factor 0 daría división por cero en Audit App; aquí da nulo.
+--     `con_compras` (1.1.0, A05): su producto base tiene al menos un lote
+--     de compra con cantidad mayor que 0. Se mira directamente en los
+--     lotes, no se deduce de las existencias.
+--
+--     La 1.0.0 no tenía `con_compras`, y Postgres no deja cambiar las
+--     columnas de salida con CREATE OR REPLACE. Si la función que hay es
+--     la anterior, se borra aquí y se vuelve a crear abajo, en la misma
+--     transacción. Se anota quién tenía EXECUTE para devolvérselo en el
+--     paso 5 (el lector no se queda sin ella).
+DO $existencias_anterior$
+DECLARE
+  anterior oid := pg_catalog.to_regprocedure('reportes.existencias()');
+  conservar text := '';
+BEGIN
+  -- Sin la misma transacción no hay garantía de volver a crearla ni de
+  -- devolver el permiso: no se borra.
+  IF pg_catalog.current_setting('reportes.transaccion', true) IS DISTINCT FROM pg_catalog.txid_current()::text THEN
+    RAISE EXCEPTION 'Este archivo se ejecuta entero y dentro de una sola transacción (de BEGIN a COMMIT). Aquí llegó partido en sentencias sueltas. No se sigue: vuelve a ejecutarlo completo.';
+  END IF;
+
+  IF anterior IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
+                      WHERE p.oid = anterior
+                        AND p.proargnames = ARRAY[
+                              'producto_id', 'producto', 'categoria', 'activo', 'es_derivado',
+                              'producto_base_id', 'existencias', 'alcanza_para', 'ultimo_conteo_fecha',
+                              'ultimo_conteo_cantidad', 'ultimo_conteo_ocurrido_en', 'con_compras'
+                            ]::text[]) THEN
+    SELECT COALESCE(pg_catalog.string_agg(pg_catalog.quote_ident(r.rolname), ', ' ORDER BY r.rolname), '')
+      INTO conservar
+      FROM pg_catalog.pg_proc p
+     CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a
+      JOIN pg_catalog.pg_roles r ON r.oid = a.grantee
+     WHERE p.oid = anterior
+       AND a.privilege_type = 'EXECUTE'
+       AND a.grantee <> p.proowner;
+    DROP FUNCTION reportes.existencias();
+  END IF;
+  -- Solo dura esta transacción.
+  PERFORM pg_catalog.set_config('reportes.conservar_execute_existencias', conservar, true);
+END
+$existencias_anterior$;
+
 CREATE OR REPLACE FUNCTION reportes.existencias()
 RETURNS TABLE (
   producto_id               bigint,
@@ -447,12 +508,13 @@ RETURNS TABLE (
   alcanza_para              bigint,
   ultimo_conteo_fecha       date,
   ultimo_conteo_cantidad    integer,
-  ultimo_conteo_ocurrido_en timestamptz
+  ultimo_conteo_ocurrido_en timestamptz,
+  con_compras               boolean
 )
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, pg_temp
 AS $cuerpo$
   WITH RECURSIVE
   compras AS (
@@ -488,8 +550,13 @@ AS $cuerpo$
     -- Derivados: cuántos alcanzan con lo que tiene su base. Se baja
     -- desde los productos base, así que un ciclo en los datos nunca se
     -- recorre (esos productos quedan con nulo).
+    -- `valor` siempre es entero. Cociente entero exacto, como el // de
+    -- Python: redondea hacia abajo también con negativos.
     SELECT d.id,
-           floor(a.valor / NULLIF(d.factor_equivalencia, 0))
+           div(a.valor, NULLIF(d.factor_equivalencia, 0))
+             - CASE WHEN mod(a.valor, NULLIF(d.factor_equivalencia, 0)) <> 0
+                         AND (a.valor < 0) <> (d.factor_equivalencia < 0)
+                    THEN 1 ELSE 0 END
       FROM arbol a
       JOIN public.inventario_producto d ON d.producto_base_id = a.producto_id
   ),
@@ -509,7 +576,11 @@ AS $cuerpo$
          CASE WHEN p.producto_base_id IS NOT NULL THEN a.valor::bigint END,
          u.fecha,
          u.cantidad_contada,
-         u.ocurrido_en
+         u.ocurrido_en,
+         EXISTS (SELECT 1
+                   FROM public.inventario_lotecompra l
+                  WHERE l.producto_id = COALESCE(p.producto_base_id, p.id)
+                    AND l.cantidad > 0)
     FROM public.inventario_producto p
     JOIN public.inventario_categoria c ON c.id = p.categoria_id
     LEFT JOIN arbol a ON a.producto_id = p.id
@@ -547,16 +618,27 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, pg_temp
 AS $cuerpo$
   WITH RECURSIVE
-  -- Lo único que se copia de los datos guardados en una corrección.
+  -- Lo único que se copia de los datos guardados en una corrección, y
+  -- la clase de valor que admite cada clave (A07):
+  --   texto   = un texto o nulo
+  --   entero  = un número o nulo
+  --   decimal = un número, o un texto con forma de número (Audit App
+  --             guarda los precios como texto, «35.00»), o nulo
+  -- Cualquier otra cosa (un objeto, una lista, un texto donde va un
+  -- número) se cambia por nulo. El resto de la corrección se conserva.
   claves AS (
-    SELECT k.clave
-      FROM unnest(ARRAY[
-             'tipo', 'fecha', 'cantidad', 'precio_venta_unitario',
-             'costo_unitario_snapshot', 'producto_nombre', 'registrado_por_username'
-           ]) AS k(clave)
+    SELECT k.clave, k.clase
+      FROM (VALUES ('tipo',                    'texto'),
+                   ('fecha',                   'texto'),
+                   ('cantidad',                'entero'),
+                   ('precio_venta_unitario',   'decimal'),
+                   ('costo_unitario_snapshot', 'decimal'),
+                   ('producto_nombre',         'texto'),
+                   ('registrado_por_username', 'texto')
+           ) AS k(clave, clase)
   ),
   usuarios AS (
     SELECT u.id,
@@ -588,49 +670,90 @@ AS $cuerpo$
            x.cantidad,
            x.precio,
            x.costo,
-           j.antes ->> 'producto_nombre' AS producto,
+           w.antes ->> 'producto_nombre' AS producto,
            jsonb_build_object('registro', x.registro, 'antes', w.antes)
              || CASE WHEN ch.accion = 'edicion'
-                     THEN jsonb_build_object('despues', w.despues, 'cambios', w.cambios)
+                     THEN jsonb_build_object('despues', w.despues, 'cambios', y.cambios)
                      ELSE '{}'::jsonb
                 END AS detalle
       FROM public.inventario_correccionhistorial ch
+     -- o: los dos lados de la corrección, siempre como objeto.
      CROSS JOIN LATERAL (
        SELECT CASE WHEN jsonb_typeof(ch.datos_anteriores) = 'object'
                    THEN ch.datos_anteriores ELSE '{}'::jsonb END AS antes,
               CASE WHEN jsonb_typeof(ch.datos_nuevos) = 'object'
                    THEN ch.datos_nuevos ELSE '{}'::jsonb END AS despues
+     ) o
+     -- j: un conteo guarda su cantidad como `cantidad_contada`. Se pasa a
+     -- `cantidad` en los dos lados ANTES de sacar cantidad, detalle y
+     -- cambios, para que cambiar un conteo de 8 a 5 se vea (A06).
+     CROSS JOIN LATERAL (
+       SELECT CASE WHEN ch.tipo_registro = 'ConteoFisico' AND (o.antes -> 'cantidad_contada') IS NOT NULL
+                   THEN o.antes || jsonb_build_object('cantidad', o.antes -> 'cantidad_contada')
+                   ELSE o.antes END AS antes,
+              CASE WHEN ch.tipo_registro = 'ConteoFisico' AND (o.despues -> 'cantidad_contada') IS NOT NULL
+                   THEN o.despues || jsonb_build_object('cantidad', o.despues -> 'cantidad_contada')
+                   ELSE o.despues END AS despues
      ) j
+     -- w: de cada lado, solo las claves permitidas y solo con la clase de
+     -- valor que les toca (A07). Lo demás queda en nulo.
+     CROSS JOIN LATERAL (
+       SELECT COALESCE(jsonb_object_agg(s.clave, s.valor) FILTER (WHERE s.lado = 'antes'),   '{}'::jsonb) AS antes,
+              COALESCE(jsonb_object_agg(s.clave, s.valor) FILTER (WHERE s.lado = 'despues'), '{}'::jsonb) AS despues
+         FROM (
+           SELECT l.lado,
+                  k.clave,
+                  CASE
+                    WHEN jsonb_typeof(e.valor) = 'null' THEN e.valor
+                    WHEN k.clase = 'texto'   AND jsonb_typeof(e.valor) = 'string' THEN e.valor
+                    WHEN k.clase = 'entero'  AND jsonb_typeof(e.valor) = 'number' THEN e.valor
+                    WHEN k.clase = 'decimal' AND jsonb_typeof(e.valor) = 'number' THEN e.valor
+                    WHEN k.clase = 'decimal' AND jsonb_typeof(e.valor) = 'string'
+                         AND (e.valor #>> '{}') ~ '^-?[0-9]{1,8}([.][0-9]{1,4})?$' THEN e.valor
+                    ELSE 'null'::jsonb
+                  END AS valor
+             FROM (VALUES ('antes', j.antes), ('despues', j.despues)) AS l(lado, datos)
+            CROSS JOIN claves k
+            CROSS JOIN LATERAL (SELECT l.datos -> k.clave AS valor) e
+            WHERE e.valor IS NOT NULL
+         ) s
+     ) w
      CROSS JOIN LATERAL (
        SELECT CASE ch.tipo_registro
                 WHEN 'MovimientoSalida' THEN
-                  CASE WHEN j.antes ->> 'tipo' IN ('venta', 'merma', 'ajuste')
-                       THEN j.antes ->> 'tipo' ELSE 'salida' END
+                  CASE WHEN w.antes ->> 'tipo' IN ('venta', 'merma', 'ajuste')
+                       THEN w.antes ->> 'tipo' ELSE 'salida' END
                 WHEN 'LoteCompra'   THEN 'compra'
                 WHEN 'ConteoFisico' THEN 'conteo'
                 ELSE 'otro'
               END AS registro,
-              -- Solo se convierte lo que de verdad es un número: un dato
-              -- raro en una corrección no debe tumbar el reporte.
-              CASE WHEN j.antes ->> 'cantidad' ~ '^-?[0-9]{1,9}$'
-                   THEN (j.antes ->> 'cantidad')::integer END AS cantidad,
-              CASE WHEN j.antes ->> 'precio_venta_unitario' ~ '^-?[0-9]{1,8}([.][0-9]{1,4})?$'
-                   THEN (j.antes ->> 'precio_venta_unitario')::numeric END AS precio,
-              CASE WHEN j.antes ->> 'costo_unitario_snapshot' ~ '^-?[0-9]{1,8}([.][0-9]{1,4})?$'
-                   THEN (j.antes ->> 'costo_unitario_snapshot')::numeric END AS costo
+              -- Solo se convierte lo que de verdad cabe en la columna: un
+              -- dato raro en una corrección no debe tumbar el reporte.
+              -- Los CASE van anidados porque Postgres solo garantiza el
+              -- orden de evaluación dentro de un CASE, no en un AND.
+              -- cantidad: un número entero dentro del rango de integer
+              -- (A12: antes se perdían los de diez dígitos).
+              CASE WHEN jsonb_typeof(w.antes -> 'cantidad') = 'number' THEN
+                CASE WHEN (w.antes ->> 'cantidad') ~ '^-?[0-9]{1,10}$' THEN
+                  CASE WHEN (w.antes ->> 'cantidad')::bigint BETWEEN -2147483648 AND 2147483647
+                       THEN (w.antes ->> 'cantidad')::integer END
+                END
+              END AS cantidad,
+              CASE WHEN jsonb_typeof(w.antes -> 'precio_venta_unitario') IN ('number', 'string') THEN
+                CASE WHEN (w.antes ->> 'precio_venta_unitario') ~ '^-?[0-9]{1,8}([.][0-9]{1,4})?$'
+                     THEN (w.antes ->> 'precio_venta_unitario')::numeric END
+              END AS precio,
+              CASE WHEN jsonb_typeof(w.antes -> 'costo_unitario_snapshot') IN ('number', 'string') THEN
+                CASE WHEN (w.antes ->> 'costo_unitario_snapshot') ~ '^-?[0-9]{1,8}([.][0-9]{1,4})?$'
+                     THEN (w.antes ->> 'costo_unitario_snapshot')::numeric END
+              END AS costo
      ) x
      CROSS JOIN LATERAL (
-       SELECT COALESCE((SELECT jsonb_object_agg(e.key, e.value)
-                          FROM jsonb_each(j.antes) e
-                         WHERE e.key IN (SELECT k.clave FROM claves k)), '{}'::jsonb) AS antes,
-              COALESCE((SELECT jsonb_object_agg(e.key, e.value)
-                          FROM jsonb_each(j.despues) e
-                         WHERE e.key IN (SELECT k.clave FROM claves k)), '{}'::jsonb) AS despues,
-              COALESCE((SELECT jsonb_agg(k.clave ORDER BY k.clave)
+       SELECT COALESCE((SELECT jsonb_agg(k.clave ORDER BY k.clave)
                           FROM claves k
-                         WHERE (j.antes -> k.clave) IS DISTINCT FROM (j.despues -> k.clave)),
+                         WHERE (w.antes -> k.clave) IS DISTINCT FROM (w.despues -> k.clave)),
                        '[]'::jsonb) AS cambios
-     ) w
+     ) y
      WHERE ch.accion IN ('eliminacion', 'edicion')
   ),
   -- ----- Diferencias de los conteos físicos -----
@@ -875,7 +998,7 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, pg_temp
 ROWS 1
 AS $cuerpo$
   SELECT (SELECT max(x.instante)
@@ -886,6 +1009,10 @@ AS $cuerpo$
                   SELECT max(cf.creado_en) FROM public.inventario_conteofisico cf
                   UNION ALL
                   SELECT max(ch.fecha) FROM public.inventario_correccionhistorial ch
+                  UNION ALL
+                  -- Descartar o confirmar un faltante también es un dato
+                  -- del servidor, y sale en «para revisar» (A08).
+                  SELECT max(d.resuelta_en) FROM public.inventario_discrepanciainventario d
                  ) AS x(instante)),
          -- Sin los registros con el reloj adelantado: su hora no es de fiar.
          (SELECT max(x.instante)
@@ -931,15 +1058,33 @@ ALTER FUNCTION reportes.corte_datos()                     OWNER TO reportes_defi
 
 REVOKE CREATE ON SCHEMA reportes FROM reportes_definidor;
 
+-- Si arriba se borró la existencias() anterior, se devuelve EXECUTE a
+-- quien lo tenía (el lector). Lo concede el dueño de la función, igual
+-- que en db/rol-solo-lectura.sql.
+DO $devolver_execute$
+DECLARE
+  conservar text := pg_catalog.current_setting('reportes.conservar_execute_existencias', true);
+BEGIN
+  IF pg_catalog.current_setting('reportes.transaccion', true) IS DISTINCT FROM pg_catalog.txid_current()::text THEN
+    RAISE EXCEPTION 'Este archivo se ejecuta entero y dentro de una sola transacción (de BEGIN a COMMIT). Aquí llegó partido en sentencias sueltas. No se sigue: vuelve a ejecutarlo completo.';
+  END IF;
+
+  IF COALESCE(conservar, '') <> '' THEN
+    EXECUTE 'GRANT EXECUTE ON FUNCTION reportes.existencias() TO ' || conservar;
+  END IF;
+  PERFORM pg_catalog.set_config('reportes.conservar_execute_existencias', '', true);
+END
+$devolver_execute$;
+
 COMMENT ON FUNCTION reportes.info()                            IS 'Versión del contrato (semver), zona horaria y hora de corte de jornada. Una fila.';
 COMMENT ON FUNCTION reportes.normalizar(text)                  IS 'Minúsculas sin tildes y con espacios simples, para buscar por nombre.';
 COMMENT ON FUNCTION reportes.productos()                       IS 'Catálogo de Audit App con producto base, factor y precio actual.';
 COMMENT ON FUNCTION reportes.ventas(date, date)                IS 'Una fila por venta vigente entre dos fechas (inclusive), con importe, costo y unidades base.';
 COMMENT ON FUNCTION reportes.perdidas(date, date)              IS 'Mermas y faltantes confirmados entre dos fechas (inclusive), al costo.';
 COMMENT ON FUNCTION reportes.resumen_diario(date, date)        IS 'Por día: vendió, costo, pérdida y ganancia = vendió − costo − pérdida.';
-COMMENT ON FUNCTION reportes.existencias()                     IS 'Existencias por producto con la regla de Producto.stock_teorico() y último conteo físico.';
+COMMENT ON FUNCTION reportes.existencias()                     IS 'Existencias por producto con la regla de Producto.stock_teorico(), último conteo físico y si su producto base tiene compras.';
 COMMENT ON FUNCTION reportes.para_revisar(date, date, boolean) IS 'Correcciones, faltantes sin revisar, descartados o reducidos y registros con el reloj mal puesto.';
-COMMENT ON FUNCTION reportes.corte_datos()                     IS 'Hasta qué hora hay datos en el servidor.';
+COMMENT ON FUNCTION reportes.corte_datos()                     IS 'Hasta qué hora hay datos en el servidor (registros, correcciones y resoluciones de faltantes).';
 
 -- ---------------------------------------------------------------------
 -- 6. Comprobación final. Si algo no quedó como debe, se deshace todo.
@@ -960,6 +1105,10 @@ DECLARE
   encontradas text[];
   mal text;
 BEGIN
+  IF pg_catalog.current_setting('reportes.transaccion', true) IS DISTINCT FROM pg_catalog.txid_current()::text THEN
+    RAISE EXCEPTION 'Este archivo se ejecuta entero y dentro de una sola transacción (de BEGIN a COMMIT). Aquí llegó partido en sentencias sueltas. No se sigue: vuelve a ejecutarlo completo.';
+  END IF;
+
   SELECT pg_catalog.array_agg(p.proname || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')'
                               ORDER BY p.proname)
     INTO encontradas
@@ -977,11 +1126,11 @@ BEGIN
               AND p.provolatile = 's'
               AND p.prosqlbody IS NULL
               AND p.prolang = (SELECT l.oid FROM pg_catalog.pg_language l WHERE l.lanname = 'sql')
-              AND p.proconfig = ARRAY['search_path=pg_catalog, public']
+              AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp']
               AND p.proowner = 'reportes_definidor'::regrole
               AND NOT pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE'));
   IF mal IS NOT NULL THEN
-    RAISE EXCEPTION 'Estas funciones no quedaron como exige el contrato (SECURITY DEFINER, STABLE, search_path fijo, cuerpo en texto, dueño reportes_definidor, sin EXECUTE para PUBLIC): %', mal;
+    RAISE EXCEPTION 'Estas funciones no quedaron como exige el contrato (SECURITY DEFINER, STABLE, search_path = pg_catalog, pg_temp, cuerpo en texto, dueño reportes_definidor, sin EXECUTE para PUBLIC): %', mal;
   END IF;
 
   -- Ninguna función puede depender de una tabla: es lo que evita
@@ -1037,6 +1186,28 @@ BEGIN
     RAISE EXCEPTION 'reportes.normalizar() no da lo esperado: este archivo se leyó con una codificación que no es UTF-8.';
   END IF;
 
+  IF (SELECT i.version FROM reportes.info() i) IS DISTINCT FROM '1.1.0' THEN
+    RAISE EXCEPTION 'reportes.info() no devuelve la versión 1.1.0.';
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
+                  WHERE p.oid = 'reportes.existencias()'::regprocedure
+                    AND p.proargnames[pg_catalog.cardinality(p.proargnames)] = 'con_compras') THEN
+    RAISE EXCEPTION 'reportes.existencias() no termina en la columna con_compras.';
+  END IF;
+
+  -- Las nueve responden. Con la ruta `pg_catalog, pg_temp`, una tabla sin
+  -- `public.` ya habría fallado al crear la función; esto comprueba además
+  -- que leen los datos que hay (por ejemplo, todas las correcciones
+  -- guardadas pasan por la validación de para_revisar).
+  PERFORM 1 FROM reportes.productos();
+  PERFORM 1 FROM reportes.existencias();
+  PERFORM 1 FROM reportes.ventas(CURRENT_DATE, CURRENT_DATE);
+  PERFORM 1 FROM reportes.perdidas(CURRENT_DATE, CURRENT_DATE);
+  PERFORM 1 FROM reportes.resumen_diario(CURRENT_DATE, CURRENT_DATE);
+  PERFORM 1 FROM reportes.para_revisar(CURRENT_DATE, CURRENT_DATE, true);
+  PERFORM 1 FROM reportes.corte_datos();
+
   RAISE NOTICE 'reportes % aplicado: % funciones a nombre de reportes_definidor.',
     (SELECT i.version FROM reportes.info() i), pg_catalog.cardinality(encontradas);
 END
@@ -1049,8 +1220,9 @@ COMMIT;
 -- COMPROBACIONES (solo lectura). Se pueden ejecutar cuando se quiera.
 -- =====================================================================
 
--- R1. Las funciones: todas SECURITY DEFINER, STABLE, con search_path
---     fijo, cuerpo en texto y dueño reportes_definidor.
+-- R1. Las funciones: todas SECURITY DEFINER, STABLE, con
+--     search_path=pg_catalog, pg_temp, cuerpo en texto y dueño
+--     reportes_definidor.
 SELECT p.proname                                              AS funcion,
        pg_catalog.pg_get_function_identity_arguments(p.oid)   AS argumentos,
        pg_catalog.pg_get_userbyid(p.proowner)                 AS dueno,

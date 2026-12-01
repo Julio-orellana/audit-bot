@@ -24,9 +24,11 @@ export interface EntradaProducto {
   readonly productos?: readonly string[];
   /** Hay varios productos distintos: se dan por separado o se pregunta cuál; nunca se suman. */
   readonly ambiguo?: boolean;
-  /** La pista se quita si la frase además nombra un producto («cubetazos de Corona»). */
-  readonly cedeAnteProducto?: boolean;
-  /** Es una forma de venderlo, no el producto: no cuenta para `cedeAnteProducto`. */
+  /** La pista se quita si el producto que nombran la completa («cubetazos de Corona»). */
+  readonly cedeAnteSuProducto?: boolean;
+  /** La pista se quita si la frase nombra otro producto («Old Parr litro»). */
+  readonly cedeAnteOtroProducto?: boolean;
+  /** Es una forma de venderlo, no el producto: no cuenta para `cedeAnteSuProducto`. */
   readonly presentacion?: boolean;
   readonly nota?: string;
 }
@@ -56,7 +58,10 @@ export interface PeriodoSinonimo {
 export interface EntradaPeriodo {
   readonly frases: readonly string[];
   readonly periodo: PeriodoSinonimo;
-  /** Solo vale si la frase no dice otra fecha ni habla del futuro («¿cómo va la venta?»). */
+  /**
+   * Solo vale si la frase no dice otra fecha ni habla del futuro («¿cómo va la venta?»).
+   * Si además nombra un producto o una categoría, cambia (ver `buscarSinonimos`).
+   */
   readonly soloSinOtraFecha?: boolean;
   readonly nota?: string;
 }
@@ -82,8 +87,14 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
     nota: "Producto base. En ventas incluye cubetazo gallo (×8), Michelada gallo y picositas gallo (×3).",
   },
   {
-    frases: normalizadas("gallo de litro", "litro de gallo", "gallo grande", "litro"),
+    frases: normalizadas("gallo de litro", "gallo litro", "gallo de a litro", "litro de gallo", "gallo grande"),
     productos: [n("Gallo litro")],
+    nota: "Es otro producto: nunca se suma a «gallo».",
+  },
+  {
+    frases: normalizadas("litro"),
+    productos: [n("Gallo litro")],
+    cedeAnteOtroProducto: true,
     nota: "Es otro producto: nunca se suma a «gallo».",
   },
   {
@@ -113,8 +124,10 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
   {
     frases: normalizadas("cubeta", "cubetazo", "cubetazos", "balde"),
     categorias: ["Cubetazos"],
-    cedeAnteProducto: true,
-    nota: "Si nombran el producto («cubetazos de Corona»), vale el producto y no esta categoría.",
+    cedeAnteSuProducto: true,
+    nota:
+      "«cubetazos de Corona» es solo ese producto, no la categoría. «cubetazos y coronas» " +
+      "son las dos cosas.",
   },
   {
     frases: normalizadas("michelada", "micheladas", "chelada"),
@@ -172,7 +185,7 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
   {
     frases: normalizadas("cigarro", "cigarros", "puro", "cajetilla", "caja de cigarros", "Marlboro"),
     productos: [n("Cigarro")],
-    nota: "Incluye cajas ×20.",
+    nota: "Incluye cajas ×20. «puro» delante de otra cosa («un puro gallo») es «solo», no un cigarro.",
   },
   {
     frases: normalizadas("comida", "cocina", "platos"),
@@ -249,8 +262,9 @@ export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
   },
   {
     frases: normalizadas("hay", "quedan", "tenemos", "en bodega", "cuánto queda"),
-    significado: "Existencias",
+    significado: "Existencias (con un producto, primero buscar_productos)",
     funcion: "existencias",
+    nota: "Si buscar_productos no encuentra el producto, dígalo y no llame a existencias.",
   },
   {
     frases: normalizadas("se está acabando", "qué hay que pedir", "qué hay que comprar", "qué falta comprar"),
@@ -325,8 +339,8 @@ const PERIODOS_FIJOS: readonly EntradaPeriodo[] = [
     periodo: { tipo: "hoy" },
     soloSinOtraFecha: true,
     nota:
-      "Sin otra fecha, es HOY: el dueño sí dijo cuándo. Si la consulta lleva período, " +
-      "mande `hoy` y no null.",
+      "Sin otra fecha y sin nombrar un producto ni una categoría, es HOY: el dueño sí dijo " +
+      "cuándo. Si la consulta lleva período, mande `hoy` y no null.",
   },
   {
     frases: normalizadas("la otra semana"),
@@ -356,6 +370,38 @@ export const SINONIMOS_PERIODOS: readonly EntradaPeriodo[] = [...PERIODOS_FIJOS,
 export const PERIODO_POR_DEFECTO = { hora_corte: 18, antes: "ayer", desde: "hoy" } as const;
 
 // ---------------------------------------------------------------------------
+// Pistas que cambian según el resto de la frase
+// ---------------------------------------------------------------------------
+
+/** Dinero o resumen («pisto», «cuánto se vendió») de un producto o categoría. */
+const DINERO_DE_UN_PRODUCTO = {
+  significado: "Lo vendido de ese producto o categoría (resumen es de todo el negocio y no filtra)",
+  funcion: "ventas",
+  nota: "Filtre por ese producto o categoría. `ventas` da unidades e importe, no la ganancia.",
+} as const;
+
+/** «¿cómo vamos de gaseosas?»: pregunta cuánto queda, no cuánto se vendió. */
+const COMO_VAMOS_DE = {
+  significado: "Cuánto queda de ese producto o categoría",
+  funcion: "existencias",
+  nota: "No es una venta y no lleva período.",
+} as const;
+
+/** «¿cómo va la Corona?»: con producto sigue la fila V21 de banco-preguntas.md (decisión de Julio). */
+const COMO_VA_UN_PRODUCTO = {
+  periodo: { tipo: "este_mes" },
+  nota: "Con un producto o categoría y sin otra fecha, es este mes: mande `este_mes` y no null.",
+} as const;
+
+/** Con estas frases, seguidas de «de» y un producto o categoría, preguntan cuánto queda. */
+const FRASES_COMO_VAMOS: ReadonlySet<string> = new Set(normalizadas("cómo vamos", "qué tal vamos"));
+const ARTICULOS = new Set(["el", "la", "los", "las"]);
+/** Si algo de esto separa «cubetazos» de un producto, son dos cosas y no una. */
+const SEPARADORES = new Set(["y", "e", "o", "u", "ni", "que", "contra", "versus", "vs"]);
+/** «puro pisto», «puro clavo»: ahí «puro» tampoco es un cigarro. */
+const TRAS_PURO = new Set(["pisto", "clavo", "clavos"]);
+
+// ---------------------------------------------------------------------------
 // Búsqueda
 // ---------------------------------------------------------------------------
 
@@ -369,6 +415,17 @@ function palabras(texto: string): string[] {
   return normalizar(texto).replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
 }
 
+/** Las palabras de la frase y los índices de las que vienen justo después de una coma. */
+function palabrasYComas(texto: string): { lista: string[]; trasComa: Set<number> } {
+  const lista: string[] = [];
+  const trasComa = new Set<number>();
+  for (const trozo of texto.split(",")) {
+    if (lista.length) trasComa.add(lista.length);
+    lista.push(...palabras(trozo));
+  }
+  return { lista, trasComa };
+}
+
 interface Candidata {
   clase: Clase;
   frase: string;
@@ -376,10 +433,9 @@ interface Candidata {
   entrada: EntradaProducto | EntradaIntencion | EntradaPeriodo;
 }
 
-function candidatas(clases: readonly Clase[]): Candidata[] {
+function candidatas(): Candidata[] {
   const lista: Candidata[] = [];
   const agregar = (clase: Clase, entradas: readonly { frases: readonly string[] }[]) => {
-    if (!clases.includes(clase)) return;
     for (const entrada of entradas) {
       for (const frase of entrada.frases) {
         lista.push({ clase, frase, palabras: palabras(frase).map(sinPlural), entrada: entrada as Candidata["entrada"] });
@@ -400,50 +456,119 @@ const PALABRAS_DE_FECHA = new Set([
   ...DIAS_SEMANA, "sabados", "domingos", ...MESES,
 ]);
 
-/**
- * Quita las pistas que el resto de la frase contradice. Cada regla compara entradas de una
- * misma clase, así que da igual qué clases se pidan. Las palabras de la pista quitada no
- * pasan a otra.
- */
-function sinContradicciones(encontradas: Coincidencia[], texto: readonly string[]): Coincidencia[] {
-  const hablaDePerdidas = encontradas.some(c => c.clase === "intencion" && c.entrada.funcion === "perdidas");
-  const nombraProducto = encontradas.some(
-    c => c.clase === "producto" && Boolean(c.entrada.productos?.length) && !c.entrada.presentacion,
-  );
-  const diceOtraFecha =
-    texto.some(palabra => PALABRAS_DE_FECHA.has(palabra) || /^[0-9]+$/.test(palabra)) ||
-    encontradas.some(c => c.clase === "periodo" && !c.entrada.soloSinOtraFecha);
+type DeProducto = Extract<Coincidencia, { clase: "producto" }>;
+
+const esDeProducto = (c: Coincidencia): c is DeProducto => c.clase === "producto";
+
+/** «un puro gallo»: «puro» justo antes de otra cosa es «solo», no un cigarro. */
+function sinPuroIntensificador(
+  encontradas: Coincidencia[], texto: readonly string[], trasComa: ReadonlySet<number>,
+): Coincidencia[] {
   return encontradas.filter(c => {
-    if (c.clase === "intencion") return !(c.entrada.cedeAntePerdidas && hablaDePerdidas);
-    if (c.clase === "producto") return !(c.entrada.cedeAnteProducto && nombraProducto);
-    if (!c.entrada.soloSinOtraFecha) return true;
+    if (c.clase !== "producto" || c.frase !== "puro" || trasComa.has(c.fin)) return true;
+    const sigue = ARTICULOS.has(texto[c.fin] ?? "") ? c.fin + 1 : c.fin;
+    if (TRAS_PURO.has(texto[sigue] ?? "")) return false;
+    // «puros Marlboro» sigue siendo un cigarro: es la misma entrada.
+    // `c.fin` cubre «la gallo», que trae el artículo en la frase.
+    return !encontradas.some(
+      o => o.clase === "producto" && (o.inicio === c.fin || o.inicio === sigue) && o.entrada !== c.entrada,
+    );
+  });
+}
+
+/** «litro» a secas es Gallo litro, salvo junto a otro producto; el gallo y la cerveza no son «otro». */
+function sinLitroDeOtro(encontradas: Coincidencia[]): Coincidencia[] {
+  const esOtro = ({ entrada }: DeProducto) =>
+    !entrada.cedeAnteOtroProducto &&
+    entrada.productos?.join() !== n("gallo") &&
+    entrada.categorias?.join() !== "Cervezas";
+  const hayOtro = encontradas.filter(esDeProducto).some(esOtro);
+  return encontradas.filter(c => !(c.clase === "producto" && c.entrada.cedeAnteOtroProducto && hayOtro));
+}
+
+/** «cubetazos de Corona» es solo Corona; «cubetazos y coronas» son las dos cosas. */
+function sinCategoriaCompletada(
+  encontradas: Coincidencia[], texto: readonly string[], trasComa: ReadonlySet<number>,
+): Coincidencia[] {
+  const productos = encontradas
+    .filter(esDeProducto)
+    .filter(c => Boolean(c.entrada.productos?.length) && !c.entrada.presentacion);
+  const unidos = (a: Coincidencia, b: Coincidencia) => {
+    const [primero, segundo] = a.inicio < b.inicio ? [a, b] : [b, a];
+    for (let i = primero.fin; i <= segundo.inicio; i++) {
+      if (trasComa.has(i)) return false;
+      if (i < segundo.inicio && SEPARADORES.has(texto[i]!)) return false;
+    }
+    return true;
+  };
+  return encontradas.filter(
+    c => !(c.clase === "producto" && c.entrada.cedeAnteSuProducto && productos.some(p => unidos(c, p))),
+  );
+}
+
+/**
+ * Quita o cambia las pistas que el resto de la frase contradice. Compara entradas de
+ * cualquier clase (el período de «cómo va» depende de si nombran un producto), así que
+ * recibe las coincidencias de todas. Las palabras de la pista quitada no pasan a otra.
+ */
+function sinContradicciones(
+  todas: Coincidencia[], texto: readonly string[], trasComa: ReadonlySet<number>,
+): Coincidencia[] {
+  // El orden importa: un «puro» o un «litro» descartado ya no cuenta como producto.
+  const encontradas = sinCategoriaCompletada(
+    sinLitroDeOtro(sinPuroIntensificador(todas, texto, trasComa)), texto, trasComa,
+  );
+  const productos = encontradas.filter(esDeProducto);
+  const hablaDePerdidas = encontradas.some(c => c.clase === "intencion" && c.entrada.funcion === "perdidas");
+  const diceFecha = (sinContar: readonly string[] = []) =>
+    texto.some(palabra => PALABRAS_DE_FECHA.has(palabra) || /^[0-9]+$/.test(palabra)) ||
+    encontradas.some(
+      c => c.clase === "periodo" && !c.entrada.soloSinOtraFecha && !sinContar.includes(c.entrada.periodo.tipo),
+    );
+  const diceOtraFecha = diceFecha();
+  // «¿cómo vamos de gaseosas hoy?» sigue siendo cuánto queda: «hoy» no lo cambia.
+  const diceOtroDia = diceFecha(["hoy"]);
+  const preguntaCuantoQueda = (c: Coincidencia) => {
+    if (diceOtroDia || !FRASES_COMO_VAMOS.has(c.frase) || texto[c.fin] !== "de") return false;
+    const sigue = ARTICULOS.has(texto[c.fin + 1] ?? "") ? c.fin + 2 : c.fin + 1;
+    // `fin + 1` cubre «la gallo» y «la Quetza», que traen el artículo en la frase.
+    return productos.some(p => p.inicio === sigue || p.inicio === c.fin + 1);
+  };
+
+  return encontradas.flatMap((c): Coincidencia[] => {
+    if (c.clase === "intencion") {
+      if (c.entrada.cedeAntePerdidas && hablaDePerdidas) return [];
+      if (c.entrada.funcion !== "resumen" || productos.length === 0) return [c];
+      return [{ ...c, entrada: { frases: c.entrada.frases, ...DINERO_DE_UN_PRODUCTO } }];
+    }
+    if (c.clase === "producto" || !c.entrada.soloSinOtraFecha) return [c];
+    if (preguntaCuantoQueda(c)) {
+      return [{ ...c, clase: "intencion", entrada: { frases: c.entrada.frases, ...COMO_VAMOS_DE } }];
+    }
     // «¿cuánto vamos…?», «va a costar»: «va a» + un verbo habla del futuro, no de hoy.
     const vaA = texto[c.fin] === "a" && /(ar|er|ir)$/.test(texto[c.fin + 1] ?? "");
-    return !diceOtraFecha && !vaA;
+    if (diceOtraFecha || vaA) return [];
+    if (productos.length === 0) return [c];
+    return [{ ...c, entrada: { ...c.entrada, ...COMO_VA_UN_PRODUCTO } }];
   });
 }
 
 const TODAS: readonly Clase[] = ["producto", "intencion", "periodo"];
-const CANDIDATAS_POR_CLASE = new Map<string, Candidata[]>();
+const CANDIDATAS = candidatas();
 
 /**
  * Busca en `texto` las frases del diccionario. Ignora mayúsculas, tildes, signos y plurales
  * simples. Cada palabra del texto cuenta en una sola coincidencia y gana la frase más larga;
- * después se quitan las pistas que el resto de la frase contradice. Devuelve las
- * coincidencias en el orden en que aparecen. No consulta nada.
+ * después se quitan o cambian las pistas que el resto de la frase contradice. `clases` solo
+ * filtra la salida: las reglas miran la frase entera. Devuelve las coincidencias en el orden
+ * en que aparecen. No consulta nada.
  */
 export function buscarSinonimos(texto: string, clases: readonly Clase[] = TODAS): Coincidencia[] {
-  const clave = [...clases].sort().join(",");
-  let lista = CANDIDATAS_POR_CLASE.get(clave);
-  if (!lista) {
-    lista = candidatas(clases);
-    CANDIDATAS_POR_CLASE.set(clave, lista);
-  }
-  const palabrasTexto = palabras(texto);
+  const { lista: palabrasTexto, trasComa } = palabrasYComas(texto);
   const base = palabrasTexto.map(sinPlural);
   const usadas = new Array<boolean>(base.length).fill(false);
   const encontradas: Coincidencia[] = [];
-  for (const candidata of lista) {
+  for (const candidata of CANDIDATAS) {
     const largo = candidata.palabras.length;
     for (let inicio = 0; inicio + largo <= base.length; inicio++) {
       if (usadas.slice(inicio, inicio + largo).some(Boolean)) continue;
@@ -459,7 +584,9 @@ export function buscarSinonimos(texto: string, clases: readonly Clase[] = TODAS)
       }
     }
   }
-  return sinContradicciones(encontradas, palabrasTexto).sort((a, b) => a.inicio - b.inicio);
+  return sinContradicciones(encontradas, palabrasTexto, trasComa)
+    .filter(c => clases.includes(c.clase))
+    .sort((a, b) => a.inicio - b.inicio);
 }
 
 /** Atajo: solo las coincidencias de producto o categoría. */

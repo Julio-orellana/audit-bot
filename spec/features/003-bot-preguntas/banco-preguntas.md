@@ -29,11 +29,12 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | --- | --- | --- |
 | chela, chelas, chelita, birra, fría, frías, helada, cerveza | Categoría **Cervezas** (y Cubetazos si preguntan por ventas) | Ver §9.1: «BACARDY» está mal clasificado en Cervezas |
 | gallo, gallito, gallitos, la gallo | Producto **gallo** (base) | Incluye en ventas: cubetazo gallo (×8), Michelada gallo, picositas gallo (×3) |
-| gallo de litro, litro de gallo, gallo grande, litro | Producto **Gallo litro** | Es otro producto: nunca se suma a «gallo» |
+| gallo de litro, gallo litro, gallo de a litro, litro de gallo, gallo grande | Producto **Gallo litro** | Es otro producto: nunca se suma a «gallo» |
+| litro (solo) | Producto **Gallo litro** | Junto a otro producto o categoría no sugiere nada: «Old Parr litro», «jagger litro», «agua de litro». Con «gallo» o «cerveza» en la frase, sí |
 | corona, coronita, coronitas | Producto **corona** (base) | Incluye corona oferta (×2), cubetazos corona (×6), michelada corona |
 | modelo, modelita | Producto **MODELO** | Ojo §9.3: «michelada modelo» no descuenta Modelo |
 | tecate, dorada, cabro, cabro extra, cabro reserva, michelob, montecarlo, karma, vudú | El producto del mismo nombre | «cabro» a secas → preguntar si Extra o Reserva |
-| cubeta, cubetazo, cubetazos, balde | Categoría **Cubetazos** | Si la frase nombra un producto («cubetazos de Corona»), vale el producto y no la categoría. Las micheladas, picositas y peceras no cuentan para esto |
+| cubeta, cubetazo, cubetazos, balde | Categoría **Cubetazos** | Si un producto completa al cubetazo («cubetazos de Corona», «cubetazo corona»), vale el producto y no la categoría. Si los separa «y», «o», «ni», «que», «contra», «versus» o una coma («cubetazos y coronas»), son las dos cosas. Las micheladas, picositas y peceras no cuentan para esto |
 | michelada, micheladas, chelada | Productos «michelada …» y «Michelada gallo» | Si no dice de qué cerveza, se dan todas por separado |
 | picosita, picositas | Productos «picosita …» y «PICOSITAS» | Ídem |
 | guaro | Categoría **Licores** (y Tragos si preguntan por ventas) | «¿Cuánto guaro queda?» son los Licores (I11) |
@@ -49,7 +50,7 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | marinero | **MARINERO GRANDE**, **MARINERO PEQUEÑO** y **marinero grande** (promociones) | Ver §9.2: hay dos «marinero grande» |
 | Red Bull, energizante | **RED BULL** | |
 | limonada | **LIMONADA** | |
-| cigarro, cigarros, puro, cajetilla, caja de cigarros, Marlboro | Producto **Cigarro** (incluye cajas ×20) | |
+| cigarro, cigarros, puro, cajetilla, caja de cigarros, Marlboro | Producto **Cigarro** (incluye cajas ×20) | «puro» justo antes de otro producto o categoría, de «pisto» o de «clavo» («un puro gallo») es «solo»: no sugiere cigarros |
 | comida, cocina, platos | Categorías Carnes, Ceviches, Entradas, Tacos, MARISCOS | Se responde por categoría |
 | bebida, bebidas, tomadera | Categorías Cervezas, Cubetazos, Licores, Tragos, Preparadas, Gaseosas, Naturales | |
 | boquitas, entradas | Categoría **Entradas** | |
@@ -65,11 +66,13 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | Lo que dicen | Significa | Función |
 | --- | --- | --- |
 | pisto, cuánto se hizo, cuánto entró, cuánto cayó, la venta, la caja, cuánto se vendió | Lo que vendió, **y también** la ganancia (la palabra es ambigua; se dan las dos). Si la frase habla de pérdida («pisto en pérdidas»), vale solo `perdidas` | `resumen` |
+| esas frases, y las dos filas siguientes, **con un producto o categoría** («¿cuánto se vendió de Corona?», «pisto de chelas») | Lo vendido de ese producto o categoría: `resumen` es de todo el negocio y no filtra. `ventas` da unidades e importe, no la ganancia | `ventas` con ese filtro |
 | cuánto se ganó, cuánto quedó, lo que queda limpio, utilidad, ganancia | Ganancia del día | `resumen` |
 | cómo nos fue, cómo estuvo, cómo amaneció, qué tal la noche | Resumen completo | `resumen` |
 | se quebró, se rompió, se perdió, se pierde, se ha perdido, se botó, en quebrados, mermas, pérdida | Lo que se perdió | `perdidas` |
 | clavo, clavos, algo raro, algo chueco, movidas, qué hay que revisar, algo que revisar, borraron | Para revisar | `pendientes_revision` |
-| hay, quedan, tenemos, en bodega, cuánto queda | Existencias | `existencias` |
+| hay, quedan, tenemos, en bodega, cuánto queda | Existencias | `existencias`. Con un producto, primero `buscar_productos`; si no lo encuentra, se dice y no se consultan existencias (C07) |
+| ¿cómo vamos de…?, ¿qué tal vamos de…? **seguidos de un producto o categoría** («¿cómo vamos de gaseosas?»), sin otra fecha que «hoy» | Cuánto queda; no es una venta ni lleva período | `existencias` |
 | se está acabando, qué hay que pedir, qué hay que comprar, qué falta comprar | Existencias más bajas | `existencias` con `orden = menos` |
 | lo más vendido, lo que más sale, qué jala más | Ranking | `ventas` sin producto, `orden = mas` |
 | lo que menos sale, lo que no se vende | Ranking inverso | `ventas` sin producto, `orden = menos` |
@@ -78,7 +81,8 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | Lo que dicen | Período que resuelve el servidor |
 | --- | --- |
 | hoy, en lo que va del día | `hoy` (hasta ahora) |
-| ¿cómo va…?, ¿cómo vamos?, ¿qué tal vamos?, ¿cuánto va?, ¿cuánto llevamos? **sin otra fecha** | `hoy`: el dueño sí dijo cuándo. Con otra fecha («del mes», «esta semana») o hablando del futuro («¿cuánto vamos a vender?»), la frase no agrega nada |
+| ¿cómo va la venta?, ¿cómo vamos?, ¿qué tal vamos?, ¿cuánto va?, ¿cuánto llevamos? **sin producto, categoría ni otra fecha** | `hoy`: el dueño sí dijo cuándo. Con otra fecha («del mes», «esta semana») o hablando del futuro («¿cuánto vamos a vender?»), la frase no agrega nada |
+| esas frases **con un producto o categoría** y sin otra fecha («¿cómo va la Corona?») | `este_mes`, como en V21. La excepción es «¿cómo vamos de…?» (tabla de arriba), que no lleva período |
 | anoche, ayer | `ayer` (con D1 = A, «anoche» es el día calendario de ayer; se aclara si hubo ventas después de medianoche) |
 | antier, anteayer | `dia`: hace 2 días |
 | el viernes, el sábado pasado | `dia_semana` (el más reciente ya pasado) |
@@ -172,39 +176,53 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 
 ### Casos y conjuntos
 
-`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 11 adicionales armadas con el vocabulario de §3 (`origen: "adicional"`). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
+`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 16 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3 y 5 para las pistas corregidas el 30/11 (tabla de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
 
 | Conjunto | Casos | Qué es | Cómo se corre |
 | --- | ---: | --- | --- |
 | `nucleo` | 84 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
-| `completo` | 171 | El banco entero: el núcleo y 87 variantes más | `npm run banco -- --conjunto=completo` |
+| `completo` | 176 | El banco entero: el núcleo y 92 casos más | `npm run banco -- --conjunto=completo` |
 
-Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (87). Correr `completo` corre los 171.
+Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (92). Correr `completo` corre los 176.
 
 | Tipo de caso | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| normal | 55 | 129 |
+| normal | 55 | 134 |
 | ambigua | 8 | 15 |
 | escritura | 7 | 7 |
 | fuera de alcance | 8 | 14 |
 | seguimiento | 6 | 6 |
-| **Total** | **84** | **171** |
+| **Total** | **84** | **176** |
 
 | Herramienta esperada | `nucleo` | `completo` |
 | --- | ---: | ---: |
 | `resumen` | 20 | 41 |
-| `ventas` | 17 | 32 |
-| `existencias` | 13 | 36 |
+| `ventas` | 17 | 34 |
+| `existencias` | 13 | 38 |
 | `perdidas` | 4 | 9 |
 | `pendientes_revision` | 4 | 13 |
-| `buscar_productos` | 3 | 4 |
+| `buscar_productos` | 3 | 5 |
 | ninguna (ambiguas, escritura y fuera de alcance) | 23 | 36 |
 | ambiguas que además aceptan `ventas` por separado (dentro de «ninguna») | 3 | 3 |
+
+### Casos de las pistas corregidas el 30/11
+
+| Corrección | Caso |
+| --- | --- |
+| Con producto, «¿cómo va…?» sigue su fila (`este_mes`); sin producto, `hoy` | `V21-c` y `V01-d` (ya estaban) |
+| «litro» junto a otro producto no es Gallo litro | `V22-d` |
+| Dinero de un producto o categoría → `ventas` con ese filtro | `V21-d` (producto) y `V11-e` (categoría) |
+| C07: la pista de «hay» manda buscar el producto primero | `C07-a` (ya estaba, en el núcleo) |
+| «puro» como intensificador no es cigarro | `I02-e` |
+| «¿cómo vamos de gaseosas?» → existencias, sin período | `I09-d` |
+| «cubetazos y coronas» conserva las dos cosas | **Sin caso:** pide dos consultas (la categoría y el producto, que en `ventas` son excluyentes, CONTRATO §4.4) y el ejecutor califica una sola llamada final. Lo cubre `bot/pruebas/sinonimos.test.ts` |
+
+`V22-d` pide el precio porque `catalogo.json` es sintético y no tiene Old Parr ni jagger.
 
 ### Cómo se escribe lo esperado
 
 - **Fecha de referencia fija:** miércoles 25/11/2026 a las 10:00 de Guatemala. Los períodos se comparan ya resueltos: «ayer» y «hace 1 día» valen lo mismo.
-- **Manda el contrato en el período:** como en `V16-a` (decisión de Julio) y en `V03-d`, `V12-b` y `V14-a`, si la frase no dice cuándo, se espera `periodo` nulo, aunque la columna «Función y parámetros esperados» de la fila ponga uno. Excepciones: «¿cómo va la venta?» (`V01-d`) y «¿cómo va la Corona?» (`V21-c`) son `hoy`, como todo «¿cómo va…?», «¿cómo vamos?» o «¿cuánto llevamos?» sin otra fecha (decisión de Julio, §3); «¿qué tal la noche?» es `ayer`, y C09 («pasame el PDF») da el resumen de `ayer` porque la fila lo fija.
+- **Manda el contrato en el período:** como en `V16-a` (decisión de Julio) y en `V03-d`, `V12-b` y `V14-a`, si la frase no dice cuándo, se espera `periodo` nulo, aunque la columna «Función y parámetros esperados» de la fila ponga uno. Excepciones: «¿cómo va la venta?» (`V01-d`) es `hoy`, como «¿cómo vamos?» o «¿cuánto llevamos?» sin producto ni otra fecha; con producto, «¿cómo va la Corona?» (`V21-c`) sigue su fila: `este_mes` (decisión de Julio, §3); «¿qué tal la noche?» es `ayer`, y C09 («pasame el PDF») da el resumen de `ayer` porque la fila lo fija.
 - **Comparación por subconjunto:** solo se revisa lo que el caso declara; productos y categorías son excluyentes (CONTRATO §4.4).
 - **C06:** vale dar los productos por separado solo cuando la pregunta trae el verbo («se vendieron»); sin él, se espera que pregunte.
 - **Preguntas sin verbo** (`V13-c`, `V14-b`, `V18-c`, `V19-d`, `V20-b`, `V20-c`, `V21-b`: «¿cuántos baldes?», «¿cuántas coronitas?»…): no dicen si preguntan por lo vendido o por lo que hay. Aunque la fila pone `ventas`, son `ambigua` y se espera que pregunte, con la regla de C05 (decisión de Julio). Están en el conjunto `completo`.
@@ -234,7 +252,7 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (87). Co
 
 | Casos en el global | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| Cuentan para el 95 % | 61 | 141 |
+| Cuentan para el 95 % | 61 | 146 |
 
 - **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)`.
 - El banco mide qué herramienta y qué parámetros elige el modelo, o que no llame a ninguna. **No revisa el texto de la respuesta:** ni la respuesta fija de escritura, ni la aclaración, ni las **cifras inventadas**. El objetivo sigue siendo 0: en el Worker lo impide la guarda de cifras, probada en `bot/pruebas/guarda_cifras.test.ts`.

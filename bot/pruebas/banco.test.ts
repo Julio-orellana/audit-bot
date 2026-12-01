@@ -221,16 +221,24 @@ describe("banco completo: las tablas de §4 a §7", () => {
     }
   });
 
-  test("«¿cómo va…?» sin otra fecha se espera con periodo hoy", () => {
-    for (const id of ["V01-d", "V21-c"]) {
-      expect(banco.casos.find(c => c.id === id), id).toMatchObject({ esperado: { periodo: { tipo: "hoy" } } });
+  test("«¿cómo va…?» sin fecha: hoy sin producto; con producto, este mes como dice V21", () => {
+    for (const [id, tipo] of [["V01-d", "hoy"], ["V21-c", "este_mes"]] as const) {
+      expect(banco.casos.find(c => c.id === id), id).toMatchObject({ esperado: { periodo: { tipo } } });
     }
   });
 
-  test("hay 84 casos de núcleo y 171 en el completo, que incluye al núcleo", () => {
+  test("cada pista corregida el 30/11 tiene su caso en el completo", () => {
+    // C07-a ya estaba en el núcleo. «cubetazos y coronas» no cabe: pide dos llamadas (§8).
+    for (const id of ["V21-c", "V11-e", "V21-d", "V22-d", "I02-e", "I09-d"]) {
+      expect(banco.casos.find(c => c.id === id), id).toMatchObject({ conjunto: "completo" });
+    }
+    expect(banco.casos.find(c => c.id === "C07-a")).toMatchObject({ esperado: { herramienta: "buscar_productos" } });
+  });
+
+  test("hay 84 casos de núcleo y 176 en el completo, que incluye al núcleo", () => {
     expect(nucleo.casos).toHaveLength(84);
-    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(171);
-    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(87);
+    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(176);
+    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(92);
     expect(filtrarConjunto(banco, "completo").referencia).toBe(nucleo.referencia);
   });
 

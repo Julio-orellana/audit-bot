@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { normalizar } from "../src/normalizar";
+import { pistas } from "../src/textos";
 import {
   buscarProductoOCategoria, buscarSinonimos, PERIODO_POR_DEFECTO,
   SINONIMOS_INTENCIONES, SINONIMOS_PERIODOS, SINONIMOS_PRODUCTOS,
@@ -157,18 +158,18 @@ describe("buscarSinonimos (intención y período)", () => {
   });
 });
 
+/** Lo que recibiría el modelo: productos o categorías, funciones y tipos de período. */
+const pistasDe = (texto: string) => {
+  const hallazgos = buscarSinonimos(texto);
+  return {
+    productos: hallazgos.flatMap(h => (h.clase === "producto" ? [h.entrada.productos ?? h.entrada.categorias] : [])),
+    funciones: hallazgos.flatMap(h => (h.clase === "intencion" ? [h.entrada.funcion] : [])),
+    periodos: hallazgos.flatMap(h => (h.clase === "periodo" ? [h.entrada.periodo.tipo] : [])),
+  };
+};
+
 // Una prueba por cada pista que contradecía una fila de banco-preguntas.md §4 a §7.
 describe("pistas corregidas (29/11/2026)", () => {
-  /** Lo que recibiría el modelo: productos o categorías, funciones y tipos de período. */
-  const pistasDe = (texto: string) => {
-    const hallazgos = buscarSinonimos(texto);
-    return {
-      productos: hallazgos.flatMap(h => (h.clase === "producto" ? [h.entrada.productos ?? h.entrada.categorias] : [])),
-      funciones: hallazgos.flatMap(h => (h.clase === "intencion" ? [h.entrada.funcion] : [])),
-      periodos: hallazgos.flatMap(h => (h.clase === "periodo" ? [h.entrada.periodo.tipo] : [])),
-    };
-  };
-
   test("V05-b: «la otra semana pasada» es la antepasada, nunca el futuro", () => {
     for (const texto of ["¿vendimos más o menos que la otra semana pasada?", "¿y la semana antepasada?"]) {
       const periodos = buscarSinonimos(texto, ["periodo"]);
@@ -212,10 +213,10 @@ describe("pistas corregidas (29/11/2026)", () => {
     expect(pistasDe("¿cuántos cubetazos y micheladas salieron?").productos).toEqual([["Cubetazos"], ["michelada"]]);
   });
 
-  test("«¿cómo va…?», «¿cómo vamos?» y «¿cuánto llevamos?» sin otra fecha son hoy", () => {
+  test("«¿cómo va…?», «¿cómo vamos?» y «¿cuánto llevamos?» sin producto ni fecha son hoy", () => {
     const hoy = [
       "¿cómo va la venta?", "¿cuánto llevamos?", "¿cómo vamos?", "¿cómo van las ventas?", "¿qué tal vamos?",
-      "¿cuánto va?", "¿cuánto llevamos vendido?", "¿cuánto pisto llevamos?", "¿cómo va la Corona?",
+      "¿cuánto va?", "¿cuánto llevamos vendido?", "¿cuánto pisto llevamos?",
     ];
     for (const texto of hoy) expect(pistasDe(texto).periodos, texto).toEqual(["hoy"]);
     expect(pistasDe("¿cómo va la venta?").funciones).toEqual(["resumen"]);
@@ -245,5 +246,129 @@ describe("pistas corregidas (29/11/2026)", () => {
     expect(pistasDe("¿Hay algo que revisar?").funciones).toEqual(["pendientes_revision"]);
     expect(pistasDe("¿qué hay que revisar?").funciones).toEqual(["pendientes_revision"]);
     expect(pistasDe("¿cuántas chelas hay?").funciones).toEqual(["existencias"]);
+  });
+});
+
+// Decisiones de Julio sobre las dudas del PR #19: una prueba por corrección.
+describe("pistas corregidas (30/11/2026)", () => {
+  const delModelo = (texto: string) => pistas(texto).join("\n");
+
+  test("V21-c: «¿cómo va la Corona?», con producto o categoría, es este mes (fila V21)", () => {
+    const conProducto = [
+      "¿cómo va la Corona?", "¿cómo van las coronitas?", "¿cuánto llevamos de Corona?",
+      "¿cuánto va de gallo?", "¿cómo van las chelas?", "¿cómo va la venta de Corona?",
+    ];
+    for (const texto of conProducto) expect(pistasDe(texto).periodos, texto).toEqual(["este_mes"]);
+    expect(delModelo("¿cómo va la Corona?")).toContain("mande `este_mes` y no null");
+    expect(delModelo("¿cómo va la Corona?")).not.toContain('"hoy"');
+    // La fecha que dice el dueño sigue mandando, y el futuro no es ningún período.
+    expect(pistasDe("¿cómo va la Corona hoy?").periodos).toEqual(["hoy"]);
+    expect(pistasDe("¿cómo va la Corona esta semana?").periodos).toEqual(["esta_semana"]);
+    expect(pistasDe("¿cuánta Corona vamos a vender?").periodos).toEqual([]);
+    // Sin producto, lo de antes.
+    for (const texto of ["¿cómo va la venta?", "¿cuánto llevamos?", "¿cómo vamos?"]) {
+      expect(pistasDe(texto).periodos, texto).toEqual(["hoy"]);
+    }
+    // Pedir solo los períodos da lo mismo: la regla mira la frase entera.
+    const [solo, ...resto] = buscarSinonimos("¿cómo va la Corona?", ["periodo"]);
+    expect(resto).toEqual([]);
+    expect(solo?.clase === "periodo" && solo.entrada.periodo).toEqual({ tipo: "este_mes" });
+  });
+
+  test("«litro» solo no sugiere Gallo litro cuando acompaña a otro producto", () => {
+    expect(pistasDe("¿cuánto Old Parr litro queda?").productos).toEqual([["old parr litro"]]);
+    expect(pistasDe("¿cuánto olpar litro queda?").productos).toEqual([["old parr litro"]]);
+    expect(pistasDe("¿hay jagger litro?").productos).toEqual([["jagger litro"]]);
+    expect(pistasDe("¿cuántos litros de jagger hay?").productos).toEqual([["jagger litro"]]);
+    expect(pistasDe("¿hay agua de litro?").productos).toEqual([["Gaseosas"]]);
+    // Solo, con el gallo o con la cerveza en general, sigue siendo Gallo litro.
+    expect(pistasDe("¿cuántos litros quedan?").productos).toEqual([["gallo litro"]]);
+    for (const texto of ["¿quedan gallos de litro?", "¿cuántos gallos litro hay?", "el litro de gallo"]) {
+      expect(pistasDe(texto).productos, texto).toEqual([["gallo litro"]]);
+    }
+    expect(pistasDe("¿cuántos gallos y cuántos litros quedan?").productos).toEqual([["gallo"], ["gallo litro"]]);
+    expect(pistasDe("¿hay cerveza de litro?").productos).toEqual([["Cervezas"], ["gallo litro"]]);
+  });
+
+  test("dinero de un producto o categoría → ventas con ese filtro, no resumen", () => {
+    const conFiltro = [
+      "¿cuánto se vendió de Corona?", "¿cuánto pisto de chelas?", "¿cuánto se hizo de cubetazos?",
+      "¿cuánto cayó de micheladas ayer?", "¿cuánto se ganó con la Quetza?", "¿cómo nos fue con las aguas?",
+      "¿cuánto entró de comida?",
+    ];
+    for (const texto of conFiltro) {
+      expect(pistasDe(texto).funciones, texto).toEqual(["ventas"]);
+      expect(delModelo(texto), texto).toContain("→ ventas. Filtre por ese producto o categoría.");
+      expect(delModelo(texto), texto).not.toContain("resumen →");
+      expect(delModelo(texto), texto).not.toContain("→ resumen");
+    }
+    expect(delModelo("¿cuánto se ganó con la Quetza?")).toContain("no la ganancia");
+    // De todo el negocio sigue siendo resumen, y una pérdida sigue siendo pérdida.
+    for (const texto of ["¿cuánto se vendió ayer?", "¿cuánto pisto este mes?", "¿cómo nos fue?", "¿cuánta ganancia hubo?"]) {
+      expect(pistasDe(texto).funciones, texto).toEqual(["resumen"]);
+    }
+    expect(pistasDe("¿cuánto pisto de Corona se perdió?").funciones).toEqual(["perdidas"]);
+  });
+
+  test("C07-a: con «¿cuántas Pilsener hay?» la pista manda buscar primero, como la fila", () => {
+    const texto = delModelo("¿cuántas Pilsener hay?");
+    expect(texto).toContain("con un producto, primero buscar_productos");
+    expect(texto).toContain("Si buscar_productos no encuentra el producto, dígalo y no llame a existencias.");
+    expect(pistasDe("¿cuántas Pilsener hay?").productos).toEqual([]);
+  });
+
+  test("«puro» como intensificador no sugiere cigarros", () => {
+    const solo: [string, string[][]][] = [
+      ["¿queda un puro gallo?", [["gallo"]]],
+      ["se vendió puro gallito", [["gallo"]]],
+      ["puros gallos", [["gallo"]]],
+      ["puro la gallo", [["gallo"]]],
+      ["puro cubetazo", [["Cubetazos"]]],
+      ["puro pisto", []],
+      ["puro clavo", []],
+    ];
+    for (const [texto, productos] of solo) expect(pistasDe(texto).productos, texto).toEqual(productos);
+    // El «puro» descartado no cuenta como producto: «puro pisto» sigue siendo de todo el negocio.
+    expect(pistasDe("hoy fue puro pisto").funciones).toEqual(["resumen"]);
+    // Como cigarro: solo, antes de un verbo, junto a Marlboro o en una lista.
+    for (const texto of ["¿cuántos puros quedan?", "¿hay puros?", "¿se vendió un puro ayer?"]) {
+      expect(pistasDe(texto).productos, texto).toEqual([["cigarro"]]);
+    }
+    expect(pistasDe("¿hay puros Marlboro?").productos).toEqual([["cigarro"], ["cigarro"]]);
+    expect(pistasDe("¿cuántos puros y gallos quedan?").productos).toEqual([["cigarro"], ["gallo"]]);
+    expect(pistasDe("puros, gallos y coronas").productos).toEqual([["cigarro"], ["gallo"], ["corona"]]);
+  });
+
+  test("«cubetazos y coronas» conserva las dos cosas", () => {
+    const dos = [
+      "¿cuántos cubetazos y coronas salieron?", "¿cuántos cubetazos y cuántas coronas?",
+      "¿salieron más cubetazos o coronas?", "¿más coronas que cubetazos?", "cubetazos, coronas",
+    ];
+    for (const texto of dos) {
+      expect(pistasDe(texto).productos, texto).toEqual(expect.arrayContaining([["Cubetazos"], ["corona"]]));
+      expect(pistasDe(texto).productos, texto).toHaveLength(2);
+    }
+    // Cuando el producto completa al cubetazo, sigue siendo solo el producto.
+    for (const texto of ["cubetazos de Corona", "cubetazo corona", "cubetazos de puras coronas", "las coronas en cubetazo"]) {
+      expect(pistasDe(texto).productos, texto).toEqual([["corona"]]);
+    }
+    expect(pistasDe("cubetazos de Corona y de Gallo").productos).toEqual([["corona"], ["gallo"]]);
+  });
+
+  test("«¿cómo vamos de gaseosas?» son las existencias de Gaseosas, sin período", () => {
+    for (const texto of ["¿cómo vamos de gaseosas?", "¿cómo vamos de las aguas?", "¿qué tal vamos de gaseosas hoy?"]) {
+      expect(pistasDe(texto).funciones, texto).toEqual(["existencias"]);
+      expect(pistasDe(texto).productos, texto).toEqual([["Gaseosas"]]);
+    }
+    expect(pistasDe("¿cómo vamos de gaseosas?").periodos).toEqual([]);
+    expect(delModelo("¿cómo vamos de gaseosas?")).toContain("No es una venta y no lleva período.");
+    expect(pistasDe("¿cómo vamos de la Quetza?").funciones).toEqual(["existencias"]);
+    expect(pistasDe("¿cómo vamos de Corona?").periodos).toEqual([]);
+    // Sin «de», de ventas o con otra fecha no preguntan cuánto queda.
+    expect(pistasDe("¿cómo vamos?").periodos).toEqual(["hoy"]);
+    expect(pistasDe("¿cómo vamos de venta?")).toMatchObject({ funciones: [], periodos: ["hoy"] });
+    expect(pistasDe("¿cómo vamos de ventas de gaseosas?")).toMatchObject({ funciones: [], periodos: ["este_mes"] });
+    expect(pistasDe("¿cómo vamos de gaseosas esta semana?")).toMatchObject({ funciones: [], periodos: ["esta_semana"] });
+    expect(pistasDe("¿cómo va la Corona?").funciones).toEqual([]);
   });
 });

@@ -372,3 +372,64 @@ describe("pistas corregidas (30/11/2026)", () => {
     expect(pistasDe("¿cómo va la Corona?").funciones).toEqual([]);
   });
 });
+
+// Las dudas del PR #23 que decidió Julio el 30/11/2026: lo que el diccionario no conoce.
+describe("decisiones de Julio sobre el PR #23 (30/11/2026)", () => {
+  const delModelo = (texto: string) => pistas(texto).join("\n");
+
+  test("1. «litro» solo sugiere Gallo litro si no hay otro nombre de producto junto, aunque no esté en el diccionario", () => {
+    for (const texto of ["¿cuánto Bacardí litro queda?", "¿hay litros de Bacardí?", "¿a cómo está el litro de la Pilsener?", "¿se vendió algún Bacardí de litro?"]) {
+      expect(pistasDe(texto).productos, texto).toEqual([]);
+    }
+    // Sin otro nombre al lado, sigue siendo Gallo litro: verbos, preguntas y fechas no son nombres.
+    for (const texto of ["¿cuántos litros quedan?", "¿se vendieron litros ayer?", "¿hay litro?", "litros vendidos esta semana", "¿hay cervezas de litro?"]) {
+      expect(pistasDe(texto).productos.flat(), texto).toContain("gallo litro");
+    }
+  });
+
+  test("1. «puro» solo sugiere cigarros si es el sustantivo, no un intensificador", () => {
+    for (const texto of ["¿queda puro Bacardí?", "se vendió puro Pilsener anoche", "puros Bacardís"]) {
+      expect(pistasDe(texto).productos, texto).toEqual([]);
+    }
+    for (const texto of ["¿hay puros?", "¿cuántos puros quedan?", "¿se vendió un puro ayer?", "¿quedan puros hoy?"]) {
+      expect(pistasDe(texto).productos, texto).toEqual([["cigarro"]]);
+    }
+  });
+
+  test("1. «¿cómo va la X?» con cualquier cosa que no sea «la venta» es este mes, aunque X no esté en el diccionario", () => {
+    for (const texto of ["¿cómo va la Pilsener?", "¿cómo van los Bacardís?", "¿cómo va el jugo preparado?"]) {
+      expect(pistasDe(texto).periodos, texto).toEqual(["este_mes"]);
+      expect(delModelo(texto), texto).toContain("mande `este_mes` y no null");
+    }
+    // La venta del día, la caja o sin nada: hoy. Con otra fecha, manda la fecha.
+    for (const texto of ["¿cómo va la venta?", "¿cómo van las ventas?", "¿cómo va la caja?", "¿cómo va?", "¿cómo va la noche?"]) {
+      expect(pistasDe(texto).periodos, texto).toEqual(["hoy"]);
+    }
+    expect(pistasDe("¿cómo va la Pilsener esta semana?").periodos).toEqual(["esta_semana"]);
+  });
+
+  test("2. «¿cuánto quedó de <producto o categoría>?» son las existencias; «¿cuánto quedó?» solo sigue siendo el resumen", () => {
+    for (const texto of ["¿cuánto quedó de Corona?", "¿cuánto quedó de las chelas?", "¿cuánto quedó de Bacardí?"]) {
+      expect(pistasDe(texto).funciones, texto).toEqual(["existencias"]);
+      expect(delModelo(texto), texto).toContain("No es la ganancia y no lleva período.");
+    }
+    expect(pistasDe("¿cuánto quedó de Corona?").productos).toEqual([["corona"]]);
+    for (const texto of ["¿cuánto quedó?", "¿cuánto quedó ayer?", "¿cuánto quedó de ganancia?", "¿cuánto quedó de la venta de ayer?"]) {
+      expect([...new Set(pistasDe(texto).funciones)], texto).toEqual(["resumen"]);
+    }
+    // Con otro día ya no es lo que sobra: es lo que dejó ese producto.
+    expect(pistasDe("¿cuánto quedó de Corona ayer?").funciones).toEqual(["ventas"]);
+  });
+});
+
+describe("lo que Audit App no tiene (C11)", () => {
+  test("ventas por persona o por hora: la pista es la clave SIN_DATO, sin herramientas", () => {
+    for (const texto of ["¿quién vendió más?", "¿qué mesero vendió más anoche?", "¿a qué hora se vende más?", "¿cuánto se vende por hora?"]) {
+      const lista = pistas(texto).join("\n");
+      expect(lista, texto).toContain("→ clave SIN_DATO, sin herramientas.");
+      expect(pistasDe(texto).funciones, texto).toEqual([null]);
+    }
+    // Quién borró algo sí está en Audit App: eso es para revisar.
+    expect(pistasDe("¿quién borró la venta?").funciones).not.toContain(null);
+  });
+});

@@ -289,7 +289,8 @@ function pista(c: Coincidencia): string {
     return `«${c.frase}»: ${partes.join("; ")}.${nota}`;
   }
   if (c.clase === "intencion") {
-    const { significado, funcion, orden } = c.entrada;
+    const { significado, funcion, orden, clave } = c.entrada;
+    if (funcion === null) return `«${c.frase}»: ${significado} → clave ${clave ?? "SIN_DATO"}, sin herramientas.${nota}`;
     return `«${c.frase}»: ${significado} → ${funcion}${orden ? `, orden ${orden}` : ""}.${nota}`;
   }
   const { periodo } = c.entrada;

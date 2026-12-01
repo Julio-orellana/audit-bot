@@ -6,7 +6,7 @@ import { describe, expect, test } from "vitest";
 import { ahoraEnGuatemala } from "../src/formato";
 import { HERRAMIENTAS } from "../src/herramientas";
 import {
-  esSoloConsulta, instrucciones, INSTRUCCIONES_FIJAS, INTENCIONES, intencionCerrada, mensajeParaModelo, PALABRAS_PROHIBIDAS, pistas,
+  busquedasDelDiccionario, esSoloConsulta, instrucciones, MAX_BUSQUEDAS_PREVIAS, INSTRUCCIONES_FIJAS, INTENCIONES, intencionCerrada, mensajeParaModelo, PALABRAS_PROHIBIDAS, pistas,
   preguntaEntreProductos,
   sinMarkdown, sinPalabrasProhibidas, TEXTOS,
 } from "../src/textos";
@@ -236,5 +236,38 @@ describe("limpieza del texto que se envía", () => {
     for (const texto of ["Con gusto.", "Puedo consultar ventas.", "No, solo puedo consultar."]) {
       expect(esSoloConsulta(texto), texto).toBe(false);
     }
+  });
+});
+
+describe("búsqueda previa: qué busca el servidor antes de llamar al modelo", () => {
+  test("los productos de las pistas «busque «X»» que no son ambiguas, sin repetir y 3 como máximo", () => {
+    expect(busquedasDelDiccionario("¿cuántos gallitos quedan?")).toEqual(["gallo"]);
+    expect(busquedasDelDiccionario("¿cuántas Corona y cuántas Tecate se vendieron?")).toEqual(["corona", "tecate"]);
+    expect(busquedasDelDiccionario("¿quedan gallos de litro?")).toEqual(["gallo litro"]);
+    expect(busquedasDelDiccionario("gallo, gallito y la gallo")).toEqual(["gallo"]);
+    expect(busquedasDelDiccionario("gallo, corona, tecate, dorada y karma")).toHaveLength(MAX_BUSQUEDAS_PREVIAS);
+  });
+
+  test("nada si es ambiguo, una categoría o algo que el diccionario no conoce", () => {
+    for (const texto of ["¿cuántos cabros hay?", "¿cuántas micheladas?", "¿cuántas chelas?", "¿cuántas Pilsener hay?", "hola"]) {
+      expect(busquedasDelDiccionario(texto), texto).toEqual([]);
+    }
+  });
+
+  test("el resultado va en <contexto_del_servidor>, después de las pistas y antes del mensaje del dueño", () => {
+    const mensaje = mensajeParaModelo("¿queda gallito?", [], [
+      { funcion: "buscar_productos", parametros: { texto: "gallo" }, resultado: { productos: [{ producto_id: 7, nombre_coincide: "exacto" }] } },
+    ]);
+    expect(mensaje).toBe([
+      "<contexto_del_servidor>",
+      "Pistas del diccionario del bar para esta pregunta:",
+      ...pistas("¿queda gallito?").map((p) => `- ${p}`),
+      "Búsquedas que ya hizo el servidor con esas pistas (son resultados de buscar_productos: no las repita):",
+      '- buscar_productos {"texto":"gallo"}',
+      '  Resultado: {"productos":[{"producto_id":7,"nombre_coincide":"exacto"}]}',
+      "</contexto_del_servidor>",
+      "",
+      "<mensaje_del_dueno>\n¿queda gallito?\n</mensaje_del_dueno>",
+    ].join("\n"));
   });
 });

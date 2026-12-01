@@ -109,7 +109,9 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   // los nombres que repite son de la validación, no datos del negocio.
   error: "otro", minimo: "otro", maximo: "otro", validas: "otro", desconocidas: "otro",
   // Eco de lo que se buscó (lo escribió el modelo con palabras del dueño): no es un dato de la base.
-  texto_buscado: "otro",
+  texto_buscado: "otro", nombre_coincide: "otro", pedida: "otro", sugeridas: "otro",
+  // existencias() de reportes 1.1.0 (PR #22): si el producto tuvo compras en el período.
+  con_compras: "otro",
 };
 
 /** Dentro de una medida (`vendio`, `productos_vendidos`…) estas claves toman su tipo. */

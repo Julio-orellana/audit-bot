@@ -306,11 +306,32 @@ export function pistas(pregunta: string): string[] {
   return [...new Set(buscarSinonimos(pregunta).map(pista))];
 }
 
+/** Como mucho cuántas búsquedas hace el servidor antes de llamar al modelo. */
+export const MAX_BUSQUEDAS_PREVIAS = 3;
+
+/**
+ * Lo que el servidor busca con `buscar_productos` ANTES de llamar al modelo: los productos
+ * de las pistas «busque «X»» que no son ambiguas («gallito» → «gallo»). Así el modelo no
+ * gasta una ronda en buscar ni puede escribir mal la búsqueda. Lo que el diccionario no
+ * conoce, o lo ambiguo («cabro», «michelada»), lo sigue buscando el modelo.
+ */
+export function busquedasDelDiccionario(pregunta: string): string[] {
+  const textos = buscarSinonimos(pregunta, ["producto"]).flatMap((c) => {
+    if (c.clase !== "producto") return [];
+    const { productos, ambiguo, categorias } = c.entrada;
+    return ambiguo || categorias?.length ? [] : [...(productos ?? [])];
+  });
+  return [...new Set(textos)].slice(0, MAX_BUSQUEDAS_PREVIAS);
+}
+
 /**
  * El mensaje de usuario que recibe el modelo. Lo que pone el servidor va separado y
- * marcado; lo que escribió el dueño va al final, tal cual.
+ * marcado: la consulta anterior, las pistas del diccionario y las búsquedas que ya hizo
+ * con ellas (`previas`). Lo que escribió el dueño va al final, tal cual.
  */
-export function mensajeParaModelo(pregunta: string, anteriores: readonly ConsultaAnterior[] = []): string {
+export function mensajeParaModelo(
+  pregunta: string, anteriores: readonly ConsultaAnterior[] = [], previas: readonly ConsultaHecha[] = [],
+): string {
   const contexto: string[] = [];
   if (anteriores.length > 0) {
     contexto.push(
@@ -321,6 +342,12 @@ export function mensajeParaModelo(pregunta: string, anteriores: readonly Consult
   const delDiccionario = pistas(pregunta);
   if (delDiccionario.length > 0) {
     contexto.push("Pistas del diccionario del bar para esta pregunta:", ...delDiccionario.map((p) => `- ${p}`));
+  }
+  if (previas.length > 0) {
+    contexto.push(
+      "Búsquedas que ya hizo el servidor con esas pistas (son resultados de buscar_productos: no las repita):",
+      ...previas.flatMap((c) => [`- ${c.funcion} ${JSON.stringify(c.parametros ?? {})}`, `  Resultado: ${JSON.stringify(c.resultado)}`]),
+    );
   }
   const bloque = contexto.length > 0 ? `<contexto_del_servidor>\n${contexto.join("\n")}\n</contexto_del_servidor>\n\n` : "";
   return `${bloque}<mensaje_del_dueno>\n${pregunta}\n</mensaje_del_dueno>`;

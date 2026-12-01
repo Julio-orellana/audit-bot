@@ -10,7 +10,9 @@ import { periodoAnterior, resolverPeriodo } from "../src/fechas";
 import {
   CODIGOS_ERROR, crearContexto, ejecutarHerramienta, HERRAMIENTAS,
 } from "../src/herramientas";
-import { esCoincidenciaDirecta, soloDirectas } from "../src/herramientas/busqueda";
+import { esCoincidenciaDirecta, nombreCoincide, soloDirectas } from "../src/herramientas/busqueda";
+import { resolverCategorias } from "../src/herramientas/categorias";
+import type { ErrorHerramienta } from "../src/herramientas/errores";
 import { errorDeEsquema, horaGuatemala } from "../src/herramientas/comun";
 import { ESQUEMA_PERIODO, type PeriodoModelo } from "../src/herramientas/periodo";
 import { normalizar, sinPlural } from "../src/normalizar";
@@ -774,5 +776,141 @@ describe("horas en Guatemala", () => {
   test("la regla por defecto cambia a las 6 p. m.", () => {
     expect(resolverPeriodo(null, new Date("2026-11-19T17:59:00-06:00"))).toMatchObject({ desde: "2026-11-18" });
     expect(resolverPeriodo(null, new Date("2026-11-19T18:00:00-06:00"))).toMatchObject({ desde: "2026-11-19" });
+  });
+});
+
+// ------------------------------------------------------------------ elegir los ids y la cifra pedida
+
+describe("buscar_productos: nombre_coincide dice qué fila es lo que se nombró", () => {
+  const fila = (producto_id: number, nombre: string) => ({ producto_id, nombre }) as Fila;
+  async function buscarCon(texto: string, encuentra: Record<string, Fila[]>) {
+    const consultor: Consultor = {
+      async consulta<F extends Fila>(nombre: NombreConsulta, valores?: Valores) {
+        if (nombre === "corte") return [{ ultimo_en_servidor: null }] as unknown as F[];
+        return (encuentra[String((valores as { texto: string }).texto)] ?? []) as F[];
+      },
+    };
+    const resultado = await ejecutarHerramienta("buscar_productos", { texto }, crearContexto(consultor, AHORA)) as Record<string, any>;
+    return resultado.productos.map((p: any) => [p.nombre, p.nombre_coincide]);
+  }
+
+  test.each([
+    ["MODELO", ["modelo"], "exacto"],
+    ["michelada modelo", ["modelo"], "parcial"],
+    ["Coronas", ["corona"], "exacto"],
+    ["Ron zacapà edicion", ["zacapa", "ron zacapa edicion"], "exacto"],
+    ["Gallo litro", ["gallo"], "parcial"],
+  ] as const)("%j buscando %j: %s", (nombre, buscados, esperado) => {
+    expect(nombreCoincide(nombre, buscados)).toBe(esperado);
+  });
+
+  test("«las Modelo»: MODELO es exacto y la michelada modelo, de otro base, parcial", async () => {
+    expect(await buscarCon("las Modelo", { "las modelo": [] })).toEqual([]);
+    expect(await buscarCon("Modelo", { modelo: [fila(110, "MODELO"), fila(112, "michelada modelo")] })).toEqual([
+      ["MODELO", "exacto"], ["michelada modelo", "parcial"],
+    ]);
+  });
+
+  test("con un sinónimo, lo exacto es el destino que buscó el diccionario", async () => {
+    expect(await buscarCon("gallitos", { gallo: [fila(1, "Gallo"), fila(2, "Gallo lata"), fila(4, "Michelada gallo")] })).toEqual([
+      ["Gallo", "exacto"], ["Gallo lata", "parcial"], ["Michelada gallo", "parcial"],
+    ]);
+  });
+});
+
+describe("ventas marca la presentación pedida (pedida: true)", () => {
+  // 1 Gallo (base) con 3 Cubetazo gallo y 4 Michelada gallo; 2 Gallo lata.
+  const FILAS = [
+    { producto_id: 1, producto_base_id: 1, es_derivado: false },
+    { producto_id: 3, producto_base_id: 1, es_derivado: true },
+    { producto_id: 4, producto_base_id: 1, es_derivado: true },
+    { producto_id: 2, producto_base_id: 2, es_derivado: false },
+  ];
+  async function ventasDe(producto_ids: number[], filas = FILAS) {
+    const { contexto } = baseFalsa();
+    const corte = contexto.consultor;
+    contexto.consultor = {
+      async consulta<F extends Fila>(nombre: NombreConsulta, valores?: Valores) {
+        if (nombre === "ventas_unidades_base") {
+          const bases = valores?.producto_base_ids as number[];
+          return filas.filter((f) => bases.includes(f.producto_base_id)).map((f) => ({ ...f, base_unidades: 10, base_importe: "100.00" })) as unknown as F[];
+        }
+        // Como en la base: la presentación sola no trae ventas y su base se ubica con existencias.
+        if (nombre === "existencias") return filas.filter((f) => (valores?.producto_ids as number[]).includes(f.producto_id)) as unknown as F[];
+        return corte.consulta<F>(nombre, valores);
+      },
+    };
+    return await ejecutarHerramienta("ventas", { ...VENTAS, producto_ids }, contexto) as Record<string, any>;
+  }
+  const marcadas = (resultado: Record<string, any>) =>
+    resultado.productos_base.flatMap((b: any) => b.presentaciones.filter((p: any) => p.pedida === true).map((p: any) => p.producto_id));
+
+  test("el id de una presentación: el base entero, con esa fila marcada", async () => {
+    const resultado = await ventasDe([4]);
+    expect(marcadas(resultado)).toEqual([4]);
+    expect(resultado.ajustes).toEqual([{ parametro: "producto_ids", motivo: "presentacion_cambiada_por_su_base" }]);
+  });
+
+  test("el base o un producto sin presentaciones: nada marcado", async () => {
+    expect(marcadas(await ventasDe([1]))).toEqual([]);
+    expect(marcadas(await ventasDe([2]))).toEqual([]);
+  });
+
+  test("dos presentaciones del mismo base, y una presentación con otro base", async () => {
+    expect(marcadas(await ventasDe([3, 4]))).toEqual([3, 4]);
+    expect(marcadas(await ventasDe([4, 2]))).toEqual([4]);
+  });
+
+  test("la presentación pedida no se pierde aunque el desglose se recorte", async () => {
+    const muchas = [
+      { producto_id: 1, producto_base_id: 1, es_derivado: false },
+      ...Array.from({ length: 25 }, (_, i) => ({ producto_id: 100 + i, producto_base_id: 1, es_derivado: true })),
+    ];
+    const resultado = await ventasDe([124], muchas);
+    expect(marcadas(resultado)).toEqual([124]);
+    expect(resultado.recortado).toBe(true);
+  });
+});
+
+describe("categorías: se normalizan contra el catálogo y, si no existen, el error dice cuáles valen", () => {
+  const CATALOGO = [
+    { categoria_id: 1, categoria: "Cervezas", categoria_busqueda: "cervezas" },
+    { categoria_id: 2, categoria: "Cubetazos", categoria_busqueda: "cubetazos" },
+    { categoria_id: 3, categoria: "Gaseosas", categoria_busqueda: "gaseosas" },
+    { categoria_id: 4, categoria: "MARISCOS", categoria_busqueda: "mariscos" },
+  ];
+
+  test("mayúsculas, tildes y plural", () => {
+    expect(resolverCategorias(["CERVEZA", "gaseósa", "Mariscos", "cubetazos"], CATALOGO)).toEqual({
+      ids: [1, 3, 4, 2], nombres: ["Cervezas", "Gaseosas", "MARISCOS", "Cubetazos"],
+    });
+    expect(resolverCategorias([], CATALOGO)).toBeNull();
+  });
+
+  test("una que no existe: las válidas salen del catálogo y, si el diccionario la reconoce, las sugeridas", () => {
+    const error = (valor: string[], ventas = false) => {
+      try {
+        resolverCategorias(valor, CATALOGO, { ventas });
+      } catch (e) {
+        return { codigo: (e as ErrorHerramienta).codigo, ...(e as ErrorHerramienta).detalle };
+      }
+      throw new Error("no dio error");
+    };
+    expect(error(["aguas"])).toEqual({
+      codigo: "categoria_desconocida", desconocidas: ["aguas"], validas: ["Cervezas", "Cubetazos", "Gaseosas", "MARISCOS"], sugeridas: ["Gaseosas"],
+    });
+    // En ventas, las de ventas: «chelas» son Cervezas y Cubetazos.
+    expect(error(["chelas"], true)).toMatchObject({ sugeridas: ["Cervezas", "Cubetazos"] });
+    expect(error(["chelas"])).toMatchObject({ sugeridas: ["Cervezas"] });
+    // Lo que el diccionario no conoce, o que no está en este catálogo, no se sugiere.
+    expect(error(["Licores"])).not.toHaveProperty("sugeridas");
+    expect(error(["tragos"])).not.toHaveProperty("sugeridas");
+  });
+
+  test("la lista de válidas no está escrita en el código: sale de categorias.sql", async () => {
+    const { contexto } = baseFalsa({ categorias: [{ categoria_id: 9, categoria: "Inventada", categoria_busqueda: "inventada" }] as Fila[] });
+    expect(await ejecutarHerramienta("ventas", { ...VENTAS, categorias: ["aguas"] }, contexto)).toEqual({
+      error: { codigo: "categoria_desconocida", desconocidas: ["aguas"], validas: ["Inventada"] },
+    });
   });
 });

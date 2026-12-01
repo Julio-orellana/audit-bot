@@ -1,5 +1,5 @@
 import { normalizar } from "../normalizar";
-import { intercalar, sinonimosPara, soloDirectas, textoDeBusqueda } from "./busqueda";
+import { intercalar, nombreCoincide, sinonimosPara, soloDirectas, textoDeBusqueda } from "./busqueda";
 import { columnas, ErrorHerramienta, type Contexto, type Definicion } from "./comun";
 
 export const definicion = {
@@ -44,6 +44,10 @@ export function textoBuscado(texto: string): string {
  * solo las directas. Si ninguna lo es, aplica los sinónimos del habla del bar y dice cuáles
  * usó en `sinonimos`; los productos son entonces los de esas búsquedas. Si ningún sinónimo
  * aplica, quedan las filas que haya dado la base.
+ *
+ * Cada fila dice en `nombre_coincide` si es lo que se nombró (`exacto`) o solo se le parece
+ * (`parcial`: «Michelada gallo» o «Gallo litro» al buscar «gallo»), para que el modelo no
+ * agregue productos que el dueño no nombró.
  */
 export async function ejecutar({ texto }: Argumentos, contexto: Contexto) {
   const buscado = textoBuscado(texto);
@@ -55,9 +59,10 @@ export async function ejecutar({ texto }: Argumentos, contexto: Contexto) {
     : sinonimos.length
       ? intercalar(await Promise.all(sinonimos.flatMap((s) => s.busquedas).map(buscar)), (f) => f.producto_id)
       : encontradas;
+  const buscados = [buscado, ...sinonimos.flatMap((s) => s.busquedas)];
   return {
     texto_buscado: buscado,
-    productos: filas.map((f) => columnas(f, COLUMNAS)),
+    productos: filas.map((f) => ({ ...columnas(f, COLUMNAS), nombre_coincide: nombreCoincide(String(f.nombre), buscados) })),
     ...(sinonimos.length ? { sinonimos } : {}),
     datos_hasta,
   };

@@ -772,6 +772,22 @@ def _leyenda(p: Periodo, ganancia: str, perdida: str, n_revisar: int) -> str:
     return f"{cuando}: ganancia {ganancia} · pérdida {perdida} · {para_revisar}"
 
 
+def nota_retraso(p: Periodo) -> str:
+    """«Reporte del lunes 30 de noviembre · enviado con retraso» (solo el mensaje de Telegram)."""
+    if p.tipo == "diario":
+        cual = f"Reporte del {dia_mes(p.hasta)}"
+    elif p.tipo == "semanal":
+        cual = f"Reporte de la semana {rango_largo(p.desde, p.hasta)}"
+    else:
+        cual = f"Reporte de {_mes(p.hasta)} de {p.hasta.year}"
+    return f"{cual} · enviado con retraso"
+
+
+def leyenda_con_retraso(contenido: Contenido) -> str:
+    """La leyenda de siempre, con la nota de retraso en la primera línea. El PDF no cambia."""
+    return f"{nota_retraso(contenido.periodo)}\n{contenido.leyenda}"
+
+
 def _pie(corte: Mapping, p: Periodo) -> str:
     instante = corte["ultimo_en_servidor"]
     if instante is None:

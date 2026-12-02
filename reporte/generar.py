@@ -14,6 +14,10 @@
 * `--destino`: `julio` (por defecto) envía solo a `TELEGRAM_CHAT_ID_ADMIN`;
   `duenos`, a cada chat de `TELEGRAM_CHAT_IDS`.
 * `--forzar`: vuelve a enviar aunque ya conste como enviado (R4).
+* `--con-retraso`: el reporte sale más tarde de lo debido; el mensaje de
+  Telegram empieza con «Reporte del lunes 30 de noviembre · enviado con
+  retraso». El PDF es el mismo. Lo pasa `reporte/pendientes.py` cuando el
+  flujo se pone al día con un día atrasado.
 * `--solo-pdf`: guarda los PDF y no envía nada (no necesita Telegram). La
   ruta puede ser un archivo `.pdf` (con un solo tipo) o una carpeta.
 
@@ -204,6 +208,8 @@ def _argumentos(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--tipo", default="auto", help="auto, diario, semanal, mensual o una lista: diario,semanal")
     p.add_argument("--destino", choices=("julio", "duenos"), default="julio")
     p.add_argument("--forzar", action="store_true", help="enviar aunque ya conste como enviado")
+    p.add_argument("--con-retraso", action="store_true",
+                   help="el mensaje de Telegram dice que el reporte sale con retraso (el PDF no cambia)")
     p.add_argument("--solo-pdf", nargs="?", const="", default=None, metavar="RUTA",
                    help="guardar los PDF y no enviar (un archivo .pdf o una carpeta; por defecto, aquí)")
     p.add_argument("--enviados", type=Path, default=ENVIADOS, help=argparse.SUPPRESS)
@@ -322,11 +328,12 @@ def main(
     # Paso 3: enviar en orden (diario, semanal, mensual) y marcar cada uno.
     registro(f"Paso 3 de 3: enviar a {len(destinos)} {textos.plural(len(destinos), 'chat', 'chats')}.")
     for tipo, (contenido, documento) in armados.items():
+        leyenda = textos.leyenda_con_retraso(contenido) if args.con_retraso else contenido.leyenda
         enviados = 0
         ultimo: ErrorTelegram | None = None
         for numero, chat in enumerate(destinos, 1):
             try:
-                telegram.enviar_documento(chat, contenido.nombre_archivo, documento, contenido.leyenda)
+                telegram.enviar_documento(chat, contenido.nombre_archivo, documento, leyenda)
                 enviados += 1
                 registro(f"{tipo.capitalize()}, chat {numero} de {len(destinos)}: enviado.")
             except ErrorTelegram as error:

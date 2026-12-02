@@ -6,7 +6,8 @@ La API de GitHub está simulada con `httpx.MockTransport`: nada sale a la red.
 from __future__ import annotations
 
 import io
-from datetime import date, datetime
+import json
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -109,42 +110,63 @@ def test_entradas_no_validas():
 # ------------------------------------------------------------------ decisión
 
 
+def _envios(valores: dict) -> list[dict]:
+    return json.loads(valores["envios"])
+
+
+def _marcas(valores: dict) -> list[str]:
+    return [valores[f"artefacto_{n}"] for n in range(1, idempotencia.MARCAS + 1) if f"artefacto_{n}" in valores]
+
+
+def _ya(*nombres: str) -> GitHubSimulado:
+    return GitHubSimulado([_artefacto(n) for n in nombres])
+
+
+# El 26 y el 27 ya salieron: así las pruebas de un solo día se leen como antes.
+ANTERIORES = ("enviado-diario-2026-11-26", "enviado-diario-2026-11-27")
+
+
 def test_sin_artefacto_se_envia_el_reporte_de_ayer(tmp_path):
-    github = GitHubSimulado()
+    github = _ya(*ANTERIORES)
     codigo, valores, _ = _correr(tmp_path, github)
     afirmar_igual(codigo, 0, "termina bien")
     afirmar_igual(valores, {
-        "fecha": "2026-11-28", "destino": "duenos", "forzar": "false", "tipos": "diario", "enviar": "true",
-        "artefacto_diario": "enviado-diario-2026-11-28",
-        "marca_diario": "reporte/enviados/enviado-diario-2026-11-28-duenos.txt",
+        "destino": "duenos", "forzar": "false", "enviar": "true",
+        "envios": '[{"fecha":"2026-11-28","tipos":["diario"],"retraso":false}]',
+        "artefacto_1": "enviado-diario-2026-11-28",
+        "marca_1": "reporte/enviados/enviado-diario-2026-11-28-duenos.txt",
     }, "salidas para los pasos siguientes")
-    pedido = github.pedidos[0]
+    pedido = github.pedidos[-1]
     afirmar_igual(pedido.url.path, f"/repos/{REPO}/actions/artifacts", "ruta de la API")
     afirmar_igual(pedido.url.params.get("name"), "enviado-diario-2026-11-28", "busca por nombre exacto")
 
 
 def test_segunda_ejecucion_no_vuelve_a_enviar(tmp_path):
     """CA-9: si el artefacto existe y no se pidió forzar, termina en verde sin enviar."""
-    github = GitHubSimulado([_artefacto("enviado-diario-2026-11-28")])
+    github = _ya(*ANTERIORES, "enviado-diario-2026-11-28")
     codigo, valores, registro = _correr(tmp_path, github)
-    afirmar(codigo == 0 and valores["enviar"] == "false", "termina en verde y no envía")
+    afirmar(codigo == 0 and valores["enviar"] == "false" and _envios(valores) == [], "termina en verde y no envía")
     afirmar("no se vuelve a enviar" in registro, "el registro lo dice")
 
 
-def test_con_forzar_si_vuelve_a_enviar(tmp_path):
-    github = GitHubSimulado([_artefacto("enviado-diario-2026-11-28")])
+def test_con_forzar_si_vuelve_a_enviar_solo_ayer(tmp_path):
+    """Forzar sin fecha repite el de ayer, como antes: no reenvía tres días a los dueños."""
+    github = _ya(*ANTERIORES, "enviado-diario-2026-11-28")
     codigo, valores, _ = _correr(tmp_path, github, forzar="true")
     afirmar(codigo == 0 and valores["enviar"] == "true" and valores["forzar"] == "true", "forzar repite")
+    afirmar_igual(_envios(valores), [{"fecha": "2026-11-28", "tipos": ["diario"], "retraso": False}], "solo ayer")
+    afirmar_igual([p.url.params.get("name") for p in github.pedidos], ["enviado-diario-2026-11-28"],
+                  "ni siquiera mira los días anteriores")
 
 
 def test_un_artefacto_vencido_no_cuenta(tmp_path):
-    github = GitHubSimulado([_artefacto("enviado-diario-2026-11-28", vencido=True)])
+    github = GitHubSimulado([*map(_artefacto, ANTERIORES), _artefacto("enviado-diario-2026-11-28", vencido=True)])
     _, valores, _ = _correr(tmp_path, github)
     afirmar_igual(valores["enviar"], "true", "vencido = como si no existiera")
 
 
 def test_la_prueba_de_julio_no_bloquea_a_los_duenos(tmp_path):
-    github = GitHubSimulado([_artefacto("enviado-diario-2026-11-28-julio")])
+    github = _ya(*ANTERIORES, *(f"{n}-julio" for n in ANTERIORES), "enviado-diario-2026-11-28-julio")
     (tmp_path / "duenos").mkdir()
     (tmp_path / "julio").mkdir()
     _, valores, _ = _correr(tmp_path / "duenos", github, destino="duenos")
@@ -153,14 +175,138 @@ def test_la_prueba_de_julio_no_bloquea_a_los_duenos(tmp_path):
     afirmar_igual(valores["enviar"], "false", "la segunda prueba de Julio no se repite")
 
 
+# ------------------------------------------------------------------ sin huecos (2/12/2026)
+
+# Miércoles 2 de diciembre de 2026, 5:21 a. m. en Guatemala (11:21 UTC), como la ejecución
+# atrasada del 1/12: «ayer» es el martes 1 y se revisan el domingo 29, el lunes 30 y el martes 1.
+MIERCOLES = datetime(2026, 12, 2, 5, 21, tzinfo=GUATEMALA)
+
+
+def test_dias_a_revisar():
+    afirmar_igual(idempotencia.dias_a_revisar("", "auto", False, MIERCOLES),
+                  [date(2026, 11, 29), date(2026, 11, 30), date(2026, 12, 1)], "de ayer − 2 a ayer, en orden")
+    afirmar_igual(idempotencia.dias_a_revisar("2026-11-18", "auto", False, MIERCOLES), [date(2026, 11, 18)],
+                  "con fecha, solo esa")
+    afirmar_igual(idempotencia.dias_a_revisar("", "diario", False, MIERCOLES), [date(2026, 12, 1)],
+                  "con un tipo pedido a mano, solo ayer")
+    afirmar_igual(idempotencia.dias_a_revisar("", "auto", True, MIERCOLES), [date(2026, 12, 1)],
+                  "con forzar, solo ayer")
+
+
+def test_ayer_es_en_hora_de_guatemala():
+    """A las 23:30 del 1/12 en Guatemala ya son las 5:30 del 2/12 en UTC: «ayer» sigue siendo el 30."""
+    noche = datetime(2026, 12, 2, 5, 30, tzinfo=timezone.utc)
+    afirmar_igual(idempotencia.dias_a_revisar("", "auto", False, noche)[-1], date(2026, 11, 30),
+                  "el día de Guatemala, no el de UTC")
+
+
+def test_con_retraso():
+    afirmar(not idempotencia.con_retraso(date(2026, 12, 1), MIERCOLES), "el de ayer, temprano: a tiempo")
+    afirmar(idempotencia.con_retraso(date(2026, 11, 30), MIERCOLES), "el de antier: con retraso")
+    tarde = datetime(2026, 12, 2, 12, 0, tzinfo=GUATEMALA)
+    afirmar(idempotencia.con_retraso(date(2026, 12, 1), tarde), "el de ayer desde el mediodía: con retraso")
+    afirmar(not idempotencia.con_retraso(date(2026, 12, 1), tarde.replace(hour=11, minute=59)), "antes, no")
+
+
+def test_el_hueco_del_30_de_noviembre(tmp_path):
+    """Lo que pasó: el 29 salió (con su semanal), el 1/12 salió y el 30 nunca. Ahora se envía
+    el 30, con el mensual de noviembre que le toca y la nota de retraso, y nada más."""
+    github = _ya("enviado-diario-2026-11-29", "enviado-semanal-2026-11-23", "enviado-diario-2026-12-01")
+    codigo, valores, registro = _correr(tmp_path, github, ahora=MIERCOLES)
+    afirmar_igual(codigo, 0, "termina bien")
+    afirmar_igual(_envios(valores), [{"fecha": "2026-11-30", "tipos": ["diario", "mensual"], "retraso": True}],
+                  "solo el día que falta, con su mensual y con retraso")
+    afirmar_igual(_marcas(valores), ["enviado-diario-2026-11-30", "enviado-mensual-2026-11"], "una marca por reporte")
+    afirmar_igual(valores["marca_2"], "reporte/enviados/enviado-mensual-2026-11-duenos.txt", "la ruta de la marca")
+    afirmar_igual([p.url.params.get("name") for p in github.pedidos], [
+        "enviado-diario-2026-11-29", "enviado-semanal-2026-11-23",
+        "enviado-diario-2026-11-30", "enviado-mensual-2026-11", "enviado-diario-2026-12-01",
+    ], "revisa cada reporte de los tres días, del más viejo al más nuevo")
+    afirmar("se revisan los días del 2026-11-29 al 2026-12-01" in registro, "el registro dice qué días mira")
+    afirmar("sale con retraso" in registro, "y cuál sale tarde")
+
+
+def test_varios_dias_pendientes_del_mas_viejo_al_mas_nuevo(tmp_path):
+    """Nada enviado en tres días: salen los tres, cada uno con lo que le toca según `auto`."""
+    codigo, valores, _ = _correr(tmp_path, GitHubSimulado(), ahora=MIERCOLES)
+    afirmar_igual(codigo, 0, "termina bien")
+    afirmar_igual(_envios(valores), [
+        {"fecha": "2026-11-29", "tipos": ["diario", "semanal"], "retraso": True},
+        {"fecha": "2026-11-30", "tipos": ["diario", "mensual"], "retraso": True},
+        {"fecha": "2026-12-01", "tipos": ["diario"], "retraso": False},
+    ], "domingo con su semanal, fin de mes con su mensual, y ayer a tiempo")
+    afirmar_igual(_marcas(valores), [
+        "enviado-diario-2026-11-29", "enviado-semanal-2026-11-23", "enviado-diario-2026-11-30",
+        "enviado-mensual-2026-11", "enviado-diario-2026-12-01",
+    ], "las cinco marcas, en el mismo orden")
+    afirmar(len(_marcas(valores)) == idempotencia.MARCAS, "el máximo que guarda el flujo")
+
+
+def test_un_hueco_en_medio(tmp_path):
+    github = _ya("enviado-diario-2026-11-29", "enviado-semanal-2026-11-23", "enviado-mensual-2026-11",
+                 "enviado-diario-2026-12-01")
+    _, valores, _ = _correr(tmp_path, github, ahora=MIERCOLES)
+    afirmar_igual(_envios(valores), [{"fecha": "2026-11-30", "tipos": ["diario"], "retraso": True}],
+                  "solo el diario del 30: su mensual ya había salido")
+
+
+def test_un_dia_que_fallo_se_reintenta_al_dia_siguiente(tmp_path):
+    """El 30 falló (no dejó marca); al otro día sale junto con el de ayer."""
+    jueves = datetime(2026, 12, 3, 6, 47, tzinfo=GUATEMALA)
+    github = _ya("enviado-diario-2026-12-01", "enviado-mensual-2026-11")
+    _, valores, _ = _correr(tmp_path, github, ahora=jueves)
+    afirmar_igual(_envios(valores), [
+        {"fecha": "2026-11-30", "tipos": ["diario"], "retraso": True},
+        {"fecha": "2026-12-02", "tipos": ["diario"], "retraso": False},
+    ], "el 30 se reintenta; el 1 ya estaba")
+
+
+def test_un_dia_que_ya_salio_del_rango_no_se_envia(tmp_path):
+    """De ayer − 2 para atrás no se mira: un hueco viejo se manda a mano con su fecha."""
+    viernes = datetime(2026, 12, 4, 6, 47, tzinfo=GUATEMALA)
+    github = _ya("enviado-diario-2026-12-01", "enviado-diario-2026-12-02", "enviado-diario-2026-12-03")
+    _, valores, _ = _correr(tmp_path, github, ahora=viernes)
+    afirmar_igual(valores["enviar"], "false", "el 30 ya no entra")
+    afirmar("2026-11-30" not in str([p.url for p in github.pedidos]), "ni se consulta")
+
+
+def test_semanal_atrasado_sin_su_diario(tmp_path):
+    """El domingo salió el diario y falló el semanal: al revisar, sale solo el semanal, con retraso."""
+    github = _ya("enviado-diario-2026-11-29", "enviado-diario-2026-11-30", "enviado-mensual-2026-11",
+                 "enviado-diario-2026-12-01")
+    _, valores, _ = _correr(tmp_path, github, ahora=MIERCOLES)
+    afirmar_igual(_envios(valores), [{"fecha": "2026-11-29", "tipos": ["semanal"], "retraso": True}], "el semanal")
+    afirmar_igual(_marcas(valores), ["enviado-semanal-2026-11-23"], "su marca")
+
+
+def test_con_fecha_se_comporta_como_antes(tmp_path):
+    """Con fecha explícita: un solo día, sin mirar otros y sin nota de retraso aunque sea viejo."""
+    github = GitHubSimulado()
+    _, valores, _ = _correr(tmp_path, github, ahora=MIERCOLES, fecha="2026-11-30", tipo="auto")
+    afirmar_igual(_envios(valores), [{"fecha": "2026-11-30", "tipos": ["diario", "mensual"], "retraso": False}],
+                  "el día pedido, con lo que le toca, sin nota")
+    afirmar_igual([p.url.params.get("name") for p in github.pedidos],
+                  ["enviado-diario-2026-11-30", "enviado-mensual-2026-11"], "solo consulta ese día")
+
+
+def test_la_tarde_del_mismo_dia_va_con_retraso(tmp_path):
+    """El horario de GitHub que corre a las 21:13 (como el del 30/11) manda el de ayer con la nota."""
+    noche = datetime(2026, 11, 30, 21, 13, tzinfo=GUATEMALA)
+    github = _ya("enviado-diario-2026-11-27", "enviado-diario-2026-11-28")
+    _, valores, _ = _correr(tmp_path, github, ahora=noche)
+    afirmar_igual(_envios(valores), [{"fecha": "2026-11-29", "tipos": ["diario", "semanal"], "retraso": True}],
+                  "el domingo, con su semanal, con retraso")
+
+
 def test_fecha_pedida_a_mano(tmp_path):
     _, valores, _ = _correr(tmp_path, GitHubSimulado(), fecha="2026-11-18", tipo="diario", destino="julio")
-    afirmar_igual((valores["fecha"], valores["artefacto_diario"]), ("2026-11-18", "enviado-diario-2026-11-18-julio"),
-                  "fecha y nombre")
+    afirmar_igual((_envios(valores)[0]["fecha"], valores["artefacto_1"]),
+                  ("2026-11-18", "enviado-diario-2026-11-18-julio"), "fecha y nombre")
 
 
 # Lunes 30 de noviembre de 2026, 6:47 a. m.: «ayer» es el domingo 29 (diario y semanal).
 LUNES = datetime(2026, 11, 30, 6, 47, tzinfo=GUATEMALA)
+ANTES_DEL_LUNES = ("enviado-diario-2026-11-27", "enviado-diario-2026-11-28")
 
 
 def _correr_lunes(tmp_path: Path, github: GitHubSimulado, **entradas) -> tuple[int, dict, str]:
@@ -168,30 +314,32 @@ def _correr_lunes(tmp_path: Path, github: GitHubSimulado, **entradas) -> tuple[i
 
 
 def test_ca7_el_lunes_busca_el_diario_y_el_semanal(tmp_path):
-    github = GitHubSimulado()
+    github = _ya(*ANTES_DEL_LUNES)
     codigo, valores, _ = _correr_lunes(tmp_path, github)
-    afirmar(codigo == 0 and valores["tipos"] == "diario,semanal" and valores["enviar"] == "true", "los dos")
-    afirmar_igual((valores["artefacto_diario"], valores["artefacto_semanal"]),
-                  ("enviado-diario-2026-11-29", "enviado-semanal-2026-11-23"), "un artefacto por tipo")
-    afirmar_igual(valores["marca_semanal"], "reporte/enviados/enviado-semanal-2026-11-23-duenos.txt", "su marca")
-    afirmar_igual([p.url.params.get("name") for p in github.pedidos],
+    afirmar(codigo == 0 and valores["enviar"] == "true", "envía")
+    afirmar_igual(_envios(valores), [{"fecha": "2026-11-29", "tipos": ["diario", "semanal"], "retraso": False}],
+                  "los dos")
+    afirmar_igual(_marcas(valores), ["enviado-diario-2026-11-29", "enviado-semanal-2026-11-23"],
+                  "un artefacto por tipo")
+    afirmar_igual(valores["marca_2"], "reporte/enviados/enviado-semanal-2026-11-23-duenos.txt", "su marca")
+    afirmar_igual([p.url.params.get("name") for p in github.pedidos][-2:],
                   ["enviado-diario-2026-11-29", "enviado-semanal-2026-11-23"], "busca los dos")
 
 
 def test_si_ya_salio_el_diario_solo_se_envia_el_semanal(tmp_path):
-    github = GitHubSimulado([_artefacto("enviado-diario-2026-11-29")])
+    github = _ya(*ANTES_DEL_LUNES, "enviado-diario-2026-11-29")
     _, valores, registro = _correr_lunes(tmp_path, github)
-    afirmar_igual(valores["tipos"], "semanal", "solo el que falta")
-    afirmar("artefacto_diario" not in valores and "artefacto_semanal" in valores, "solo su artefacto")
+    afirmar_igual(_envios(valores)[0]["tipos"], ["semanal"], "solo el que falta")
+    afirmar_igual(_marcas(valores), ["enviado-semanal-2026-11-23"], "solo su artefacto")
     afirmar("El diario ya se había enviado" in registro, "el registro lo dice")
 
 
 def test_si_ya_salieron_los_dos_no_se_envia_nada(tmp_path):
-    github = GitHubSimulado([_artefacto("enviado-diario-2026-11-29"), _artefacto("enviado-semanal-2026-11-23")])
+    github = _ya(*ANTES_DEL_LUNES, "enviado-diario-2026-11-29", "enviado-semanal-2026-11-23")
     codigo, valores, _ = _correr_lunes(tmp_path, github)
-    afirmar(codigo == 0 and valores["enviar"] == "false" and valores["tipos"] == "", "termina en verde sin enviar")
+    afirmar(codigo == 0 and valores["enviar"] == "false" and _marcas(valores) == [], "termina en verde sin enviar")
     _, valores, _ = _correr_lunes(tmp_path, github, forzar="true")
-    afirmar_igual(valores["tipos"], "diario,semanal", "con forzar se repiten los dos")
+    afirmar_igual(_envios(valores)[0]["tipos"], ["diario", "semanal"], "con forzar se repiten los dos")
 
 
 # ------------------------------------------------------------------ fallas
@@ -199,7 +347,7 @@ def test_si_ya_salieron_los_dos_no_se_envia_nada(tmp_path):
 
 def test_reintenta_ante_5xx(tmp_path):
     github = GitHubSimulado(estados=[502, 503])
-    codigo, valores, _ = _correr(tmp_path, github)
+    codigo, valores, _ = _correr(tmp_path, github, fecha="2026-11-28")
     afirmar(codigo == 0 and valores["enviar"] == "true" and len(github.pedidos) == 3, "dos 5xx y luego bien")
 
 

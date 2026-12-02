@@ -19,7 +19,7 @@ import pytest
 from reporte import datos as modulo_datos
 from reporte import generar
 from reporte.pruebas import datos_prueba as dp
-from reporte.pruebas.ayudas_texto import afirmar, afirmar_igual, paginas
+from reporte.pruebas.ayudas_texto import afirmar, afirmar_igual, paginas, texto_pdf
 from reporte.pruebas.telegram_simulado import OK, Simulado
 
 TOKEN = "123456:token-de-prueba-que-no-debe-salir"
@@ -260,6 +260,46 @@ def test_destino_duenos_a_cada_chat(tmp_path):
     afirmar_igual(corrida.chats(), [ADMIN, *DUENOS], "cada chat de TELEGRAM_CHAT_IDS")
     documento = corrida.telegram.llamadas[0].read()
     afirmar(b'filename="reporte-2026-11-18.pdf"' in documento, "nombre del archivo")
+
+
+def _partes(solicitud) -> dict[str, bytes]:
+    """Los campos del multipart de un `sendDocument`: `caption`, `document`…"""
+    cuerpo = solicitud.read()
+    limite = solicitud.headers["content-type"].split("boundary=")[1].encode()
+    partes = {}
+    for parte in cuerpo.split(b"--" + limite)[1:-1]:
+        cabecera, _, valor = parte.partition(b"\r\n\r\n")
+        nombre = re.search(rb'name="([^"]+)"', cabecera).group(1).decode()
+        partes[nombre] = valor[:-2]  # sin el \r\n final
+    return partes
+
+
+def test_con_retraso_lo_dice_el_mensaje_y_no_el_pdf(tmp_path):
+    """2/12/2026: un reporte que sale tarde lo dice en el mensaje de Telegram; el PDF es el mismo."""
+    a_tiempo, tarde = Corrida(tmp_path / "a"), Corrida(tmp_path / "b")
+    afirmar(a_tiempo("--fecha", "2026-11-30") == 0 and tarde("--fecha", "2026-11-30", "--con-retraso") == 0,
+            "las dos terminan bien")
+    normal, atrasado = _partes(a_tiempo.telegram.llamadas[0]), _partes(tarde.telegram.llamadas[0])
+    leyenda = normal["caption"].decode()
+    afirmar_igual(atrasado["caption"].decode(),
+                  f"Reporte del lunes 30 de noviembre · enviado con retraso\n{leyenda}",
+                  "la nota en la primera línea y debajo la leyenda de siempre")
+    afirmar_igual(texto_pdf(atrasado["document"]), texto_pdf(normal["document"]), "el PDF dice exactamente lo mismo")
+    afirmar("retraso" not in texto_pdf(atrasado["document"]), "ni una palabra del retraso en el PDF")
+
+
+def test_con_retraso_en_el_semanal_y_el_mensual(tmp_path):
+    """El 30/11/2026 es lunes y fin de mes: con `--tipo auto` del domingo 29 sale el semanal; del 30, el mensual."""
+    corrida = Corrida(tmp_path)
+    afirmar(corrida("--fecha", "2026-11-29", "--con-retraso") == 0, "domingo: diario y semanal")
+    afirmar(corrida("--fecha", "2026-11-30", "--con-retraso") == 0, "fin de mes: diario y mensual")
+    primeras = [_partes(s)["caption"].decode().split("\n")[0] for s in corrida.telegram.llamadas]
+    afirmar_igual(primeras, [
+        "Reporte del domingo 29 de noviembre · enviado con retraso",
+        "Reporte de la semana del lunes 23 al domingo 29 de noviembre de 2026 · enviado con retraso",
+        "Reporte del lunes 30 de noviembre · enviado con retraso",
+        "Reporte de noviembre de 2026 · enviado con retraso",
+    ], "cada mensaje dice qué reporte es")
 
 
 def test_r4_no_se_envia_dos_veces_salvo_con_forzar(tmp_path):

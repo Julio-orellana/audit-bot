@@ -6,6 +6,15 @@
 # con tipo, fecha, destino y hora, y sirve para no enviar dos veces el mismo
 # reporte (R4, CA-9).
 #
+# 002 · Puntualidad (2/12/2026). GitHub atrasa los horarios hasta un día
+# entero. El disparo principal es ahora el Cron Trigger del Worker
+# (`bot/src/despachar.ts`, 6:47 a. m.), que llama a `workflow_dispatch` con
+# tipo auto y destino duenos; los dos horarios de aquí quedan de respaldo.
+# Sin fecha, `idempotencia.py` revisa de ayer − 2 a ayer y envía, del más
+# viejo al más nuevo, cada día al que le falte su marca: un atraso ya no deja
+# un día sin reporte. Las ejecuciones que encuentran todo enviado terminan en
+# verde sin enviar.
+#
 # 004-a · Después del reporte, `reporte/catalogo.py` avisa a Julio de los
 # cambios del catálogo. Sus pasos llevan `continue-on-error`: si fallan, el
 # envío del reporte queda en verde. La lista de productos conocidos no va al
@@ -16,8 +25,8 @@ name: Reporte diario
 
 on:
   schedule:
-    - cron: '47 12 * * *'  # 6:47 a. m. en Guatemala, lejos del minuto 00
-    - cron: '27 13 * * *'  # 7:27 a. m.: respaldo; solo envía si el de las 6:47 no lo hizo
+    - cron: '47 12 * * *'  # 6:47 a. m. en Guatemala: respaldo del Cron Trigger del Worker
+    - cron: '27 13 * * *'  # 7:27 a. m.: segundo respaldo; solo envía lo que falte
   workflow_dispatch:
     inputs:
       fecha:
@@ -54,7 +63,7 @@ concurrency:
 jobs:
   reporte:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15  # hasta 3 días atrasados en una sola ejecución
     steps:
       - uses: actions/checkout@v6.0.0
         with:
@@ -82,12 +91,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python -m reporte.idempotencia
 
-      # Solo los tipos que faltan (los que ya tienen artefacto no se repiten).
+      # Solo lo que falta (lo que ya tiene artefacto no se repite), día por día,
+      # del más viejo al más nuevo.
       - name: Generar y enviar
         if: steps.preparar.outputs.enviar == 'true'
         env:
-          FECHA: ${{ steps.preparar.outputs.fecha }}
-          TIPO: ${{ steps.preparar.outputs.tipos }}
+          ENVIOS: ${{ steps.preparar.outputs.envios }}
           DESTINO: ${{ steps.preparar.outputs.destino }}
           FORZAR: ${{ steps.preparar.outputs.forzar }}
           REPORTES_DATABASE_URL: ${{ secrets.REPORTES_DATABASE_URL }}
@@ -95,37 +104,49 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}
           TELEGRAM_CHAT_ID_ADMIN: ${{ secrets.TELEGRAM_CHAT_ID_ADMIN }}
-        run: |
-          argumentos=(--fecha "$FECHA" --tipo "$TIPO" --destino "$DESTINO")
-          if [[ "$FORZAR" == 'true' ]]; then
-            argumentos+=(--forzar)
-          fi
-          python -m reporte.generar "${argumentos[@]}"
+        run: python -m reporte.pendientes
 
-      # Solo la marca de texto: nunca el PDF (R7). Una por tipo, y aunque otro
-      # tipo haya fallado: así el horario de las 7:27 envía solo lo que faltó.
-      - name: Guardar la marca del diario
-        if: ${{ !cancelled() && steps.preparar.outputs.artefacto_diario != '' && hashFiles(steps.preparar.outputs.marca_diario) != '' }}
+      # Solo la marca de texto: nunca el PDF (R7). Una por reporte enviado (hasta
+      # `idempotencia.MARCAS` = 5: tres diarios, un semanal y un mensual), y aunque
+      # otro haya fallado: así el siguiente disparo envía solo lo que faltó.
+      - name: Guardar la marca 1
+        if: ${{ !cancelled() && steps.preparar.outputs.artefacto_1 != '' && hashFiles(steps.preparar.outputs.marca_1) != '' }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ${{ steps.preparar.outputs.artefacto_diario }}
-          path: ${{ steps.preparar.outputs.marca_diario }}
+          name: ${{ steps.preparar.outputs.artefacto_1 }}
+          path: ${{ steps.preparar.outputs.marca_1 }}
           if-no-files-found: error
           retention-days: 7
-      - name: Guardar la marca del semanal
-        if: ${{ !cancelled() && steps.preparar.outputs.artefacto_semanal != '' && hashFiles(steps.preparar.outputs.marca_semanal) != '' }}
+      - name: Guardar la marca 2
+        if: ${{ !cancelled() && steps.preparar.outputs.artefacto_2 != '' && hashFiles(steps.preparar.outputs.marca_2) != '' }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ${{ steps.preparar.outputs.artefacto_semanal }}
-          path: ${{ steps.preparar.outputs.marca_semanal }}
+          name: ${{ steps.preparar.outputs.artefacto_2 }}
+          path: ${{ steps.preparar.outputs.marca_2 }}
           if-no-files-found: error
           retention-days: 7
-      - name: Guardar la marca del mensual
-        if: ${{ !cancelled() && steps.preparar.outputs.artefacto_mensual != '' && hashFiles(steps.preparar.outputs.marca_mensual) != '' }}
+      - name: Guardar la marca 3
+        if: ${{ !cancelled() && steps.preparar.outputs.artefacto_3 != '' && hashFiles(steps.preparar.outputs.marca_3) != '' }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ${{ steps.preparar.outputs.artefacto_mensual }}
-          path: ${{ steps.preparar.outputs.marca_mensual }}
+          name: ${{ steps.preparar.outputs.artefacto_3 }}
+          path: ${{ steps.preparar.outputs.marca_3 }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Guardar la marca 4
+        if: ${{ !cancelled() && steps.preparar.outputs.artefacto_4 != '' && hashFiles(steps.preparar.outputs.marca_4) != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ steps.preparar.outputs.artefacto_4 }}
+          path: ${{ steps.preparar.outputs.marca_4 }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Guardar la marca 5
+        if: ${{ !cancelled() && steps.preparar.outputs.artefacto_5 != '' && hashFiles(steps.preparar.outputs.marca_5) != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ steps.preparar.outputs.artefacto_5 }}
+          path: ${{ steps.preparar.outputs.marca_5 }}
           if-no-files-found: error
           retention-days: 7
 

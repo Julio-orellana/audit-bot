@@ -94,7 +94,20 @@ permissions: { contents: read, actions: read }
 - **Idempotencia sin base de datos:** al terminar bien se sube un artefacto `enviado-<tipo>-<clave>` por cada reporte enviado (clave: la fecha del diario, la del lunes del semanal o `AAAA-MM` del mensual) (`enviado-<tipo>-<fecha>-julio` en los envíos con `destino=julio`, para que una prueba no bloquee el de los dueños; retención 7 días) que contiene **solo** un archivo de texto con la fecha, el tipo y la hora de envío: el repositorio es público y cualquiera puede descargar los artefactos (spec R7). Antes de generar, el flujo busca el artefacto de cada tipo que toca con la API de GitHub (`reporte/idempotencia.py`) y solo genera los que faltan; si están todos y no hay `forzar`, termina sin enviar. Un lunes en que salió el diario y falló el semanal, se guarda la marca del diario y el horario de las 7:27 envía solo el semanal.
 - `timeout-minutes: 10`; Python 3.12; secretos solo como variables de entorno del paso que los usa.
 - **Repositorio público** (desde el 29/11/2026, spec R7). En los repositorios públicos GitHub desactiva los flujos programados tras 60 días sin actividad: se acepta por ahora, y en el sprint 3 un Cron Trigger de Cloudflare lanzará el flujo (decisión del 29/11/2026).
-- **Si el atraso persiste en la prueba (CA-13):** pasar a un Cron Trigger de Cloudflare (puntual) que llame a `workflow_dispatch`. Necesita un token de GitHub con permiso solo de Actions en este repositorio.
+- **Si el atraso persiste en la prueba (CA-13):** pasar a un Cron Trigger de Cloudflare (puntual) que llame a `workflow_dispatch`. Necesita un token de GitHub con permiso solo de Actions en este repositorio. **Hecho el 2/12/2026: §6.1.**
+
+### 6.1 Puntual y sin huecos (2/12/2026)
+
+**Qué pasó.** Los horarios de GitHub corrieron con muchísimo retraso: los del 30/11 el 1/12 a las 03:13 y 04:00 UTC (14 h tarde), que mandaron el diario del 29/11; los del 1/12 el 2/12 a las 11:21 y 11:54 UTC (22 h tarde), que mandaron el del 1/12. El diario del 30/11 (y con él el mensual de noviembre) nunca salió: cada ejecución calculaba «ayer» con la hora en que arrancaba, así que un atraso de casi un día se saltaba un día.
+
+**Disparo puntual.** El Worker de producción (`bot/`) tiene un Cron Trigger `47 12 * * *` (6:47 a. m. en Guatemala, solo en `[env.produccion]`). Su manejador `scheduled()` (`bot/src/despachar.ts`) hace `POST /repos/Julio-orellana/audit-bot/actions/workflows/reporte-diario.yml/dispatches` con `ref: main` e `inputs: {tipo: auto, destino: duenos}`, autenticado con el secreto `GITHUB_DISPATCH_TOKEN` (fine-grained, solo este repositorio, Actions: write, vence al año). Si GitHub no contesta 204, espera 30 s y reintenta una vez; si tampoco, Julio recibe por Telegram (`TELEGRAM_CHAT_ID_ADMIN`) un texto fijo. Del intento solo se registra el evento, el número de intento y el código de estado: nunca el token ni el cuerpo de la respuesta. Los dos horarios de GitHub se quedan de respaldo: la idempotencia evita los duplicados.
+
+**Sin huecos.** Cuando el flujo corre sin fecha y con tipo `auto` (el disparo del Worker, los horarios y la ejecución manual con la fecha vacía), `reporte/idempotencia.py` revisa los días de ayer − 2 a ayer en hora de Guatemala. Para cada día busca la marca de cada tipo que le toca según la regla de `auto` (el diario; el semanal si el día es domingo; el mensual si es fin de mes) y deja en la salida `envios`, del más viejo al más nuevo, los días con algo pendiente. `reporte/pendientes.py` llama a `generar.py` una vez por día, en ese orden; si un día falla, los siguientes salen igual y la ejecución queda en rojo. Cada reporte enviado deja su marca, en las casillas `artefacto_<n>`/`marca_<n>` (n de 1 a 5: tres diarios, a lo sumo un semanal y a lo sumo un mensual entre tres días seguidos; el flujo tiene un paso «Guardar la marca n» por casilla). `timeout-minutes` pasa a 15.
+
+- **Con fecha, con un tipo que no es `auto` o con `forzar`:** un solo día, como antes. `forzar` sin fecha repite solo el de ayer: no reenvía tres días a los dueños.
+- **Más atrás de ayer − 2** no se mira: un hueco más viejo se manda a mano con su fecha. Las marcas duran 7 días, así que las de los tres días revisados siempre están.
+- **Con retraso.** El reporte de un día anterior a ayer, o el de ayer desde el mediodía de Guatemala, sale con una primera línea en el mensaje de Telegram: «Reporte del lunes 30 de noviembre · enviado con retraso» («Reporte de la semana del lunes 23 al domingo 29 de noviembre de 2026 · …», «Reporte de noviembre de 2026 · …»). Debajo va la leyenda de siempre. El PDF no cambia. Con fecha explícita no lleva la nota.
+- **Las 6:45 de `registros_tardios`** (§2) siguen igual: un día atrasado usa su propia ventana, así que sus registros tardíos no se repiten en otro reporte.
 
 ## 7. Secretos y variables
 
@@ -105,6 +118,7 @@ permissions: { contents: read, actions: read }
 | `TELEGRAM_CHAT_IDS` | secreto | Separados por coma. Fase 2: solo Julio. |
 | `TELEGRAM_CHAT_ID_ADMIN` | secreto | **Nuevo**, no está en `tech-stack.md`: avisos de falla para Julio |
 | `REPORTES_ROL` | variable | `reportes_lector` |
+| `GITHUB_DISPATCH_TOKEN` | secreto **del Worker de producción**, no de GitHub | §6.1. Fine-grained, solo `audit-bot`, Actions: write, vence al año. Se carga con `npx --no-install wrangler secret put GITHUB_DISPATCH_TOKEN --env produccion` (`bot/README.md`) |
 
 ## 8. Pruebas
 
@@ -117,7 +131,8 @@ permissions: { contents: read, actions: read }
 
 | Riesgo | Mitigación |
 | --- | --- |
-| Atraso o pérdida del cron de GitHub | Dos horarios, idempotencia y, si no alcanza, Cron Trigger de Cloudflare |
+| Atraso o pérdida del cron de GitHub | Cron Trigger de Cloudflare (§6.1), con los dos horarios de GitHub de respaldo; idempotencia; sin fecha se revisan los tres últimos días |
+| El token del Cron Trigger vence o se revoca | Julio recibe el aviso fijo por Telegram y los horarios de GitHub siguen enviando; se renueva cada año (`bot/README.md`) |
 | D1 sin decidir: la noche queda partida entre dos reportes | El pie dice desde y hasta qué hora hay datos; se ajusta tras la prueba con los dueños |
 | El Excel excluye productos inactivos | CA-6 compara contra el Excel generado con todos los productos |
 | El cómputo de Neon tarda en despertar | Reintentos de conexión |

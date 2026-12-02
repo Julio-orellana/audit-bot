@@ -24,6 +24,12 @@ Marca `[x]` al terminar. Entre paréntesis, el criterio que cubre cada tarea.
   - **Cambio (29/11, T8):** `idempotencia.py` busca un artefacto por cada tipo que toca y solo genera los que faltan (salida `tipos`); hay un paso «Guardar la marca» por tipo, con `!cancelled()` y `hashFiles`, para que un lunes en que salió el diario y falló el semanal quede marcado el diario y el horario de las 7:27 envíe solo el semanal. Pasa `actionlint`.
   - **CA-11:** `timeout-minutes: 10` como tope. **Duración ✅:** 20 s la ejecución que envió y 16 s la que no. **Falta:** el tamaño del PDF real, que se ve en Telegram. Con el diseño nuevo el límite es 400 KB (spec CA-11); las 5 muestras pesan entre 119 y 125 KB.
 
+## Puntual y sin huecos (2/12/2026, plan §6.1)
+
+- [x] T17. Sin huecos: sin fecha y con `auto`, `idempotencia.py` revisa de ayer − 2 a ayer (hora de Guatemala) y `pendientes.py` envía, del más viejo al más nuevo, cada día al que le falte su marca, con su semanal o mensual si le toca. Cada envío deja su marca (5 casillas en el flujo). Con fecha, con otro tipo o con `forzar`, un solo día como antes. El que sale tarde lleva «… · enviado con retraso» en el mensaje de Telegram (`generar.py --con-retraso`); el PDF no cambia. Pruebas: `test_idempotencia.py` (huecos, marcas que ya existen, un día que se reintenta, fecha explícita sin cambios, semanal y mensual de un día atrasado, hora de Guatemala), `test_pendientes.py`, `test_generar.py` (nota en la leyenda, mismo PDF) y `test_flujo_reporte_diario.py`. Pasa `actionlint`.
+- [x] T18. Cron Trigger del Worker de producción (`47 12 * * *`) que lanza el flujo con `workflow_dispatch` (`bot/src/despachar.ts`, conectado en `index.ts`); reintenta una vez y, si no, avisa a Julio con un texto fijo. El registro solo lleva el código de estado. Pruebas: `bot/pruebas/despachar.test.ts` con `fetch` simulado (204, error y reintento, aviso, el token nunca en el registro) y, en Python, que el cron está solo en producción y que el flujo acepta las entradas que manda el Worker.
+- [ ] T19. Julio: crear el token, cargarlo con `wrangler secret put GITHUB_DISPATCH_TOKEN --env produccion`, desplegar producción y comprobar al día siguiente que la ejecución `workflow_dispatch` aparece hacia las 12:47 UTC (`bot/README.md`). Mandar a mano el diario del 30/11 y el mensual de noviembre si para entonces el 30/11 ya salió de la ventana de tres días.
+
 ## Puesta en marcha
 
 - [ ] T13. Ejecución manual con `--destino julio` sobre 3 días reales y comparación con el Excel de Audit App generado con todos los productos (CA-6).

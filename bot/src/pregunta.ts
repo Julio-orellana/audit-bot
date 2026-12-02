@@ -13,7 +13,9 @@
  *   - si el mensaje es la respuesta corta a una aclaración pendiente (`aclaracion.ts`), el
  *     servidor ejecuta la opción elegida y el modelo solo redacta con los resultados;
  *   - si se acaba el tiempo con resultados en mano (que no sean solo búsquedas de
- *     productos), se responde con la plantilla y su aviso (spec R3).
+ *     productos), se responde con la plantilla y su aviso (spec R3);
+ *   - si las pistas del diccionario ya dicen qué producto buscar, el servidor lo busca antes
+ *     de llamar al modelo (`busquedaPrevia`) y le pasa el resultado.
  *
  * No envía nada a Telegram ni escribe el registro final: devuelve el texto, los datos del
  * registro y, si el texto es una aclaración, sus opciones; de enviar, registrar y activar
@@ -30,14 +32,14 @@ import { revisarCifras } from "./guarda_cifras";
 import { crearContexto, ejecutarHerramienta, HERRAMIENTAS } from "./herramientas";
 import {
   codigoDeError, conversar, crearAdaptador, ErrorModelo,
-  type Adaptador, type Conversacion, type Limites, type Resultado,
+  type Adaptador, type Conversacion, type Ejecucion, type Limites, type Resultado,
 } from "./modelo";
 import { armarPlantilla } from "./plantilla";
 import { registrar, type Registro } from "./registro";
 import { guardarUltima, leerUltima } from "./seguimiento";
 import {
-  instrucciones, INTENCIONES, intencionCerrada, mensajeDeOpcionElegida, mensajeParaModelo, preguntaEntreProductos,
-  sinMarkdown, sinPalabrasProhibidas, TEXTOS,
+  busquedasDelDiccionario, instrucciones, INTENCIONES, intencionCerrada, mensajeDeOpcionElegida, mensajeParaModelo,
+  preguntaEntreProductos, sinMarkdown, sinPalabrasProhibidas, TEXTOS,
 } from "./textos";
 import { costoUsd, liquidarGasto, type Reserva, type Topes } from "./topes";
 
@@ -54,6 +56,8 @@ export const ERRORES_FATALES: ReadonlySet<string> = new Set([
 export interface OpcionesPregunta {
   limites?: Partial<Limites>;
   reloj?: () => number;
+  /** `false` apaga la búsqueda previa: para las pruebas que siguen el camino en que busca el modelo. */
+  busquedaPrevia?: boolean;
 }
 
 export interface RespuestaPregunta {
@@ -126,6 +130,33 @@ export function textoVisible(textoDelModelo: string): string {
   return sinPalabrasProhibidas(sinMarkdown(textoDelModelo));
 }
 
+/** Lo más que se espera la búsqueda previa; si no alcanza, el modelo busca como antes. */
+export const BUSQUEDA_PREVIA_MS = 3_000;
+
+/**
+ * La búsqueda previa (ronda 0): si las pistas del diccionario dicen «busque «X»» y no son
+ * ambiguas, el servidor ejecuta `buscar_productos(X)` antes de llamar al modelo. Devuelve
+ * las que respondieron sin error; lo que falle o no llegue a tiempo se omite y el modelo
+ * busca solo. Si el dueño nombra algo que el diccionario no conoce, no se busca nada.
+ */
+export async function busquedaPrevia(
+  pregunta: string,
+  ejecutar: (nombre: string, argumentos: unknown) => Promise<Resultado>,
+  ms: number,
+  reloj: () => number = Date.now,
+): Promise<Ejecucion[]> {
+  const textos = busquedasDelDiccionario(pregunta);
+  if (textos.length === 0 || ms <= 0) return [];
+  const una = async (texto: string): Promise<Ejecucion> => {
+    const inicio = reloj();
+    const argumentos = { texto };
+    const resultado = await ejecutar("buscar_productos", argumentos).catch((): Resultado => ({ error: { codigo: "error_interno" } }));
+    return { ronda: 0, nombre: "buscar_productos", argumentos, resultado, duracionMs: reloj() - inicio };
+  };
+  const hechas = await oNada(Promise.all(textos.map(una)), ms);
+  return (hechas ?? []).filter((e) => codigoDeError(e.resultado) === undefined);
+}
+
 /** La herramienta con datos que respondió la pregunta (la última), para el registro. */
 function funcionPrincipal(conversacion: Conversacion): string {
   const nombres = conversacion.ejecuciones.map((e) => e.nombre);
@@ -189,10 +220,17 @@ export async function responderPregunta(
     // Con una opción elegida el modelo no recibe el texto del dueño ni la consulta anterior:
     // solo las consultas que ejecutó el servidor y sus resultados.
     const anteriores = elegidas === null ? await leerUltima(env, chat, ahora).catch(() => []) : [];
+    const ejecutar = async (nombre: string, argumentos: unknown) =>
+      conTextoDeCorte((await ejecutarHerramienta(nombre, argumentos, contexto)) as Resultado);
+    const previas = elegidas === null && opciones.busquedaPrevia !== false
+      ? await busquedaPrevia(pregunta, ejecutar, Math.min(BUSQUEDA_PREVIA_MS, vence - reloj()), reloj)
+      : [];
+    const hechas = previas.map((e) => ({ funcion: e.nombre, parametros: e.argumentos, resultado: e.resultado }));
     conversacion = await conversar({
       adaptador,
       instrucciones: instrucciones(ahora),
-      mensaje: elegidas === null ? mensajeParaModelo(pregunta, anteriores) : "",
+      mensaje: elegidas === null ? mensajeParaModelo(pregunta, anteriores, hechas) : "",
+      previas,
       ...(elegidas === null ? {} : {
         iniciales: {
           llamadas: elegidas.map((o) => ({ nombre: o.herramienta, argumentos: o.parametros })),
@@ -202,8 +240,7 @@ export async function responderPregunta(
         },
       }),
       herramientas: HERRAMIENTAS,
-      ejecutar: async (nombre, argumentos) =>
-        conTextoDeCorte((await ejecutarHerramienta(nombre, argumentos, contexto)) as Resultado),
+      ejecutar,
       vence,
       fatales: ERRORES_FATALES,
       presupuesto: {
@@ -260,6 +297,8 @@ export async function responderPregunta(
   const resultados = conversacion.ejecuciones.map((e) => ({ nombre: e.nombre, resultado: e.resultado }));
   const hoy = ahoraEnGuatemala(ahora).dia;
   const recordar = () => guardarUltima(env, chat, conversacion.ejecuciones, ahora).catch(fallaDeKv);
+  /** Lo que pidió el modelo; sin la búsqueda previa del servidor (ronda 0). */
+  const propias = conversacion.ejecuciones.filter((e) => e.ronda > 0);
 
   if (conversacion.error !== undefined) {
     // Fuera de tiempo con datos en mano: la plantilla con lo ya consultado, con su período,
@@ -287,7 +326,10 @@ export async function responderPregunta(
     };
   }
 
-  await recordar();
+  // Una pregunta en la que el modelo no pidió nada (un saludo, «anotá…») no reemplaza la
+  // consulta anterior, aunque el servidor haya buscado antes. Si contesta solo con la
+  // búsqueda previa (un precio), se recuerda abajo, cuando su texto pasa la guarda.
+  if (propias.length > 0) await recordar();
 
   // Si el modelo ya consultó datos (algo más que buscar productos), su texto es una
   // respuesta y no una pregunta: el bloque se ignora y la respuesta sigue su camino.
@@ -319,13 +361,22 @@ export async function responderPregunta(
   }
 
   // ---- Sin ninguna herramienta ejecutada, el modelo no tiene datos: lo que haya redactado
-  // (aunque no traiga cifras: «ya no hay existencias») no se envía (A2-16).
-  if (conversacion.ejecuciones.length === 0) {
-    if (visible === "") {
-      return { texto: TEXTOS.falla, registro: { ...registro, evento: "error", codigo_error: "modelo_respuesta" } };
+  // (aunque no traiga cifras: «ya no hay existencias») no se envía (A2-16). Si solo está la
+  // búsqueda previa del servidor, su texto sale solo si da datos de esa búsqueda (un precio):
+  // al menos una cifra, y todas respaldadas por sus resultados, no por la pregunta. Así
+  // «Listo, anoté 2 gallos» sigue sin salir aunque el servidor haya buscado «gallo».
+  if (propias.length === 0) {
+    const revisionPrevia = conversacion.ejecuciones.length > 0 && visible !== ""
+      ? revisarCifras(visible, { resultados: resultados.map((r) => r.resultado), pregunta: "" })
+      : null;
+    if (!(revisionPrevia?.ok && revisionPrevia.total > 0)) {
+      if (visible === "") {
+        return { texto: TEXTOS.falla, registro: { ...registro, evento: "error", codigo_error: "modelo_respuesta" } };
+      }
+      registrar({ evento: "respuesta_sin_consulta", chat, funcion: registro.funcion! });
+      return { texto: TEXTOS.repetir, registro };
     }
-    registrar({ evento: "respuesta_sin_consulta", chat, funcion: registro.funcion! });
-    return { texto: TEXTOS.repetir, registro };
+    await recordar();
   }
 
   const deRespaldo = () => armarPlantilla(resultados, hoy) ?? TEXTOS.sinDato;

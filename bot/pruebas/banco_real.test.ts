@@ -61,6 +61,19 @@ describe.each(PROVEEDORES)("modelo real del banco · %s", (proveedor) => {
       .toEqual({ tipo: "herramienta", llamada: { nombre: "existencias", argumentos } });
   });
 
+  test("la búsqueda previa del servidor llega en <contexto_del_servidor>, como en el Worker; un error de herramienta va marcado", async () => {
+    const { modelo, peticiones } = crear([
+      { llamadas: [{ nombre: "existencias", argumentos: { producto_ids: [110], categorias: null, orden: null, limite: null } }] },
+    ]);
+    const r = await ejecutarCaso(modelo, caso("C04-b"), banco, catalogo);
+    expect(r).toMatchObject({ ok: true, rondas: 1 });
+    const mensaje = mensajeRecibido(peticiones[0]!);
+    expect(mensaje).toContain('Búsquedas que ya hizo el servidor con esas pistas (son resultados de buscar_productos: no las repita):\n- buscar_productos {"texto":"modelo"}');
+    expect(mensaje).toContain('"nombre":"MODELO"');
+    expect(mensaje).toContain('"nombre_coincide":"exacto"');
+    expect(mensaje.indexOf("Búsquedas que ya hizo")).toBeLessThan(mensaje.indexOf("<mensaje_del_dueno>"));
+  });
+
   test("la consulta anterior del banco llega como contexto de seguimiento (CA-15)", async () => {
     const anterior = llamadaEsperada((caso("V12-a") as { esperado: Parameters<typeof llamadaEsperada>[0] }).esperado, catalogo);
     const historial: Mensaje[] = [{ rol: "consulta_anterior", llamada: anterior }];

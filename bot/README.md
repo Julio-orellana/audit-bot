@@ -7,7 +7,7 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 | Archivo | Qué hace |
 | --- | --- |
 | `src/index.ts` | Webhook: secreto, tope de bytes del cuerpo, lista blanca, 200 inmediato, admisión (duplicados y topes), reserva del gasto y entrega con plazo |
-| `src/pregunta.ts` | Una pregunta de punta a punta: modelo → herramientas → intención cerrada o guarda → texto |
+| `src/pregunta.ts` | Una pregunta de punta a punta: búsqueda previa → modelo → herramientas → intención cerrada o guarda → texto. Si las pistas del diccionario ya dicen qué producto buscar (y no es ambiguo), el servidor lo busca antes de llamar al modelo y le pasa el resultado |
 | `src/modelo/` | Interfaz común y los adaptadores de OpenAI (Responses API) y Anthropic (Messages API); rondas y tiempos límite en `conversar.ts` |
 | `src/herramientas/` | Las 6 funciones fijas, con esquema estricto (`db/consultas/CONTRATO.md` §4) |
 | `src/guarda_cifras.ts` y `src/plantilla.ts` | Ningún número sale sin respaldo; si falta, se envía la plantilla armada con los resultados |
@@ -134,7 +134,7 @@ Al cambiar de modelo: los dos precios del entorno tienen que ser los de ese mode
 
 ```bash
 npm run banco                          # modelo falso que contesta lo esperado, conjunto núcleo: 84/84
-npm run banco -- --conjunto=completo   # el banco entero: 171/171
+npm run banco -- --conjunto=completo   # el banco entero: 181/181
 npm run banco -- --modelo=errado       # modelo falso que se equivoca: termina con código 1
 ```
 
@@ -156,4 +156,4 @@ npm run banco -- --modelo=real --modelo-id=gpt-6.1-terra --precio-entrada=1 --pr
 | `--salida=<ruta>` | Dónde escribir el informe. Por defecto, `banco/resultados-<modelo>.md` (con `completo`, `resultados-<modelo>-completo.md`) |
 | `--en-seco` | Sin clave ni red: comprueba que todo carga y arma la primera petición |
 
-El informe dice el modelo usado, los aciertos por criterio de `banco-preguntas.md` §8, el tiempo p95, los tokens y el costo por pregunta. Usa el catálogo sintético de `banco/catalogo.json`: no lleva datos del negocio. Mide qué herramienta y qué parámetros elige el modelo; la redacción y la guarda de cifras (CA-5) se prueban aparte.
+El informe dice el modelo usado, los aciertos por criterio de `banco-preguntas.md` §8, el tiempo p95, los tokens y el costo por pregunta. Usa el catálogo sintético de `banco/catalogo.json`: no lleva datos del negocio. Mide qué herramienta y qué parámetros elige el modelo; la redacción y la guarda de cifras (CA-5) se prueban aparte. Como el Worker, hace la búsqueda previa con las pistas antes de la primera ronda y le devuelve al modelo el error de una categoría que no existe, para que la corrija.

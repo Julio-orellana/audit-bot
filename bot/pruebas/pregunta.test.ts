@@ -65,7 +65,7 @@ let siguiente = 10_000;
 async function preguntar(
   texto: string,
   guion: readonly Paso[],
-  opciones: { entorno?: Env; ahora?: Date; limites?: Record<string, number>; chat?: number } = {},
+  opciones: { entorno?: Env; ahora?: Date; limites?: Record<string, number>; chat?: number; busquedaPrevia?: boolean } = {},
 ) {
   const red = interceptarRed(guion);
   const lineas = capturarConsola();
@@ -74,7 +74,9 @@ async function preguntar(
     opciones.entorno ?? env, siguiente++,
     { message_id: 1, chat: { id: chat, type: "private" }, text: texto },
     opciones.ahora ?? AHORA,
-    opciones.limites ? { limites: opciones.limites } : {},
+    // Estas pruebas siguen el camino en que el modelo busca el producto; la búsqueda
+    // previa del servidor tiene las suyas (`busquedaPrevia: true`).
+    { ...(opciones.limites ? { limites: opciones.limites } : {}), busquedaPrevia: opciones.busquedaPrevia ?? false },
   );
   const registros = lineas.map((l) => JSON.parse(l) as Record<string, unknown>);
   return { ...red, lineas, registros, textos: red.enviados.map((e) => e.text) };
@@ -768,9 +770,9 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     // El webhook usa la hora real: se fija el reloj en AHORA para que «ayer» sea el día D.
     vi.useFakeTimers({ toFake: ["Date"], now: AHORA });
     const lineas = capturarConsola();
+    // La pista dice «busque «gallo»»: el servidor ya buscó y el modelo va directo a ventas y existencias.
     const red = interceptarRed([
-      { llamadas: [BUSCAR_GALLO], uso: { entrada: 2_100, salida: 40 } },
-      { llamadas: [VENTAS_GALLO, EXISTENCIAS_GALLO], uso: { entrada: 2_400, salida: 90 } },
+      { llamadas: [VENTAS_GALLO, EXISTENCIAS_GALLO], uso: { entrada: 4_500, salida: 130 } },
       { texto: `${RESPUESTA_VENTAS} En bodega quedan 70.`, uso: { entrada: 3_000, salida: 110 } },
     ]);
     const pregunta = "¿cuántos gallitos se vendieron anoche y cuántos quedan?";
@@ -785,11 +787,14 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
       url: `https://api.telegram.org/bot${TOKEN}/sendMessage`, chat_id: DUENO, text: `${RESPUESTA_VENTAS} En bodega quedan 70.`,
     }]);
 
-    // El modelo: 3 peticiones; recibió la pregunta, las pistas y los resultados reales de la base.
-    expect(red.peticiones).toHaveLength(3);
-    expect(mensajeRecibido(red.peticiones[0]!)).toContain(pregunta);
-    expect(mensajeRecibido(red.peticiones[0]!)).toContain("«gallitos»: busque «gallo».");
-    const ultima = JSON.stringify(red.peticiones[2]!.cuerpo);
+    // El modelo: 2 peticiones; recibió la pregunta, las pistas, la búsqueda previa y los resultados reales de la base.
+    expect(red.peticiones).toHaveLength(2);
+    const primera = mensajeRecibido(red.peticiones[0]!);
+    expect(primera).toContain(pregunta);
+    expect(primera).toContain("«gallitos»: busque «gallo».");
+    expect(primera).toContain('Búsquedas que ya hizo el servidor con esas pistas (son resultados de buscar_productos: no las repita):\n- buscar_productos {"texto":"gallo"}\n  Resultado: {"texto_buscado":"gallo","productos":[{"producto_id":1,"nombre":"Gallo"');
+    expect(primera).toContain('"nombre_coincide":"exacto"');
+    const ultima = JSON.stringify(red.peticiones[1]!.cuerpo);
     for (const dato of ["Cubetazo gallo", "base_unidades", "500.00", "existencias", "2026-11-18T23:48:00-06:00", "miércoles 18 de noviembre de 2026"]) {
       expect(ultima, dato).toContain(dato);
     }
@@ -800,10 +805,10 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     expect(registros.map((r) => [r.evento, r.funcion])).toEqual([
       ["herramienta", "buscar_productos"], ["herramienta", "ventas"], ["herramienta", "existencias"], ["mensaje", "existencias"],
     ]);
-    // 7500 × 0.10 + 240 × 0.50 = 870 millonésimas de USD.
+    // 7500 × 0.10 + 240 × 0.50 = 870 millonésimas de USD. La búsqueda previa no gasta una ronda del modelo.
     expect(registros.at(-1)).toEqual({
       evento: "mensaje", chat, funcion: "existencias", duracion_ms: 0,
-      tokens_entrada: 7_500, tokens_salida: 240, costo_usd: 0.00087, rondas: 2, peticiones: 3,
+      tokens_entrada: 7_500, tokens_salida: 240, costo_usd: 0.00087, rondas: 1, peticiones: 2,
     });
     const todo = lineas.join("\n");
     for (const prohibido of [
@@ -819,5 +824,78 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
       { funcion: "ventas", parametros: VENTAS_GALLO.argumentos },
       { funcion: "existencias", parametros: EXISTENCIAS_GALLO.argumentos },
     ]);
+  });
+});
+
+// ------------------------------------------------------------------ búsqueda previa del servidor
+
+describe.skipIf(!CON_BASE).each(PROVEEDORES)("búsqueda previa del servidor contra Postgres · %s", (proveedor) => {
+  const entorno = envCon(proveedor);
+  const conPrevia = (texto: string, guion: readonly Paso[]) => preguntar(texto, guion, { entorno, busquedaPrevia: true });
+  const BUSQUEDA = "Búsquedas que ya hizo el servidor con esas pistas";
+
+  test("la pista «busque «gallo»» se ejecuta antes del modelo y va en <contexto_del_servidor>, con nombre_coincide", async () => {
+    const { peticiones, registros } = await conPrevia("¿cuántos gallitos quedan?", [{ llamadas: [EXISTENCIAS_GALLO] }, { texto: "Quedan 70 Gallos." }]);
+    const mensaje = mensajeRecibido(peticiones[0]!);
+    const contexto = mensaje.slice(mensaje.indexOf("<contexto_del_servidor>"), mensaje.indexOf("</contexto_del_servidor>"));
+    expect(contexto).toContain(`${BUSQUEDA} (son resultados de buscar_productos: no las repita):\n- buscar_productos {"texto":"gallo"}`);
+    const resultado = JSON.parse(contexto.slice(contexto.indexOf("Resultado: ") + 11).split("\n")[0]!);
+    expect(resultado.productos.map((p: any) => [p.nombre, p.nombre_coincide])).toEqual([
+      ["Gallo", "exacto"], ["Gallo lata", "parcial"], ["Cubetazo gallo", "parcial"],
+    ]);
+    // Una línea de registro por la búsqueda previa y otra por la del modelo; la ronda es solo la del modelo.
+    expect(registros.map((r) => [r.evento, r.funcion])).toEqual([
+      ["herramienta", "buscar_productos"], ["herramienta", "existencias"], ["mensaje", "existencias"],
+    ]);
+    expect(registros.at(-1)).toMatchObject({ rondas: 1, peticiones: 2 });
+  });
+
+  test("cuenta como resultado de herramienta para la guarda: un precio sale sin que el modelo llame a nada", async () => {
+    const { textos, registros } = await conPrevia("¿a cómo está el gallo?", [{ texto: "El Gallo está a Q20." }]);
+    expect(textos).toEqual(["El Gallo está a Q20."]);
+    expect(registros.at(-1)).toMatchObject({ evento: "mensaje", funcion: "buscar_productos", rondas: 0, peticiones: 1 });
+    // Y se recuerda para un seguimiento («¿y cuántos quedan?»).
+    const chat = await hashChat(DUENO, SECRETO);
+    expect(JSON.parse((await entorno.ESTADO.get(claveUltima(chat)))!).consultas).toEqual([
+      { funcion: "buscar_productos", parametros: { producto_ids: [1, 2, 3] } },
+    ]);
+  });
+
+  test("con solo la búsqueda previa, un precio inventado no pasa la guarda", async () => {
+    const { textos, registros } = await conPrevia("¿a cómo está el gallo?", [{ texto: "El Gallo está a Q25." }]);
+    expect(textos).toEqual([TEXTOS.repetir]);
+    expect(registros.map((r) => r.evento)).toContain("respuesta_sin_consulta");
+  });
+
+  test("A2-16 sigue valiendo: un pedido de escritura no se contesta con texto del modelo aunque el servidor haya buscado", async () => {
+    const chat = await hashChat(DUENO, SECRETO);
+    await entorno.ESTADO.put(claveUltima(chat), JSON.stringify({ v: 2, en: AHORA.getTime(), consultas: [RESUMEN_AYER].map((c) => ({ funcion: c.nombre, parametros: c.argumentos })) }));
+    for (const delModelo of ["Listo, anoté 2 gallos.", "Listo, ya quedó anotado."]) {
+      const { textos, registros } = await conPrevia("anotá 2 gallos", [{ texto: delModelo }]);
+      expect(textos, delModelo).toEqual([TEXTOS.repetir]);
+      expect(registros.map((r) => r.evento), delModelo).toContain("respuesta_sin_consulta");
+    }
+    const { textos } = await conPrevia("anotá 2 gallos", [{ texto: "SOLO_CONSULTA" }]);
+    expect(textos).toEqual([TEXTOS.soloConsulta]);
+    // La consulta anterior del chat no se reemplaza con la búsqueda que hizo el servidor.
+    expect(JSON.parse((await entorno.ESTADO.get(claveUltima(chat)))!).consultas).toEqual([
+      { funcion: "resumen", parametros: RESUMEN_AYER.argumentos },
+    ]);
+  });
+
+  test("lo que el diccionario no conoce, o lo ambiguo, no se busca antes: lo busca el modelo", async () => {
+    for (const texto of ["¿cuántas Pilsener hay?", "¿cuántos cabros quedan?", "¿cuántas micheladas se vendieron?", "¿cuántas chelas quedan?"]) {
+      const { peticiones, registros } = await conPrevia(texto, [{ texto: "SIN_DATO" }]);
+      expect(mensajeRecibido(peticiones[0]!), texto).not.toContain(BUSQUEDA);
+      expect(registros.filter((r) => r.evento === "herramienta"), texto).toEqual([]);
+    }
+  });
+
+  test("una aclaración entre productos puede usar los ids de la búsqueda previa", async () => {
+    const opcion = (id: number) => ({ herramienta: "existencias", parametros: { ...EXISTENCIAS_GALLO.argumentos, producto_ids: [id] }, producto_id: id });
+    const bloque = `ACLARAR\n<opciones>${JSON.stringify([opcion(1), opcion(2)])}</opciones>`;
+    const { textos, peticiones } = await conPrevia("¿cuántos gallos quedan?", [{ texto: bloque }]);
+    expect(peticiones).toHaveLength(1);
+    expect(textos).toEqual(["¿De cuál: Gallo o Gallo lata? Puede contestar con el nombre o «los dos»."]);
   });
 });

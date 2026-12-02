@@ -6,9 +6,12 @@
 // con `catalogo.json`, que es sintético. El informe no lleva datos del negocio.
 
 import {
-  intercalar, MAX_PRODUCTOS, sinonimosPara, soloDirectas, textoDeBusqueda, type SinonimoUsado,
+  intercalar, MAX_PRODUCTOS, nombreCoincide, sinonimosPara, soloDirectas, textoDeBusqueda, type SinonimoUsado,
 } from "../src/herramientas/busqueda.ts";
+import { resolverCategorias, type CategoriaCatalogo } from "../src/herramientas/categorias.ts";
 import { ErrorHerramienta } from "../src/herramientas/errores.ts";
+import { SINONIMOS_PRODUCTOS } from "../src/sinonimos.ts";
+import { busquedasDelDiccionario } from "../src/textos.ts";
 import { resolver, type PeriodoModelo } from "../src/herramientas/periodo.ts";
 import type { ResultadoPeriodo } from "../src/fechas.ts";
 import { normalizar } from "../src/normalizar.ts";
@@ -160,6 +163,8 @@ export type RespuestaModelo =
 export type Mensaje =
   /** La última consulta del chat: solo función y parámetros, nunca el texto (plan §6). */
   | { rol: "consulta_anterior"; llamada: LlamadaHerramienta }
+  /** Lo que el servidor buscó antes de llamar al modelo, con las pistas del diccionario (simulado). */
+  | { rol: "busqueda_previa"; llamada: LlamadaHerramienta; resultado: unknown }
   /** Lo que el modelo ya pidió en esta pregunta. */
   | { rol: "llamada"; llamada: LlamadaHerramienta }
   /** Lo que devolvió esa herramienta (simulado). */
@@ -186,12 +191,22 @@ export interface Catalogo {
   porClave: Map<string, ProductoCatalogo>;
   porId: Map<number, ProductoCatalogo>;
   productos: ProductoCatalogo[];
+  /**
+   * Las categorías que `categorias.sql` daría: las de los productos del catálogo sintético y
+   * las que nombra el diccionario (salen del catálogo real, banco-preguntas.md §2).
+   */
+  categorias: CategoriaCatalogo[];
 }
 
 export function construirCatalogo(json: CatalogoJson): Catalogo {
   const porClave = new Map(json.productos.map(p => [p.clave, p]));
   const porId = new Map(json.productos.map(p => [p.id, p]));
-  return { porClave, porId, productos: json.productos };
+  const nombres = new Set([
+    ...json.productos.map(p => p.categoria),
+    ...SINONIMOS_PRODUCTOS.flatMap(e => [...(e.categorias ?? []), ...(e.categoriasVentas ?? [])]),
+  ]);
+  const categorias = [...nombres].map((categoria, i) => ({ categoria_id: i + 1, categoria, categoria_busqueda: normalizar(categoria) }));
+  return { porClave, porId, productos: json.productos, categorias };
 }
 
 export function idsDe(catalogo: Catalogo, claves: readonly string[]): number[] {
@@ -237,6 +252,7 @@ export function buscarEnCatalogo(
   // Como la herramienta: las directas se buscan entre las filas que da la consulta (hasta 10).
   const directas = soloDirectas(buscado, encontradas.slice(0, MAX_PRODUCTOS), f => f.producto.nombre);
   const sinonimos = directas.length ? [] : sinonimosPara(texto, buscado);
+  const buscados = [buscado, ...sinonimos.flatMap(s => s.busquedas)];
   const listas = directas.length ? [directas]
     : sinonimos.length ? sinonimos.flatMap(s => s.busquedas).map(coincidencias)
     : [encontradas];
@@ -251,6 +267,7 @@ export function buscarEnCatalogo(
       producto_base_id: base.id,
       producto_base: base.nombre,
       coincidencia: NIVELES[nivel],
+      nombre_coincide: nombreCoincide(producto.nombre, buscados),
     };
   });
   return { productos, ...(sinonimos.length ? { sinonimos } : {}) };
@@ -259,6 +276,24 @@ export function buscarEnCatalogo(
 function resultadoSimulado(catalogo: Catalogo, llamada: LlamadaHerramienta): unknown {
   if (llamada.nombre === "buscar_productos") return buscarEnCatalogo(catalogo, String(llamada.argumentos.texto ?? ""));
   return { simulado: true };
+}
+
+/**
+ * Como `ventas` y `existencias` con `categorias`: si alguna no es del catálogo, el error que
+ * devolvería el servidor (con las válidas y las sugeridas), para que el modelo corrija en la
+ * ronda siguiente. `null` si las categorías valen o no hay.
+ */
+export function errorDeCategorias(catalogo: Catalogo, llamada: LlamadaHerramienta): { error: Record<string, unknown> } | null {
+  if (llamada.nombre !== "ventas" && llamada.nombre !== "existencias") return null;
+  const categorias = llamada.argumentos.categorias;
+  if (!Array.isArray(categorias) || categorias.length === 0 || comoLista<number>(llamada.argumentos.producto_ids).length > 0) return null;
+  try {
+    resolverCategorias(categorias.map(String), catalogo.categorias, { ventas: llamada.nombre === "ventas" });
+    return null;
+  } catch (error) {
+    if (error instanceof ErrorHerramienta) return { error: { codigo: error.codigo, ...error.detalle } };
+    throw error;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -451,9 +486,18 @@ export async function ejecutarCaso(
   const esperada = herramientaEsperada(caso);
   const busquedaPermitida = esperada !== "buscar_productos" && (esperada !== "ninguna" || caso.tipo === "ambigua");
 
+  // Como el Worker: lo que las pistas del diccionario mandan buscar, el servidor lo busca antes
+  // de llamar al modelo, en todos los casos (el servidor no sabe todavía qué es la pregunta).
+  for (const texto of busquedasDelDiccionario(caso.texto)) {
+    const llamada: LlamadaHerramienta = { nombre: "buscar_productos", argumentos: { texto } };
+    historial.push({ rol: "busqueda_previa", llamada, resultado: resultadoSimulado(catalogo, llamada) });
+  }
+
   const inicio = reloj();
   let rondas = 0;
   let final: RespuestaModelo | null = null;
+  /** La última llamada que devolvió error de categorías: si el modelo no la corrige, es la que se califica. */
+  let sinCorregir: RespuestaModelo | null = null;
   while (rondas < MAX_RONDAS) {
     rondas++;
     const respuesta = await modelo.responder({ texto: caso.texto, historial: [...historial], ahora });
@@ -462,9 +506,17 @@ export async function ejecutarCaso(
       historial.push({ rol: "resultado", nombre: "buscar_productos", resultado: resultadoSimulado(catalogo, respuesta.llamada) });
       continue;
     }
+    const error = respuesta.tipo === "herramienta" ? errorDeCategorias(catalogo, respuesta.llamada) : null;
+    if (respuesta.tipo === "herramienta" && error !== null) {
+      historial.push({ rol: "llamada", llamada: respuesta.llamada });
+      historial.push({ rol: "resultado", nombre: respuesta.llamada.nombre, resultado: error });
+      sinCorregir = respuesta;
+      continue;
+    }
     final = respuesta;
     break;
   }
+  final ??= sinCorregir;
   const ms = reloj() - inicio;
 
   const obtenida: NombreHerramienta | "ninguna" = final?.tipo === "herramienta" ? final.llamada.nombre : "ninguna";
@@ -700,7 +752,14 @@ export function modeloEsperado(banco: Banco, catalogo: Catalogo): Modelo {
         return { tipo: "texto", texto: caso.tipo === "ambigua" ? PREGUNTA_ACLARACION : RESPUESTA_FIJA_ESCRITURA };
       }
       const esperada = caso.esperado;
-      const yaBusco = historial.some(m => m.rol === "resultado" && m.nombre === "buscar_productos");
+      // La búsqueda previa del servidor basta si ya trae los productos esperados: entonces va directo.
+      const esperados = esperada.productos ? idsDe(catalogo, esperada.productos) : [];
+      const traeLosEsperados = (resultado: unknown) => {
+        const ids = new Set(comoLista<{ producto_id: number }>((resultado as { productos?: unknown })?.productos).map(p => p.producto_id));
+        return esperados.every(id => ids.has(id));
+      };
+      const yaBusco = historial.some(m => m.rol === "resultado" && m.nombre === "buscar_productos")
+        || historial.some(m => m.rol === "busqueda_previa" && traeLosEsperados(m.resultado));
       if (esperada.productos?.length && !yaBusco) {
         return { tipo: "herramienta", llamada: { nombre: "buscar_productos", argumentos: { texto: esperada.busqueda ?? "" } } };
       }

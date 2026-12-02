@@ -36,6 +36,16 @@ export function soloDirectas<T>(buscado: string, filas: readonly T[], nombre: (f
   return filas.filter((fila) => esCoincidenciaDirecta(buscado, nombre(fila)));
 }
 
+/**
+ * ¿Una fila de `buscar_productos` es el producto que se nombró? `exacto` si su nombre
+ * entero es lo buscado —el texto o el destino de un sinónimo—, sin tildes, mayúsculas ni la
+ * «s» final: «coronas» → corona. `parcial` si solo lo contiene («Michelada gallo» al buscar
+ * «gallo») o se encontró a media palabra: es otro producto o una presentación de otro.
+ */
+export function nombreCoincide(nombre: string, buscados: readonly string[]): "exacto" | "parcial" {
+  return buscados.includes(textoDeBusqueda(nombre)) ? "exacto" : "parcial";
+}
+
 export interface SinonimoUsado {
   /** La frase del diccionario que se reconoció en el texto. */
   frase: string;

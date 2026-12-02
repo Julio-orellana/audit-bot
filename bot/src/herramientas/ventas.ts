@@ -99,8 +99,10 @@ async function porProductoBase(producto_ids: number[], periodo: PeriodoResuelto,
   ajustes: Ajuste[]) {
   const { filas, no_existen, hubo_presentaciones } = await ventasPorBase(producto_ids, periodo, contexto);
   // La presentación se cambió por su base: el resultado trae el base entero, con la
-  // presentación pedida en el desglose. Se avisa porque no es exactamente lo pedido.
+  // presentación pedida en el desglose, marcada con `pedida: true`. Se avisa porque no es
+  // exactamente lo pedido: la cifra que se pidió es la de esa fila, no la del base.
   if (hubo_presentaciones) ajustes.push({ parametro: "producto_ids", motivo: "presentacion_cambiada_por_su_base" });
+  const pedidas = new Set(producto_ids);
   const bases = new Map<unknown, { producto_base_id: unknown; producto_base: unknown; base_unidades: unknown;
     base_importe: unknown; presentaciones: Record<string, unknown>[] }>();
   let mostradas = 0;
@@ -113,8 +115,10 @@ async function porProductoBase(producto_ids: number[], periodo: PeriodoResuelto,
         base_unidades: f.base_unidades, base_importe: f.base_importe, presentaciones: [] };
       bases.set(f.producto_base_id, base);
     }
-    if (mostradas < MAX_FILAS) {
-      base.presentaciones.push(columnas(f, PRESENTACION));
+    // Una presentación pedida se muestra siempre, aunque el desglose se recorte.
+    const pedida = f.es_derivado === true && pedidas.has(Number(f.producto_id));
+    if (mostradas < MAX_FILAS || pedida) {
+      base.presentaciones.push(pedida ? { ...columnas(f, PRESENTACION), pedida: true } : columnas(f, PRESENTACION));
       mostradas++;
     }
   }
@@ -216,7 +220,7 @@ export function preparar(argumentos: Argumentos, ahora: Date) {
 export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
   const { producto_ids, ajustes, cuantos, periodo_resuelto, ...resto } = preparar(argumentos, contexto.ahora);
 
-  const categorias = await idsDeCategorias(resto.categorias, contexto);
+  const categorias = await idsDeCategorias(resto.categorias, contexto, { ventas: true });
   const [detalle, datos_hasta] = await Promise.all([
     producto_ids
       ? porProductoBase(producto_ids, periodo_resuelto, contexto, ajustes)

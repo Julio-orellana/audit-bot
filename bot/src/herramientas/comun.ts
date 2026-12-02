@@ -2,7 +2,7 @@
  * Piezas comunes de las herramientas del modelo (CONTRATO §4).
  */
 import { ErrorBase, type Consultor, type Fila, type NombreConsulta, type Valores } from "../consultas";
-import { normalizar, sinPlural } from "../normalizar";
+import { resolverCategorias, type CategoriaCatalogo } from "./categorias";
 import { ErrorHerramienta, type CodigoError, type DetalleError } from "./errores";
 
 export { CODIGOS_ERROR, ErrorHerramienta, type CodigoError, type DetalleError } from "./errores";
@@ -113,11 +113,7 @@ export interface Contexto {
   categorias(): Promise<CategoriaCatalogo[]>;
 }
 
-export interface CategoriaCatalogo {
-  categoria_id: number;
-  categoria: string;
-  categoria_busqueda: string;
-}
+export type { CategoriaCatalogo } from "./categorias";
 
 export function crearContexto(consultor: Consultor, ahora = new Date()): Contexto {
   let corte: Promise<string | null> | null = null;
@@ -187,40 +183,19 @@ export function ids(valor: number[] | null, maximo: number): number[] | null {
 }
 
 /**
- * Nombres de categoría → ids, con `categorias.sql` (§4.4). Compara normalizado (§1.3) y,
- * si no coincide, sin la «s» final («Cerveza» encuentra «Cervezas»). Una que no existe
- * devuelve error con los nombres válidos. Una lista vacía cuenta como `null`.
+ * Nombres de categoría → ids, con `categorias.sql` (§4.4 y `categorias.ts`). Compara
+ * normalizado (§1.3) y, si no coincide, sin la «s» final («Cerveza» encuentra «Cervezas»).
+ * Una que no existe devuelve error con los nombres válidos del catálogo y, si el diccionario
+ * reconoce la palabra, los que le corresponden (`sugeridas`; con `ventas`, los de ventas).
+ * Una lista vacía cuenta como `null`.
  */
 export async function idsDeCategorias(
   valor: string[] | null,
   contexto: Contexto,
-  maximo = 10,
+  opciones: { ventas?: boolean } = {},
 ): Promise<{ ids: number[]; nombres: string[] } | null> {
   if (valor === null || valor.length === 0) return null;
-  const pedidas = [...new Set(valor.map(normalizar))];
-  if (pedidas.length > maximo) throw new ErrorHerramienta("demasiadas_categorias", { maximo });
-  const catalogo = await contexto.categorias();
-  const idsEncontrados = new Set<number>();
-  const nombres = new Set<string>();
-  const desconocidas: string[] = [];
-  for (const pedida of pedidas) {
-    let coinciden = catalogo.filter((c) => c.categoria_busqueda === pedida);
-    if (coinciden.length === 0) {
-      coinciden = catalogo.filter((c) => sinPlural(c.categoria_busqueda) === sinPlural(pedida));
-    }
-    if (coinciden.length === 0) desconocidas.push(pedida);
-    for (const c of coinciden) {
-      idsEncontrados.add(c.categoria_id);
-      nombres.add(c.categoria);
-    }
-  }
-  if (desconocidas.length) {
-    throw new ErrorHerramienta("categoria_desconocida", {
-      desconocidas,
-      validas: [...new Set(catalogo.map((c) => c.categoria))],
-    });
-  }
-  return { ids: [...idsEncontrados], nombres: [...nombres] };
+  return resolverCategorias(valor, await contexto.categorias(), opciones);
 }
 
 /** Convierte cualquier falla en un error con código cerrado. */

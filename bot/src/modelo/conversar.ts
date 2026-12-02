@@ -15,6 +15,10 @@
  *   puede armar una respuesta aunque el modelo no haya terminado (spec R3).
  * - `iniciales`: llamadas que decide el servidor (la opción que eligió el dueño en una
  *   aclaración). Se ejecutan antes de la primera petición y el modelo solo redacta.
+ * - `previas`: búsquedas que el servidor YA hizo con las pistas del diccionario (ronda 0).
+ *   Sus resultados van en el mensaje; aquí solo se suman a `ejecuciones`, para que cuenten
+ *   como resultados de herramienta (guarda de cifras, aclaraciones). No gastan rondas: el
+ *   modelo sigue con sus 3.
  */
 import type { Definicion } from "../herramientas/comun.ts";
 import {
@@ -47,7 +51,7 @@ export const LIMITES: Limites = Object.freeze({
 export type Resultado = Record<string, unknown>;
 
 export interface Ejecucion {
-  /** 1, 2 o 3. */
+  /** 1, 2 o 3; 0 si la hizo el servidor antes de llamar al modelo (búsqueda previa). */
   ronda: number;
   nombre: string;
   argumentos: unknown;
@@ -109,6 +113,8 @@ export interface EntradaConversacion {
    * el modelo solo redacta.
    */
   iniciales?: Iniciales;
+  /** Lo que el servidor ya ejecutó antes de la primera petición (ronda 0); su resultado ya va en `mensaje`. */
+  previas?: readonly Ejecucion[];
   herramientas: readonly Definicion[];
   /** Ejecuta una herramienta. No debe lanzar (como `ejecutarHerramienta`). */
   ejecutar(nombre: string, argumentos: unknown): Promise<Resultado>;
@@ -157,7 +163,9 @@ export async function conversar(entrada: EntradaConversacion): Promise<Conversac
   const limites = { ...LIMITES, ...entrada.limites };
   const reloj = entrada.reloj ?? Date.now;
   const fatales = entrada.fatales ?? new Set<string>();
-  const conversacion: Conversacion = { texto: "", ejecuciones: [], rondas: 0, peticiones: 0, uso: SIN_USO };
+  const conversacion: Conversacion = {
+    texto: "", ejecuciones: [...(entrada.previas ?? [])], rondas: 0, peticiones: 0, uso: SIN_USO,
+  };
   const fallar = (error: CodigoConversacion, extra: Partial<Conversacion> = {}): Conversacion =>
     Object.assign(conversacion, { texto: "", error }, extra);
 

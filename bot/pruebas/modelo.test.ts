@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { HERRAMIENTAS } from "../src/herramientas";
 import {
   CODIGOS_MODELO, conversar, crearAdaptador, ErrorModelo, LIMITES,
-  type Conversacion, type EntradaConversacion, type Resultado,
+  type Adaptador, type Conversacion, type EntradaConversacion, type Resultado,
 } from "../src/modelo";
 import { leerRespuestaAnthropic, VERSION_ANTHROPIC } from "../src/modelo/anthropic";
 import { leerRespuestaOpenai } from "../src/modelo/openai";
@@ -512,5 +512,30 @@ describe("lectura de respuestas", () => {
       ejecutar: async () => ({}), vence: Date.now() + 500,
     });
     expect(conversacion.error).toBe("modelo_red");
+  });
+});
+
+describe("búsqueda previa del servidor (ronda 0)", () => {
+  test("se suma a las ejecuciones sin gastar rondas del modelo; el modelo sigue con sus 3", async () => {
+    const previa = { ronda: 0, nombre: "buscar_productos", argumentos: { texto: "gallo" }, resultado: { productos: [] }, duracionMs: 1 };
+    const pedidas: unknown[] = [];
+    const adaptador: Adaptador = {
+      proveedor: "openai", modelo: "falso",
+      async pedir(solicitud) {
+        pedidas.push(solicitud.permitirHerramientas);
+        return pedidas.length <= 3
+          ? { texto: "", llamadas: [{ id: `l${pedidas.length}`, nombre: "resumen", argumentos: { periodo: null } }], uso: { entrada: 1, salida: 1 }, crudo: null }
+          : { texto: "listo", llamadas: [], uso: { entrada: 1, salida: 1 }, crudo: null };
+      },
+    };
+    const conversacion = await conversar({
+      adaptador, instrucciones: "", mensaje: "x", herramientas: HERRAMIENTAS, previas: [previa],
+      ejecutar: async () => ({}), vence: Date.now() + 5_000,
+    });
+    expect(conversacion.ejecuciones.map((e) => [e.ronda, e.nombre])).toEqual([
+      [0, "buscar_productos"], [1, "resumen"], [2, "resumen"], [3, "resumen"],
+    ]);
+    expect(conversacion).toMatchObject({ texto: "listo", rondas: 3, peticiones: 4 });
+    expect(pedidas).toEqual([true, true, true, false]);
   });
 });

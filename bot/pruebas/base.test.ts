@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { abrirLector, ErrorBase, type Lector } from "../src/consultas";
 import { crearContexto, ejecutarHerramienta } from "../src/herramientas";
 import { normalizar } from "../src/normalizar";
+import { busquedaPrevia } from "../src/pregunta";
 import { env } from "./utiles";
 
 const base = env as unknown as { HYPERDRIVE: Hyperdrive; PRUEBAS_CON_BASE: string; PRUEBAS_BASE_ADMIN: string };
@@ -405,6 +406,60 @@ describe.skipIf(!CON_BASE)("contra Postgres", () => {
       })).toEqual({
         error: { codigo: "categoria_desconocida", desconocidas: ["licores"], validas: ["Cervezas", "Cubetazos", "Preparadas"] },
       });
+    });
+  });
+
+  // ---------------------------------------------------------------- elegir ids, la cifra pedida y las categorías
+
+  describe("lo que ayuda al modelo a elegir", () => {
+    test("buscar_productos: nombre_coincide es exacto solo para lo que se nombró, también por un sinónimo", async () => {
+      for (const texto of ["GALLOS", "gallitos"]) {
+        const resultado = await herramienta("buscar_productos", { texto }) as Record<string, any>;
+        expect(resultado.productos.map((p: any) => [p.nombre, p.nombre_coincide]), texto).toEqual([
+          ["Gallo", "exacto"], ["Gallo lata", "parcial"], ["Cubetazo gallo", "parcial"],
+        ]);
+      }
+      const lata = await herramienta("buscar_productos", { texto: "gallo lata" }) as Record<string, any>;
+      expect(lata.productos.map((p: any) => [p.nombre, p.nombre_coincide])).toEqual([["Gallo lata", "exacto"]]);
+    });
+
+    test("ventas con el id del cubetazo: el Gallo entero (22) y la fila del cubetazo marcada como pedida", async () => {
+      const resultado = await herramienta("ventas", {
+        producto_ids: [3], categorias: null, periodo: periodo("ayer"), orden: null, limite: null,
+      }) as Record<string, any>;
+      const [gallo] = resultado.productos_base;
+      expect(gallo).toMatchObject({ producto_base: "Gallo", base_unidades: 22 });
+      expect(gallo.presentaciones).toEqual([
+        expect.not.objectContaining({ pedida: expect.anything() }),
+        expect.objectContaining({ producto: "Cubetazo gallo", cantidad: 2, unidades_base: 12, importe: "300.00", pedida: true }),
+      ]);
+      // Con el id del base, nada se marca.
+      const conBase = await herramienta("ventas", {
+        producto_ids: [1], categorias: null, periodo: periodo("ayer"), orden: null, limite: null,
+      }) as Record<string, any>;
+      expect(JSON.stringify(conBase)).not.toContain("pedida");
+    });
+
+    test("categorías con mayúsculas, tildes y plural; una que no existe trae las válidas de la base y las sugeridas", async () => {
+      const resultado = await herramienta("ventas", {
+        producto_ids: null, categorias: ["CERVEZA", "cubetazo"], periodo: periodo("ayer"), orden: null, limite: null,
+      }) as Record<string, any>;
+      expect(resultado.categorias.map((c: any) => c.categoria).sort()).toEqual(["Cervezas", "Cubetazos"]);
+      expect(await herramienta("ventas", {
+        producto_ids: null, categorias: ["chelas"], periodo: null, orden: null, limite: null,
+      })).toEqual({
+        error: {
+          codigo: "categoria_desconocida", desconocidas: ["chelas"], validas: ["Cervezas", "Cubetazos", "Preparadas"],
+          sugeridas: ["Cervezas", "Cubetazos"],
+        },
+      });
+    });
+
+    test("la búsqueda previa del servidor: la pista «gallitos» busca «gallo» antes de llamar al modelo", async () => {
+      const previas = await busquedaPrevia("¿cuántos gallitos quedan?", (n, a) => herramienta(n, a) as Promise<Record<string, unknown>>, 5_000);
+      expect(previas.map((e) => [e.ronda, e.nombre, e.argumentos])).toEqual([[0, "buscar_productos", { texto: "gallo" }]]);
+      expect((previas[0]!.resultado.productos as any[]).map((p) => p.nombre)).toEqual(["Gallo", "Gallo lata", "Cubetazo gallo"]);
+      expect(await busquedaPrevia("¿cuántas Pilsener hay?", (n, a) => herramienta(n, a) as Promise<Record<string, unknown>>, 5_000)).toEqual([]);
     });
   });
 });

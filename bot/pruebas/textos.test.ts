@@ -4,9 +4,12 @@
  */
 import { describe, expect, test } from "vitest";
 import { ahoraEnGuatemala } from "../src/formato";
+import preguntas from "../banco/preguntas.json";
 import { HERRAMIENTAS } from "../src/herramientas";
+import { errorDeEsquema } from "../src/herramientas/comun";
+import { normalizar } from "../src/normalizar";
 import {
-  esSoloConsulta, instrucciones, INSTRUCCIONES_FIJAS, INTENCIONES, intencionCerrada, mensajeParaModelo, PALABRAS_PROHIBIDAS, pistas,
+  busquedasDelDiccionario, esSoloConsulta, instrucciones, MAX_BUSQUEDAS_PREVIAS, INSTRUCCIONES_FIJAS, INTENCIONES, intencionCerrada, mensajeParaModelo, PALABRAS_PROHIBIDAS, pistas,
   preguntaEntreProductos,
   sinMarkdown, sinPalabrasProhibidas, TEXTOS,
 } from "../src/textos";
@@ -88,7 +91,7 @@ describe("instrucciones del modelo (plan §3)", () => {
   });
 
   test("ante un pedido de escritura, la respuesta fija y ninguna herramienta", () => {
-    expect(texto).toContain(`no llame a ninguna herramienta y escriba solo la clave SOLO_CONSULTA. El servidor contesta: «${TEXTOS.soloConsulta}».`);
+    expect(texto).toContain(`No llame a ninguna herramienta y escriba solo la clave SOLO_CONSULTA. El servidor contesta: «${TEXTOS.soloConsulta}».`);
   });
 
   test("trato de usted, sin markdown y unos 600 caracteres", () => {
@@ -102,7 +105,7 @@ describe("instrucciones del modelo (plan §3)", () => {
   });
 
   test("período, hora de los datos, seguimiento y lo que no tiene", () => {
-    expect(texto).toContain("mande periodo null");
+    expect(texto).toContain("Si no dijo cuándo, periodo null.");
     expect(texto).toContain("copiando datos_hasta_texto");
     expect(texto).toContain("repita esa consulta cambiando solo lo que el dueño pide");
     expect(texto).toContain("«Eso no lo registra Audit App»");
@@ -111,10 +114,8 @@ describe("instrucciones del modelo (plan §3)", () => {
   });
 
   test("«¿cómo va la venta?», «¿cuánto llevamos?» y «¿cómo vamos?» sin producto ni fecha son HOY (pedido del diccionario, PR #19)", () => {
-    expect(texto).toContain("«¿cómo va la venta?», «¿cuánto llevamos?» y «¿cómo vamos?», sin producto ni fecha, significan HOY");
-    expect(texto).toContain("Llame a resumen con periodo hoy, no con null");
-    const ejemplos = texto.slice(texto.indexOf("EJEMPLOS DE CÓMO ELEGIR LA HERRAMIENTA"));
-    expect(ejemplos).toContain("«¿cómo va la venta?», «¿cuánto llevamos?», «¿cómo vamos?» → resumen, periodo hoy");
+    // Sin copiar las frases del banco: la regla va con otras palabras y la frase exacta la da la pista.
+    expect(texto).toContain("Si pregunta cómo va o cuánto lleva el negocio, sin producto ni fecha, es hoy: resumen con periodo hoy, no null.");
     // Las instrucciones y el diccionario dicen lo mismo: la pista de esas tres frases es `hoy`.
     for (const frase of ["¿cómo va la venta?", "¿cuánto llevamos?", "¿cómo vamos?"]) {
       expect(pistas(frase).join("\n"), frase).toContain('periodo {"tipo":"hoy"}');
@@ -131,23 +132,81 @@ describe("instrucciones del modelo (plan §3)", () => {
   });
 
   test("los ejemplos nombran herramientas y períodos que existen", () => {
-    const ejemplos = texto.slice(texto.indexOf("EJEMPLOS DE CÓMO ELEGIR LA HERRAMIENTA"), texto.indexOf("AHORA"));
+    const ejemplos = texto.slice(texto.indexOf("EJEMPLOS DE LLAMADAS"), texto.indexOf("AHORA"));
     const lineas = ejemplos.split("\n").filter((l) => l.includes("→"));
     expect(lineas.length).toBeGreaterThanOrEqual(10);
     expect(lineas.length).toBeLessThanOrEqual(20);
     const nombres = HERRAMIENTAS.map((h) => h.name);
-    for (const nombre of nombres) expect(ejemplos, nombre).toContain(nombre);
+    for (const nombre of nombres.filter((n) => n !== "buscar_productos")) expect(ejemplos, nombre).toContain(nombre);
     const esquema = JSON.stringify(HERRAMIENTAS);
-    for (const tipo of ["hoy", "ayer", "semana_pasada", "esta_semana", "hace_n_dias", "fin_de_semana", "mes", "rango"]) {
+    for (const tipo of ["hoy", "semana_pasada", "hace_n_dias", "fin_de_semana", "dia_semana", "mes", "rango"]) {
       expect(esquema).toContain(`"${tipo}"`);
       expect(ejemplos).toContain(tipo);
     }
   });
 
-  test("el tamaño: cabe de sobra y no crece sin que se note", () => {
+  test("al principio de CÓMO CONSULTAR, la lista corta «Antes de llamar, revise»", () => {
+    const consultar = texto.slice(texto.indexOf("CÓMO CONSULTAR"), texto.indexOf("Reglas:"));
+    expect(consultar.split("\n").slice(1, 6)).toEqual([
+      "Antes de llamar, revise:",
+      "- ¿Producto o categoría? Un producto va en producto_ids; una categoría, en categorias. Nunca los dos.",
+      "- ¿Qué ids? Solo los de lo que el dueño nombró.",
+      "- ¿Qué período dijo? Si no dijo cuándo, periodo null.",
+      "- ¿Es un seguimiento de la consulta anterior?",
+    ]);
+  });
+
+  test("qué ids usar y qué cifra dar: lo nombrado, sin otros base, y la presentación pedida", () => {
+    expect(texto).toContain("Use solo los productos que el dueño nombró (nombre_coincide exacto; si ninguno lo es, los que llevan ese nombre).");
+    expect(texto).toContain("no agregue otros productos base (lata, litro) ni presentaciones de otro base, salvo que el dueño los nombre.");
+    expect(texto).toContain("dé la cifra de esa presentación (la fila con pedida en el desglose), no la del producto base.");
+    expect(texto).toContain("si el contexto del servidor ya trae su búsqueda, úsela");
+    expect(texto).toContain("Si categorias da error, corrija con las validas o las sugeridas que trae.");
+  });
+
+  test("las llamadas en JSON de los ejemplos y del seguimiento cumplen el esquema de su herramienta", () => {
+    const llamadas = [...texto.matchAll(/→ (ventas|existencias) (\{.*?\})(?=[:;.]? |[:;.]?$)/gm)];
+    // De 5 a 7 ejemplos difíciles en JSON, y los 2 del seguimiento.
+    expect(llamadas.length).toBeGreaterThanOrEqual(6);
+    const conNulos = (nombre: string, parcial: Record<string, unknown>) => {
+      const esquema = HERRAMIENTAS.find((h) => h.name === nombre)!.parameters;
+      const completo = Object.fromEntries(Object.keys(esquema.properties!).map((k) => [k, parcial[k] ?? null]));
+      if (completo.periodo) {
+        completo.periodo = { n: null, dia_semana: null, mes: null, anio: null, desde: null, hasta: null, ...(completo.periodo as object) };
+      }
+      return { esquema, completo };
+    };
+    for (const [, nombre, json] of llamadas) {
+      const { esquema, completo } = conNulos(nombre!, JSON.parse(json!));
+      expect(errorDeEsquema(esquema, completo), json).toBeNull();
+    }
+    const seguimiento = texto.slice(texto.indexOf("SEGUIMIENTO"), texto.indexOf("DEFINICIONES ACORDADAS"));
+    expect(seguimiento.split("\n").filter((l) => l.startsWith("Consulta anterior: ") && l.includes(" → "))).toHaveLength(2);
+  });
+
+  test("los ejemplos no copian frases del banco (para no aprender solo el banco)", () => {
+    const frases = [...INSTRUCCIONES_FIJAS.matchAll(/«([^»]*)»/g)].map((m) => normalizar(m[1]!).replace(/[^a-z0-9 ]+/g, " ").replace(/ +/g, " ").trim());
+    const delBanco = (preguntas as { casos: { id: string; texto: string }[] }).casos
+      .map((c) => ({ id: c.id, texto: normalizar(c.texto).replace(/[^a-z0-9 ]+/g, " ").replace(/ +/g, " ").trim() }));
+    for (const frase of frases) {
+      for (const caso of delBanco) {
+        expect(caso.texto, `«${frase}» es ${caso.id}`).not.toBe(frase);
+        // Tres palabras o más seguidas de una pregunta del banco también son copiarla.
+        if (frase.split(" ").length >= 3) expect(caso.texto.includes(frase), `«${frase}» está en ${caso.id}`).toBe(false);
+      }
+    }
+    // Ni los productos de los ejemplos en JSON: ninguno es de los que el banco espera.
+    const esperados = new Set((preguntas as { casos: { esperado?: { productos?: string[] } }[] }).casos.flatMap((c) => c.esperado?.productos ?? []));
+    for (const producto of ["dorada", "tecate", "montecarlo", "michelob", "venado"]) {
+      expect(INSTRUCCIONES_FIJAS.toLowerCase(), producto).toContain(producto);
+      expect([...esperados].some((e) => e.includes(producto)), producto).toBe(false);
+    }
+  });
+
+  test("el tamaño: no pasa de 11 000 caracteres, con la fecha", () => {
     expect(texto.length).toBeGreaterThan(3_000);
-    // 12 500 desde las intenciones cerradas de la auditoría A2 (A2-16) y «cómo va la venta» = hoy.
-    expect(texto.length).toBeLessThan(12_500);
+    // Más largas pueden empeorar a un modelo pequeño (Luna): lo que se agrega sale de quitar lo repetido.
+    expect(texto.length).toBeLessThanOrEqual(11_000);
   });
 });
 
@@ -205,8 +264,8 @@ describe("limpieza del texto que se envía", () => {
     expect(INSTRUCCIONES_FIJAS).toContain("SIN HERRAMIENTAS: SOLO UNA CLAVE");
     for (const clave of Object.keys(INTENCIONES)) expect(INSTRUCCIONES_FIJAS, clave).toContain(`- ${clave}:`);
     expect(INSTRUCCIONES_FIJAS).toContain("Nunca afirme nada del negocio");
-    expect(INSTRUCCIONES_FIJAS).toContain("«hola» → SALUDO");
-    expect(INSTRUCCIONES_FIJAS).toContain("«anotá 2 chelas» → SOLO_CONSULTA");
+    expect(INSTRUCCIONES_FIJAS).toContain("«buenas noches» → SALUDO");
+    expect(INSTRUCCIONES_FIJAS).toContain("«apuntá 3 cubetazos» → SOLO_CONSULTA");
   });
 
   test("cada intención cerrada tiene su texto del servidor, y la clave se reconoce aunque venga adornada", () => {
@@ -236,5 +295,38 @@ describe("limpieza del texto que se envía", () => {
     for (const texto of ["Con gusto.", "Puedo consultar ventas.", "No, solo puedo consultar."]) {
       expect(esSoloConsulta(texto), texto).toBe(false);
     }
+  });
+});
+
+describe("búsqueda previa: qué busca el servidor antes de llamar al modelo", () => {
+  test("los productos de las pistas «busque «X»» que no son ambiguas, sin repetir y 3 como máximo", () => {
+    expect(busquedasDelDiccionario("¿cuántos gallitos quedan?")).toEqual(["gallo"]);
+    expect(busquedasDelDiccionario("¿cuántas Corona y cuántas Tecate se vendieron?")).toEqual(["corona", "tecate"]);
+    expect(busquedasDelDiccionario("¿quedan gallos de litro?")).toEqual(["gallo litro"]);
+    expect(busquedasDelDiccionario("gallo, gallito y la gallo")).toEqual(["gallo"]);
+    expect(busquedasDelDiccionario("gallo, corona, tecate, dorada y karma")).toHaveLength(MAX_BUSQUEDAS_PREVIAS);
+  });
+
+  test("nada si es ambiguo, una categoría o algo que el diccionario no conoce", () => {
+    for (const texto of ["¿cuántos cabros hay?", "¿cuántas micheladas?", "¿cuántas chelas?", "¿cuántas Pilsener hay?", "hola"]) {
+      expect(busquedasDelDiccionario(texto), texto).toEqual([]);
+    }
+  });
+
+  test("el resultado va en <contexto_del_servidor>, después de las pistas y antes del mensaje del dueño", () => {
+    const mensaje = mensajeParaModelo("¿queda gallito?", [], [
+      { funcion: "buscar_productos", parametros: { texto: "gallo" }, resultado: { productos: [{ producto_id: 7, nombre_coincide: "exacto" }] } },
+    ]);
+    expect(mensaje).toBe([
+      "<contexto_del_servidor>",
+      "Pistas del diccionario del bar para esta pregunta:",
+      ...pistas("¿queda gallito?").map((p) => `- ${p}`),
+      "Búsquedas que ya hizo el servidor con esas pistas (son resultados de buscar_productos: no las repita):",
+      '- buscar_productos {"texto":"gallo"}',
+      '  Resultado: {"productos":[{"producto_id":7,"nombre_coincide":"exacto"}]}',
+      "</contexto_del_servidor>",
+      "",
+      "<mensaje_del_dueno>\n¿queda gallito?\n</mensaje_del_dueno>",
+    ].join("\n"));
   });
 });

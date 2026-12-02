@@ -27,9 +27,13 @@ describe("el modelo falso que contesta lo esperado", () => {
   });
 
   test("busca primero cuando hay productos y llama a la herramienta en la segunda ronda", async () => {
-    const r = await ejecutarCaso(modeloEsperado(banco, catalogo), caso("V12-a"), banco, catalogo);
+    // «micheladas» es ambigua: el servidor no busca antes y el modelo busca.
+    const r = await ejecutarCaso(modeloEsperado(banco, catalogo), caso("V14-a"), banco, catalogo);
     expect(r.rondas).toBe(2);
     expect(r.obtenida).toBe("ventas");
+    // «Gallos»: la búsqueda previa del servidor ya trae el producto y va directo.
+    const conPrevia = await ejecutarCaso(modeloEsperado(banco, catalogo), caso("V12-a"), banco, catalogo);
+    expect(conPrevia).toMatchObject({ rondas: 1, obtenida: "ventas", ok: true });
     const sinProductos = await ejecutarCaso(modeloEsperado(banco, catalogo), caso("V01-a"), banco, catalogo);
     expect(sinProductos.rondas).toBe(1);
   });
@@ -360,5 +364,48 @@ describe("calcularMetricas", () => {
   test("p95 del tiempo por pregunta", () => {
     const filas = Array.from({ length: 20 }, (_, i) => fila({ ms: i + 1 }));
     expect(calcularMetricas(filas).p95Ms).toBe(19);
+  });
+});
+
+describe("lo que el servidor hace antes y después del modelo, como en el Worker", () => {
+  const espiar = (base: Modelo) => {
+    const vistos: EntradaModelo[] = [];
+    return { vistos, modelo: { nombre: "espia", responder: (e: EntradaModelo) => (vistos.push(e), base.responder(e)) } as Modelo };
+  };
+
+  test("la búsqueda previa llega en el historial antes de la primera ronda, con nombre_coincide", async () => {
+    const { vistos, modelo } = espiar(modeloEsperado(banco, catalogo));
+    await ejecutarCaso(modelo, caso("C04-b"), banco, catalogo);
+    const previa = vistos[0]!.historial.find(m => m.rol === "busqueda_previa");
+    expect(previa).toMatchObject({ llamada: { nombre: "buscar_productos", argumentos: { texto: "modelo" } } });
+    const filas = (previa as { resultado: { productos: { nombre: string; nombre_coincide: string }[] } }).resultado.productos;
+    expect(filas.map(f => [f.nombre, f.nombre_coincide])).toEqual([["MODELO", "exacto"], ["michelada modelo", "parcial"]]);
+    // Sin pista de producto no hay búsqueda previa.
+    const sinPista = espiar(modeloEsperado(banco, catalogo));
+    await ejecutarCaso(sinPista.modelo, caso("V01-a"), banco, catalogo);
+    expect(sinPista.vistos[0]!.historial).toEqual([]);
+  });
+
+  test("una categoría que no es del catálogo devuelve el error con las válidas y las sugeridas; corregida, el caso pasa", async () => {
+    const llamada = (categorias: string[]) => ({
+      tipo: "herramienta" as const,
+      llamada: { nombre: "ventas" as const, argumentos: { producto_ids: null, categorias, periodo: null, orden: null, limite: null } },
+    });
+    const vistos: EntradaModelo[] = [];
+    const corrige: Modelo = {
+      nombre: "corrige",
+      async responder(entrada) {
+        vistos.push(entrada);
+        return llamada(entrada.historial.some(m => m.rol === "resultado") ? ["Gaseosas"] : ["aguas"]);
+      },
+    };
+    const r = await ejecutarCaso(corrige, caso("V20-a"), banco, catalogo);
+    expect(r).toMatchObject({ ok: true, rondas: 2 });
+    const error = vistos[1]!.historial.find(m => m.rol === "resultado") as { resultado: { error: Record<string, unknown> } };
+    expect(error.resultado.error).toMatchObject({ codigo: "categoria_desconocida", desconocidas: ["aguas"], sugeridas: ["Gaseosas"] });
+    expect(error.resultado.error.validas).toEqual(expect.arrayContaining(["Gaseosas", "Cervezas", "Ceviches"]));
+    // Si nunca la corrige, se califica esa llamada y falla por categorias.
+    const terco: Modelo = { nombre: "terco", responder: async () => llamada(["aguas"]) };
+    expect(await ejecutarCaso(terco, caso("V20-a"), banco, catalogo)).toMatchObject({ ok: false, rondas: 3, diferencias: ["categorias"] });
   });
 });

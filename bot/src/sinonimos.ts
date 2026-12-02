@@ -38,7 +38,10 @@ export type FuncionBot = "buscar_productos" | "existencias" | "ventas" | "perdid
 export interface EntradaIntencion {
   readonly frases: readonly string[];
   readonly significado: string;
-  readonly funcion: FuncionBot;
+  /** La herramienta que contesta; `null` si ninguna: se contesta con `clave`. */
+  readonly funcion: FuncionBot | null;
+  /** Sin herramienta, la clave de las instrucciones que corresponde (`textos.ts`). */
+  readonly clave?: "SIN_DATO";
   readonly orden?: "mas" | "menos";
   /** La pista se quita si la frase además habla de pérdida («pisto en pérdidas»). */
   readonly cedeAntePerdidas?: boolean;
@@ -185,7 +188,7 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
   {
     frases: normalizadas("cigarro", "cigarros", "puro", "cajetilla", "caja de cigarros", "Marlboro"),
     productos: [n("Cigarro")],
-    nota: "Incluye cajas ×20. «puro» delante de otra cosa («un puro gallo») es «solo», no un cigarro.",
+    nota: "Incluye cajas ×20. «puro» delante de un nombre («un puro gallo», «puro Bacardí») es «solo», no un cigarro.",
   },
   {
     frases: normalizadas("comida", "cocina", "platos"),
@@ -285,6 +288,17 @@ export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
     funcion: "ventas",
     orden: "menos",
     nota: "Sin producto ni categoría.",
+  },
+  {
+    // C11: Audit App no guarda quién vendió ni la hora de cada venta. Sin esta pista, «¿quién
+    // vendió más?» se leía como el ranking de `ventas`.
+    frases: normalizadas(
+      "quién vendió", "quién vende", "quién atendió", "quién despachó", "qué mesero", "qué mesera", "por mesero",
+      "a qué hora se vende", "a qué hora se vendió", "a qué hora sale", "por hora",
+    ),
+    significado: "Ventas por persona o por hora: Audit App no las registra",
+    funcion: null,
+    clave: "SIN_DATO",
   },
   {
     frases: normalizadas("a cuánto lo vendemos", "qué precio tiene"),
@@ -387,6 +401,13 @@ const COMO_VAMOS_DE = {
   nota: "No es una venta y no lleva período.",
 } as const;
 
+/** «¿cuánto quedó de Corona?»: lo que sobra de ese producto, no la ganancia (decisión de Julio, 30/11). */
+const CUANTO_QUEDO_DE = {
+  significado: "Cuánto queda de ese producto o categoría",
+  funcion: "existencias",
+  nota: "No es la ganancia y no lleva período.",
+} as const;
+
 /** «¿cómo va la Corona?»: con producto sigue la fila V21 de banco-preguntas.md (decisión de Julio). */
 const COMO_VA_UN_PRODUCTO = {
   periodo: { tipo: "este_mes" },
@@ -395,6 +416,8 @@ const COMO_VA_UN_PRODUCTO = {
 
 /** Con estas frases, seguidas de «de» y un producto o categoría, preguntan cuánto queda. */
 const FRASES_COMO_VAMOS: ReadonlySet<string> = new Set(normalizadas("cómo vamos", "qué tal vamos"));
+/** «¿cómo va la X?»: con cualquier X que no sea la venta del día, es este mes (decisión de Julio, 30/11). */
+const FRASES_COMO_VA: ReadonlySet<string> = new Set(normalizadas("cómo va", "cómo van"));
 const ARTICULOS = new Set(["el", "la", "los", "las"]);
 /** Si algo de esto separa «cubetazos» de un producto, son dos cosas y no una. */
 const SEPARADORES = new Set(["y", "e", "o", "u", "ni", "que", "contra", "versus", "vs"]);
@@ -456,18 +479,62 @@ const PALABRAS_DE_FECHA = new Set([
   ...DIAS_SEMANA, "sabados", "domingos", ...MESES,
 ]);
 
+/**
+ * Palabras que no son el nombre de un producto: preguntas, artículos, verbos del bar y
+ * momentos del día. Lo que no está aquí ni en el diccionario se toma como un nombre que el
+ * diccionario no conoce («Bacardí», «Pilsener»). Se comparan también sin la «s» final.
+ */
+const PALABRAS_COMUNES: ReadonlySet<string> = new Set([
+  "que", "cual", "cuale", "cuanto", "cuanta", "como", "cuando", "donde", "quien", "quiene",
+  "el", "la", "lo", "los", "las", "un", "una", "uno", "unos", "unas", "de", "del", "al", "a", "en", "y", "e", "o", "u", "ni",
+  "con", "sin", "por", "para", "mas", "meno", "muy", "ya", "aun", "todavia", "solo", "no", "si", "se", "me", "nos", "le", "les",
+  "mi", "su", "este", "esta", "ese", "esa", "eso", "esto", "ahi", "aqui", "ahorita", "todo", "toda", "total", "nada", "algo",
+  "hay", "queda", "quedan", "quedo", "quedaron", "tenemos", "tiene", "tienen", "hubo", "va", "van", "vamo", "lleva", "llevamo",
+  "vende", "venden", "vendio", "vendieron", "vendimo", "vendido", "vender", "sale", "salen", "salio", "salieron", "salido",
+  "fue", "fueron", "es", "son", "era", "bodega", "hoy", "noche", "tarde", "dia", "jornada",
+  // Lo que se pregunta del negocio entero, no un producto: «¿cómo van las ventas?» es hoy.
+  "venta", "caja", "pisto", "ganancia", "utilidad",
+]);
+
+/** ¿La palabra `i` del texto es un nombre que el diccionario no conoce? `cubiertas`: las que sí reconoció. */
+function nombreDesconocido(texto: readonly string[], i: number, cubiertas: ReadonlySet<number>): boolean {
+  const palabra = texto[i];
+  if (palabra === undefined || cubiertas.has(i) || /^[0-9]+$/.test(palabra) || PALABRAS_DE_FECHA.has(palabra)) return false;
+  return !PALABRAS_COMUNES.has(palabra) && !PALABRAS_COMUNES.has(sinPlural(palabra));
+}
+
+/** Las posiciones de las palabras que cubre alguna coincidencia. */
+function posicionesCubiertas(encontradas: readonly Coincidencia[]): Set<number> {
+  const cubiertas = new Set<number>();
+  for (const c of encontradas) for (let i = c.inicio; i < c.fin; i++) cubiertas.add(i);
+  return cubiertas;
+}
+
+/** La palabra que sigue a la coincidencia, saltando un «de» y un artículo: «litro de la Bacardí» → «bacardi». */
+function siguienteNombre(texto: readonly string[], desde: number): number {
+  let i = desde;
+  if (texto[i] === "de") i++;
+  if (ARTICULOS.has(texto[i] ?? "")) i++;
+  return i;
+}
+
 type DeProducto = Extract<Coincidencia, { clase: "producto" }>;
 
 const esDeProducto = (c: Coincidencia): c is DeProducto => c.clase === "producto";
 
-/** «un puro gallo»: «puro» justo antes de otra cosa es «solo», no un cigarro. */
+/**
+ * «un puro gallo», «puro Bacardí»: «puro» justo antes de un nombre es «solo», no un
+ * cigarro, aunque el diccionario no conozca ese nombre. Solo es cigarro como sustantivo:
+ * solo, antes de un verbo o de una fecha («¿hay puros?», «¿cuántos puros quedan?»).
+ */
 function sinPuroIntensificador(
-  encontradas: Coincidencia[], texto: readonly string[], trasComa: ReadonlySet<number>,
+  encontradas: Coincidencia[], texto: readonly string[], trasComa: ReadonlySet<number>, cubiertas: ReadonlySet<number>,
 ): Coincidencia[] {
   return encontradas.filter(c => {
     if (c.clase !== "producto" || c.frase !== "puro" || trasComa.has(c.fin)) return true;
     const sigue = ARTICULOS.has(texto[c.fin] ?? "") ? c.fin + 1 : c.fin;
     if (TRAS_PURO.has(texto[sigue] ?? "")) return false;
+    if (nombreDesconocido(texto, sigue, cubiertas)) return false;
     // «puros Marlboro» sigue siendo un cigarro: es la misma entrada.
     // `c.fin` cubre «la gallo», que trae el artículo en la frase.
     return !encontradas.some(
@@ -476,14 +543,21 @@ function sinPuroIntensificador(
   });
 }
 
-/** «litro» a secas es Gallo litro, salvo junto a otro producto; el gallo y la cerveza no son «otro». */
-function sinLitroDeOtro(encontradas: Coincidencia[]): Coincidencia[] {
+/**
+ * «litro» a secas es Gallo litro, salvo junto a otro producto; el gallo y la cerveza no son
+ * «otro». También cuenta un nombre que el diccionario no conoce, justo antes o después
+ * («Bacardí litro», «litros de Bacardí»; decisión de Julio, 30/11).
+ */
+function sinLitroDeOtro(encontradas: Coincidencia[], texto: readonly string[], cubiertas: ReadonlySet<number>): Coincidencia[] {
   const esOtro = ({ entrada }: DeProducto) =>
     !entrada.cedeAnteOtroProducto &&
     entrada.productos?.join() !== n("gallo") &&
     entrada.categorias?.join() !== "Cervezas";
   const hayOtro = encontradas.filter(esDeProducto).some(esOtro);
-  return encontradas.filter(c => !(c.clase === "producto" && c.entrada.cedeAnteOtroProducto && hayOtro));
+  const antes = (c: Coincidencia) => (texto[c.inicio - 1] === "de" ? c.inicio - 2 : c.inicio - 1);
+  const junto = (c: Coincidencia) =>
+    nombreDesconocido(texto, antes(c), cubiertas) || nombreDesconocido(texto, siguienteNombre(texto, c.fin), cubiertas);
+  return encontradas.filter(c => !(c.clase === "producto" && c.entrada.cedeAnteOtroProducto && (hayOtro || junto(c))));
 }
 
 /** «cubetazos de Corona» es solo Corona; «cubetazos y coronas» son las dos cosas. */
@@ -515,8 +589,9 @@ function sinContradicciones(
   todas: Coincidencia[], texto: readonly string[], trasComa: ReadonlySet<number>,
 ): Coincidencia[] {
   // El orden importa: un «puro» o un «litro» descartado ya no cuenta como producto.
+  const cubiertas = posicionesCubiertas(todas);
   const encontradas = sinCategoriaCompletada(
-    sinLitroDeOtro(sinPuroIntensificador(todas, texto, trasComa)), texto, trasComa,
+    sinLitroDeOtro(sinPuroIntensificador(todas, texto, trasComa, cubiertas), texto, cubiertas), texto, trasComa,
   );
   const productos = encontradas.filter(esDeProducto);
   const hablaDePerdidas = encontradas.some(c => c.clase === "intencion" && c.entrada.funcion === "perdidas");
@@ -534,10 +609,20 @@ function sinContradicciones(
     // `fin + 1` cubre «la gallo» y «la Quetza», que traen el artículo en la frase.
     return productos.some(p => p.inicio === sigue || p.inicio === c.fin + 1);
   };
+  /** «¿cuánto quedó de Corona?», «¿cuánto quedó de Bacardí?»: pregunta lo que sobra. */
+  const preguntaLoQueSobra = (c: Coincidencia) => {
+    if (diceOtroDia || c.frase !== n("cuánto quedó") || texto[c.fin] !== "de") return false;
+    const sigue = siguienteNombre(texto, c.fin);
+    return productos.some(p => p.inicio === sigue || p.inicio === c.fin + 1) || nombreDesconocido(texto, sigue, cubiertas);
+  };
+  /** «¿cómo va la Pilsener?»: un nombre tras el artículo, aunque el diccionario no lo conozca, y que no sea la venta. */
+  const nombraAlgoQueVa = (c: Coincidencia) =>
+    FRASES_COMO_VA.has(c.frase) && ARTICULOS.has(texto[c.fin] ?? "") && nombreDesconocido(texto, c.fin + 1, cubiertas);
 
   return encontradas.flatMap((c): Coincidencia[] => {
     if (c.clase === "intencion") {
       if (c.entrada.cedeAntePerdidas && hablaDePerdidas) return [];
+      if (preguntaLoQueSobra(c)) return [{ ...c, entrada: { frases: c.entrada.frases, ...CUANTO_QUEDO_DE } }];
       if (c.entrada.funcion !== "resumen" || productos.length === 0) return [c];
       return [{ ...c, entrada: { frases: c.entrada.frases, ...DINERO_DE_UN_PRODUCTO } }];
     }
@@ -548,7 +633,7 @@ function sinContradicciones(
     // «¿cuánto vamos…?», «va a costar»: «va a» + un verbo habla del futuro, no de hoy.
     const vaA = texto[c.fin] === "a" && /(ar|er|ir)$/.test(texto[c.fin + 1] ?? "");
     if (diceOtraFecha || vaA) return [];
-    if (productos.length === 0) return [c];
+    if (productos.length === 0 && !nombraAlgoQueVa(c)) return [c];
     return [{ ...c, entrada: { ...c.entrada, ...COMO_VA_UN_PRODUCTO } }];
   });
 }

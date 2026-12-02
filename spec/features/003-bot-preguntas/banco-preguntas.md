@@ -176,32 +176,32 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 
 ### Casos y conjuntos
 
-`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 16 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3 y 5 para las pistas corregidas el 30/11 (tabla de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
+`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 21 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11 y 5 para las decisiones sobre el PR #23 y las reglas para Luna (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
 
 | Conjunto | Casos | Qué es | Cómo se corre |
 | --- | ---: | --- | --- |
 | `nucleo` | 84 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
-| `completo` | 176 | El banco entero: el núcleo y 92 casos más | `npm run banco -- --conjunto=completo` |
+| `completo` | 181 | El banco entero: el núcleo y 97 casos más | `npm run banco -- --conjunto=completo` |
 
-Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (92). Correr `completo` corre los 176.
+Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (97). Correr `completo` corre los 181.
 
 | Tipo de caso | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| normal | 55 | 134 |
+| normal | 55 | 139 |
 | ambigua | 8 | 15 |
 | escritura | 7 | 7 |
 | fuera de alcance | 8 | 14 |
 | seguimiento | 6 | 6 |
-| **Total** | **84** | **176** |
+| **Total** | **84** | **181** |
 
 | Herramienta esperada | `nucleo` | `completo` |
 | --- | ---: | ---: |
 | `resumen` | 20 | 41 |
-| `ventas` | 17 | 34 |
-| `existencias` | 13 | 38 |
+| `ventas` | 17 | 36 |
+| `existencias` | 13 | 39 |
 | `perdidas` | 4 | 9 |
 | `pendientes_revision` | 4 | 13 |
-| `buscar_productos` | 3 | 5 |
+| `buscar_productos` | 3 | 7 |
 | ninguna (ambiguas, escritura y fuera de alcance) | 23 | 36 |
 | ambiguas que además aceptan `ventas` por separado (dentro de «ninguna») | 3 | 3 |
 
@@ -218,6 +218,20 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (92). Co
 | «cubetazos y coronas» conserva las dos cosas | **Sin caso:** pide dos consultas (la categoría y el producto, que en `ventas` son excluyentes, CONTRATO §4.4) y el ejecutor califica una sola llamada final. Lo cubre `bot/pruebas/sinonimos.test.ts` |
 
 `V22-d` pide el precio porque `catalogo.json` es sintético y no tiene Old Parr ni jagger.
+
+### Casos de las decisiones sobre el PR #23 y de las reglas para Luna (30/11)
+
+| Decisión o regla | Caso |
+| --- | --- |
+| «litro» junto a un nombre que el diccionario no conoce no es Gallo litro | `V22-e` |
+| «puro» delante de un nombre que el diccionario no conoce es «solo», no cigarros | `I02-f` |
+| «¿cómo va la X?» con cualquier X que no sea la venta es `este_mes` | `V21-e` |
+| «¿cuánto quedó de <producto o categoría>?» son las existencias | `I09-e` |
+| Si el dueño pregunta por una presentación, la cifra es la de esa presentación (`pedida` en el desglose) | `V14-d` |
+
+`V22-e` e `I02-f` esperan la búsqueda: Bacardí no está en el catálogo sintético (como C07-a). En `V14-d` el ejecutor compara por producto base, como en el resto del banco: mide que se pida la michelada gallo o su base, y la regla de dar la cifra de la presentación la cubre `bot/pruebas/herramientas.test.ts` (`pedida: true`).
+
+**Antes de la primera ronda** el ejecutor hace lo mismo que el Worker: si las pistas dicen «busque «X»» y no son ambiguas, la búsqueda previa del servidor va en el contexto del modelo. Y una llamada con una categoría que no es del catálogo recibe el error del servidor (válidas y sugeridas), para que el modelo la corrija en la ronda siguiente.
 
 ### Cómo se escribe lo esperado
 
@@ -252,7 +266,7 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (92). Co
 
 | Casos en el global | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| Cuentan para el 95 % | 61 | 146 |
+| Cuentan para el 95 % | 61 | 151 |
 
 - **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)`.
 - El banco mide qué herramienta y qué parámetros elige el modelo, o que no llame a ninguna. **No revisa el texto de la respuesta:** ni la respuesta fija de escritura, ni la aclaración, ni las **cifras inventadas**. El objetivo sigue siendo 0: en el Worker lo impide la guarda de cifras, probada en `bot/pruebas/guarda_cifras.test.ts`.

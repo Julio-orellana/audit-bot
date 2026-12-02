@@ -10,7 +10,7 @@
 
 import type { Definicion } from "../src/herramientas/comun.ts";
 import { ErrorModelo, LIMITES, type Adaptador, type Mensaje as MensajeModelo, type Turno, type Uso } from "../src/modelo/index.ts";
-import { instrucciones, mensajeParaModelo, type ConsultaAnterior } from "../src/textos.ts";
+import { instrucciones, mensajeParaModelo, type ConsultaAnterior, type ConsultaHecha } from "../src/textos.ts";
 import type { EntradaModelo, Modelo, NombreHerramienta, RespuestaModelo } from "./ejecutar.ts";
 
 export interface OpcionesModeloReal {
@@ -90,10 +90,13 @@ export function modeloReal(opciones: OpcionesModeloReal): ModeloReal {
     uso: () => ({ ...acumulado }),
     async responder(entrada): Promise<RespuestaModelo> {
       const anteriores: ConsultaAnterior[] = [];
+      const previas: ConsultaHecha[] = [];
       const pasos: { nombre: string; argumentos: unknown; resultado?: unknown }[] = [];
       for (const mensaje of entrada.historial) {
         if (mensaje.rol === "consulta_anterior") {
           anteriores.push({ funcion: mensaje.llamada.nombre, parametros: mensaje.llamada.argumentos });
+        } else if (mensaje.rol === "busqueda_previa") {
+          previas.push({ funcion: mensaje.llamada.nombre, parametros: mensaje.llamada.argumentos, resultado: mensaje.resultado });
         } else if (mensaje.rol === "llamada") {
           pasos.push({ nombre: mensaje.llamada.nombre, argumentos: mensaje.llamada.argumentos });
         } else if (pasos.length > 0) {
@@ -102,7 +105,7 @@ export function modeloReal(opciones: OpcionesModeloReal): ModeloReal {
       }
       if (recordado.texto !== entrada.texto || pasos.length === 0) recordado = { texto: entrada.texto, turnos: [] };
 
-      const mensajes: MensajeModelo[] = [{ rol: "usuario", texto: mensajeParaModelo(entrada.texto, anteriores) }];
+      const mensajes: MensajeModelo[] = [{ rol: "usuario", texto: mensajeParaModelo(entrada.texto, anteriores, previas) }];
       pasos.forEach((paso, i) => {
         const turno = recordado.turnos[i];
         const llamada = turno?.llamadas[0];
@@ -112,7 +115,10 @@ export function modeloReal(opciones: OpcionesModeloReal): ModeloReal {
           mismo
             ? { rol: "asistente", texto: turno!.texto, llamadas: turno!.llamadas, crudo: turno!.crudo }
             : { rol: "asistente", texto: "", llamadas: [{ id, nombre: paso.nombre, argumentos: paso.argumentos }] },
-          { rol: "resultados", resultados: [{ id, nombre: paso.nombre, contenido: JSON.stringify(paso.resultado ?? {}), esError: false }] },
+          { rol: "resultados", resultados: [{
+            id, nombre: paso.nombre, contenido: JSON.stringify(paso.resultado ?? {}),
+            esError: typeof paso.resultado === "object" && paso.resultado !== null && "error" in paso.resultado,
+          }] },
         );
       });
 

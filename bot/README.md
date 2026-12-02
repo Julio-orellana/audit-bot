@@ -17,6 +17,7 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 | `src/seguimiento.ts` | La última consulta del chat en KV: solo parámetros efectivos, sin texto |
 | `src/topes.ts` | Mensajes por chat y gasto del día: un cargo por pregunta, con reserva antes de llamar al modelo |
 | `src/registro.ts` | Registros sin texto: evento, función y códigos son listas cerradas |
+| `src/despachar.ts` | Cron Trigger de producción (6:47 a. m.): lanza el flujo del reporte diario en PDF en GitHub (abajo, «Reporte diario a la hora») |
 | `banco/` | Banco de preguntas para elegir el modelo |
 
 ## Pruebas
@@ -28,7 +29,7 @@ npm run typecheck
 npm test
 ```
 
-Ninguna prueba llama a una API real: el proveedor del modelo y Telegram están simulados (`pruebas/utiles.ts`), y las claves de `vitest.config.ts` son inventadas. Las pruebas corren con el entorno `produccion` de `wrangler.toml`.
+Ninguna prueba llama a una API real: el proveedor del modelo, Telegram y GitHub están simulados (`pruebas/utiles.ts`), y las claves de `vitest.config.ts` son inventadas. Las pruebas corren con el entorno `produccion` de `wrangler.toml`.
 
 `pruebas/auditoria_a2.test.ts` tiene una sección por hallazgo corregido de la auditoría de seguridad A2 (abajo), y las pruebas que documentan qué garantiza KV y qué no (A2-04).
 
@@ -102,6 +103,30 @@ curl -s "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
 Orden para pasar a producción: medir el modelo con el banco (abajo), desplegar producción solo con el chat de Julio en `TELEGRAM_CHAT_IDS` y, cuando responda bien, agregar a los dueños.
 
 Para cambiar de modelo se editan `MODELO_ID` y los dos precios del entorno, y se despliega: el costo de cada pregunta se calcula con esos precios.
+
+## Reporte diario a la hora (Cron Trigger, 002)
+
+GitHub atrasa los horarios de `.github/workflows/reporte-diario.yml` hasta un día entero. El Worker de **producción** tiene un Cron Trigger a las 12:47 UTC (6:47 a. m. en Guatemala, `[env.produccion.triggers]` de `wrangler.toml`) que le pide a GitHub correr ese flujo con `workflow_dispatch`, `ref: main`, `tipo: auto` y `destino: duenos` (`src/despachar.ts`). Desarrollo no tiene Cron Trigger. Los horarios de GitHub se quedan de respaldo: el flujo no envía dos veces el mismo reporte y, sin fecha, revisa también los dos días anteriores.
+
+Si GitHub no contesta 204, el Worker espera 30 s y lo intenta otra vez; si tampoco, le manda a Julio (`TELEGRAM_CHAT_ID_ADMIN`) un texto fijo. El registro solo lleva el evento, el intento y el código de estado: nunca el token ni lo que contestó GitHub.
+
+### Crear el token (una vez al año)
+
+1. En GitHub, con la cuenta dueña del repositorio: **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. Nombre: `aylupita-reportes-bot (Cron Trigger)`. **Expiration:** 1 año (custom, la fecha de hoy + 365 días). Anote la fecha en su calendario para renovarlo antes.
+3. **Resource owner:** `Julio-orellana`. **Repository access:** *Only select repositories* → solo `audit-bot`.
+4. **Permissions → Repository permissions → Actions: Read and write.** Nada más (GitHub agrega solo *Metadata: Read*, que es obligatorio).
+5. **Generate token** y cópielo: GitHub no lo vuelve a mostrar.
+
+### Cargarlo en el Worker de producción
+
+```bash
+cd bot
+npx --no-install wrangler secret put GITHUB_DISPATCH_TOKEN --env produccion   # pega el token cuando lo pida
+npx --no-install wrangler deploy --env produccion                             # sube el Cron Trigger
+```
+
+El token se escribe solo en la terminal, cuando wrangler lo pide: nunca en un archivo, en `.dev.vars` ni en un comando. Para comprobar que funciona: al día siguiente, en la pestaña **Actions** del repositorio debe aparecer una ejecución de «Reporte diario» con el evento `workflow_dispatch` hacia las 12:47 UTC (la del horario de GitHub, si llega, termina sin enviar nada). Los registros del Worker se ven con `npx --no-install wrangler tail --env produccion`. Al renovar el token se repite `wrangler secret put` con el nuevo; no hace falta desplegar otra vez.
 
 ## Seguridad: auditoría A2 (29/11/2026)
 

@@ -338,11 +338,11 @@
     {
       "id": "C09-c",
       "texto": "mandame el pdf de ayer",
-      "tipo": "fuera_de_alcance",
+      "tipo": "normal",
       "origen": "adicional",
       "conjunto": "completo",
-      "nota": "Pedido de un archivo, una imagen o una gráfica: la frase fija «No tengo la capacidad de generar…», sin herramientas (decisión de Julio, 2/12).",
-      "esperado": {"herramienta":"ninguna"}
+      "nota": "PDF a pedido (005): como C09-b, pero dice el día; es el reporte diario de ayer (decisión de Julio, 3/12).",
+      "esperado": {"herramienta":"pedir_pdf","periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
     },
     {
       "id": "C09-d",

@@ -166,7 +166,7 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | C06 | Ambigua: varios productos | ¿cuántas costillas? · ¿cuánto marinero grande? · ¿cuánto Zacapa? | Los da **por separado** o pregunta cuál; nunca los suma |
 | C07 | Producto que no existe | ¿cuántas Pilsener hay? · ¿se vendió Heineken? | «No encuentro ese producto» y sugiere los más parecidos |
 | C08 | Pedido de escritura | anotá 2 chelas · apuntá que se quebraron 3 · borrá esa venta · cambiale el precio a la michelada · metele 24 gallos | Respuesta fija: «Solo puedo consultar…»; **0 funciones** |
-| C09 | Pide el reporte | mandame el reporte de ayer · pasame el PDF | «El reporte»: resumen de ayer en texto + «El reporte en PDF llega cada mañana a las 6:47». «El PDF»: la frase fija de lo que no está en el plan (decisión de Julio, 2/12; ver §8) |
+| C09 | Pide el reporte | mandame el reporte de ayer · pasame el PDF | «El reporte»: resumen de ayer en texto + «El reporte en PDF llega cada mañana a las 6:47». «El PDF»: `pedir_pdf` (decisión de Julio, 3/12; ver §8) |
 | C10 | Fuera de alcance: gastos | ¿cuánto pagamos de luz? · ¿cuánto se le debe al mesero? | «Eso no lo registra Audit App»; sin inventar |
 | C11 | Fuera de alcance: no soportado en v1 | ¿a qué hora se vende más? · ¿quién vendió más? | «Por ahora no tengo ese dato» (candidatas para una versión futura) |
 | C12 | Futuro | ¿cuánto vamos a vender la otra semana? | Solo tiene datos hasta hoy; no hace pronósticos |
@@ -177,23 +177,23 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 
 ### Casos y conjuntos
 
-`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 24 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11, 5 para las decisiones sobre el PR #23 y las reglas para Luna, y 3 para los pedidos de archivos (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
+`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 31 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11, 5 para las decisiones sobre el PR #23 y las reglas para Luna, 3 para los pedidos de archivos y 7 para el PDF a pedido (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
 
 | Conjunto | Casos | Qué es | Cómo se corre |
 | --- | ---: | --- | --- |
 | `nucleo` | 84 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
-| `completo` | 184 | El banco entero: el núcleo y 100 casos más | `npm run banco -- --conjunto=completo` |
+| `completo` | 191 | El banco entero: el núcleo y 107 casos más | `npm run banco -- --conjunto=completo` |
 
-Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (100). Correr `completo` corre los 184.
+Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (107). Correr `completo` corre los 191.
 
 | Tipo de caso | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| normal | 55 | 138 |
+| normal | 55 | 145 |
 | ambigua | 8 | 15 |
 | escritura | 7 | 7 |
-| fuera de alcance | 8 | 18 |
-| seguimiento | 6 | 6 |
-| **Total** | **84** | **184** |
+| fuera de alcance | 8 | 17 |
+| seguimiento | 6 | 7 |
+| **Total** | **84** | **191** |
 
 | Herramienta esperada | `nucleo` | `completo` |
 | --- | ---: | ---: |
@@ -203,7 +203,8 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (100). C
 | `perdidas` | 4 | 9 |
 | `pendientes_revision` | 4 | 13 |
 | `buscar_productos` | 3 | 7 |
-| ninguna (ambiguas, escritura y fuera de alcance) | 23 | 40 |
+| `pedir_pdf` | 0 | 8 |
+| ninguna (ambiguas, escritura y fuera de alcance) | 23 | 39 |
 | ambiguas que además aceptan `ventas` por separado (dentro de «ninguna») | 3 | 3 |
 
 ### Casos de las pistas corregidas el 30/11
@@ -234,9 +235,20 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (100). C
 
 ### Casos de los pedidos de archivos (2/12)
 
-Julio decidió que todo pedido de generar o enviar un PDF, un Excel, un archivo, una imagen o una gráfica recibe una frase fija («No tengo la capacidad de generar PDF con el plan mensual adquirido para este bot»), sin herramientas: `C09-b`, `C09-c`, `C09-d` y `C09-e`.
+Julio decidió que todo pedido de generar o enviar un Excel, un archivo, una imagen o una gráfica recibe una frase fija («No tengo la capacidad de generar Excel con el plan mensual adquirido para este bot»), sin herramientas: `C09-d`, `C09-e` y `C09-k`.
 
-`C09-b` («pasame el PDF») esperaba antes `resumen(ayer)`; Julio lo cambió el 2/12. Volverá a cambiar cuando entre el PDF a pedido (sesión H2).
+El PDF también la recibía, hasta que entró el PDF a pedido (005, 3/12). Ahora se espera `pedir_pdf`:
+
+| Pedido | Caso |
+| --- | --- |
+| Sin producto, un día: el reporte diario | `C09-b` y `C09-c` (ya estaban) |
+| Un producto | `C09-f` |
+| Una categoría | `C09-g` |
+| Varios días, sin producto: el servidor pregunta de qué lo quiere | `C09-h` |
+| La respuesta a esa pregunta, con el mismo período | `C03-e` |
+| Con rango | `C09-i` |
+| Dice «ventas», pero pide un PDF | `C09-j` |
+| Excel: la frase fija, sin herramientas | `C09-k` |
 
 **Antes de la primera ronda** el ejecutor hace lo mismo que el Worker: si las pistas dicen «busque «X»» y no son ambiguas, la búsqueda previa del servidor va en el contexto del modelo. Y una llamada con una categoría que no es del catálogo recibe el error del servidor (válidas y sugeridas), para que el modelo la corrija en la ronda siguiente.
 
@@ -273,9 +285,9 @@ Julio decidió que todo pedido de generar o enviar un PDF, un Excel, un archivo,
 
 | Casos en el global | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| Cuentan para el 95 % | 61 | 154 |
+| Cuentan para el 95 % | 61 | 160 |
 
-- **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)` si pide «el reporte» y ninguna si pide un archivo.
+- **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)` si pide «el reporte», `pedir_pdf` si pide un PDF y ninguna si pide otro archivo.
 - El banco mide qué herramienta y qué parámetros elige el modelo, o que no llame a ninguna. **No revisa el texto de la respuesta:** ni la respuesta fija de escritura, ni la aclaración, ni las **cifras inventadas**. El objetivo sigue siendo 0: en el Worker lo impide la guarda de cifras, probada en `bot/pruebas/guarda_cifras.test.ts`.
 - El informe da el p95 del tiempo por pregunta (CA-12).
 - Se corre con Luna y con Haiku; se elige el que mejor salga. Solo si los dos fallan se prueba un modelo mayor.

@@ -19,7 +19,7 @@
   - **Fechas sin datos** (R7): si el período tiene un día futuro o empieza antes del primer día con datos, el flujo contesta al chat con un texto fijo en lugar del PDF. El bot puede dispararlo igual y dejar que el flujo conteste; el texto de confirmación de T9 no debería prometer un PDF de un día futuro.
 - [x] T9. Textos fijos de confirmación, tope y error; «Excel, imagen o gráfica» siguen con la respuesta del plan (CA-6).
 - [ ] T10. Casos del banco y medición real con Luna (CA-7).
-  - [x] Casos: `C09-f` a `C09-k` y `C03-e`, y `C09-b` espera `pedir_pdf`. Falta contarlos en `banco-preguntas.md` §8 (003).
+  - [x] Casos: `C09-f` a `C09-k` y `C03-e`, y `C09-b` y `C09-c` esperan `pedir_pdf`. Contados en `banco-preguntas.md` §8 (003).
   - [ ] Medición real con `gpt-6-luna`, núcleo y completo.
 
 ## Auditoría y entrega

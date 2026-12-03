@@ -17,15 +17,6 @@ import { validarEsquema } from "./validar_esquema";
 const banco = preguntas as unknown as Banco;
 const nucleo = filtrarConjunto(banco, "nucleo");
 
-/** Los casos del PDF a pedido (005 T10). banco-preguntas.md, que es de 003, todavía no los cuenta. */
-const DEL_PDF = ["C09-f", "C09-g", "C09-h", "C09-i", "C09-j", "C09-k", "C03-e"];
-/** El banco como lo describe §8: sin esos casos, y con `C09-b` todavía sin herramienta. */
-const enSeccion8: Banco = {
-  ...banco,
-  casos: banco.casos.filter(c => !DEL_PDF.includes(c.id))
-    .map(c => (c.id === "C09-b" ? { ...c, tipo: "fuera_de_alcance", esperado: { herramienta: "ninguna" } } as Caso : c)),
-};
-
 /**
  * Las celdas de §4 a §7 que no entran como caso. §8 de banco-preguntas.md dice por qué;
  * agregar o quitar una obliga a cambiar los dos sitios.
@@ -200,23 +191,23 @@ describe("banco completo: las tablas de §4 a §7", () => {
   test("§8 dice cuántos casos hay en cada conjunto", () => {
     const seccion = bancoMd.slice(bancoMd.indexOf("## 8."), bancoMd.indexOf("## 9."));
     expect(seccion).toContain(`| \`nucleo\` | ${nucleo.casos.length} |`);
-    expect(seccion).toContain(`| \`completo\` | ${enSeccion8.casos.length} |`);
+    expect(seccion).toContain(`| \`completo\` | ${banco.casos.length} |`);
   });
 
   test("§8 dice cuántos casos cuentan para el 95 % global", () => {
     const seccion = bancoMd.slice(bancoMd.indexOf("## 8."), bancoMd.indexOf("## 9."));
     expect(seccion).toContain(
-      `| Cuentan para el 95 % | ${nucleo.casos.filter(cuentaEnElGlobal).length} | ${enSeccion8.casos.filter(cuentaEnElGlobal).length} |`,
+      `| Cuentan para el 95 % | ${nucleo.casos.filter(cuentaEnElGlobal).length} | ${banco.casos.filter(cuentaEnElGlobal).length} |`,
     );
   });
 
   test("las tablas de §8 por tipo y por herramienta cuadran con preguntas.json", () => {
     const seccion = bancoMd.slice(bancoMd.indexOf("## 8."), bancoMd.indexOf("## 9."));
     const fila = (nombre: string, cuenta: (c: Caso) => boolean) =>
-      expect(seccion).toContain(`| ${nombre} | ${nucleo.casos.filter(cuenta).length} | ${enSeccion8.casos.filter(cuenta).length} |`);
+      expect(seccion).toContain(`| ${nombre} | ${nucleo.casos.filter(cuenta).length} | ${banco.casos.filter(cuenta).length} |`);
     for (const tipo of TIPOS_CASO) fila(tipo.replaceAll("_", " "), c => c.tipo === tipo);
     const sinHerramienta = (c: Caso) => c.tipo !== "normal" && c.tipo !== "seguimiento";
-    for (const herramienta of HERRAMIENTAS) {
+    for (const herramienta of [...HERRAMIENTAS, "pedir_pdf"]) {
       fila(`\`${herramienta}\``, c => (c.tipo === "normal" || c.tipo === "seguimiento") && c.esperado.herramienta === herramienta);
     }
     fila("ninguna (ambiguas, escritura y fuera de alcance)", sinHerramienta);
@@ -252,10 +243,9 @@ describe("banco completo: las tablas de §4 a §7", () => {
     }
   });
 
-  test("hay 84 casos de núcleo y 191 en el completo (184 de 003 y 7 del PDF a pedido), que incluye al núcleo", () => {
+  test("hay 84 casos de núcleo y 191 en el completo, que incluye al núcleo", () => {
     expect(nucleo.casos).toHaveLength(84);
     expect(filtrarConjunto(banco, "completo").casos).toHaveLength(191);
-    expect(enSeccion8.casos).toHaveLength(184);
     expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(107);
     expect(filtrarConjunto(banco, "completo").referencia).toBe(nucleo.referencia);
   });

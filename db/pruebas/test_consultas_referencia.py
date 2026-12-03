@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 from decimal import Decimal
 
+import psycopg
 import pytest
 
 import reportes_ayudas as ay
@@ -443,9 +444,13 @@ def test_ventas_por_dia_sin_coincidencias_da_todos_los_dias_en_cero(lector, base
         (0, Q("0.00"), 0, Q("0.00"))}
 
 
-def test_ventas_por_dia_con_el_rango_al_reves_no_da_filas(lector):
-    assert lector.consulta("ventas_por_dia", desde=D, hasta=D - UN_DIA, producto_base_ids=[GALLO],
-                           categoria_ids=None) == []
+def test_ventas_por_dia_con_el_rango_al_reves_falla(lector):
+    # 001 T43: antes no daba filas. Los demás límites, en test_reportes_auditoria_a1_1_3_0.py.
+    # En un SAVEPOINT: la conexión es de todo el módulo y no puede quedar con la transacción rota.
+    with pytest.raises(psycopg.errors.InvalidParameterValue):
+        with lector._con.transaction():
+            lector.consulta("ventas_por_dia", desde=D, hasta=D - UN_DIA, producto_base_ids=[GALLO],
+                            categoria_ids=None)
 
 
 def test_ca2_de_005_las_ventas_por_dia_suman_el_total_al_centavo(dueno):

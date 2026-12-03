@@ -47,6 +47,9 @@ PALABRAS_PROHIBIDAS = (
 # «Correcciones» (revisión de Julio a las muestras, 29/11/2026).
 DONDE_VER_MAS = "véalos en Audit App"
 
+# Donde iría el monto de un faltante que la base no pudo valorar (001 T42; A14).
+SIN_VALORAR = "(sin valorar)"
+
 GASTOS_NO_INCLUIDOS = "No incluye sueldos, alquiler, luz ni otros gastos del negocio."
 AL_COSTO = "Se cuenta a lo que le costó el producto, no al precio de venta."
 
@@ -380,7 +383,9 @@ def frase_revisar(fila: Mapping, dia_reporte: date) -> str:
 
     if tipo == "faltante_sin_revisar":
         verbo = plural(cantidad or 0, "falta", "faltan")
-        return (f"En el conteo {del_conteo} {verbo} {_cuantos(cantidad, producto)}{entre_parentesis}. "
+        # Monto nulo en una discrepancia: no se pudo valorar (CONTRATO §2.7). No es Q0.
+        valor = entre_parentesis or f" {SIN_VALORAR}"
+        return (f"En el conteo {del_conteo} {verbo} {_cuantos(cantidad, producto)}{valor}. "
                 "Todavía no se ha revisado, por eso no está sumado en la pérdida.")
 
     if tipo == "sobrante_sin_revisar":
@@ -646,7 +651,9 @@ def _comparacion(comparado: Mapping, p: Periodo) -> str:
     centavos = con_centavos(comparado["vendio"], dif)
     flecha = SUBE if dif > 0 else BAJA  # el signo de `vendio_dif` de la consulta: no se resta nada aquí
     texto += f" · {flecha}{ESPACIO_FIJO}{dinero(abs(dif), centavos)} {'más' if dif > 0 else 'menos'} {que}"
-    if comparado["vendio_pct"] is not None:  # nulo solo si el anterior vendió Q0, que ya salió arriba
+    # Nulo es «no comparable»: el anterior vendió Q0 (ya salió arriba) o, desde la 1.3.0, el
+    # porcentaje no cabe en integer (A10). Se omite, sin decir por cuál de los dos falta.
+    if comparado["vendio_pct"] is not None:
         texto += f" ({porcentaje(comparado['vendio_pct'])})"
     return texto
 

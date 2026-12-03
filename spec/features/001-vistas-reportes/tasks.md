@@ -58,16 +58,16 @@ Informe: `auditoria-a1.md`. Decisiones de Julio del 29/11/2026. Entre paréntesi
 - [x] **A11** (baja). Importes que caben en las columnas de Audit App pueden desbordar `numeric(14,2)` en ventas, pérdidas, resumen y correcciones. **Cerrado en 1.3.0 (commit `6f94be8`):** `numeric` sin precisión fija y `round(…, 2)` en cuatro funciones y diez consultas.
 - [x] **A14** (baja). Una discrepancia a más de cinco niveles de derivados se valora en Q0.00 aunque su producto base tenga compras. **Cerrado en 1.3.0 (commit `2a3eee5`):** hasta 32 niveles y con detección de ciclos; si la cadena no llega a su producto base, `monto` nulo. Antes se comprobó, leyendo `reporte/textos.py` y `bot/src/plantilla.ts`, que el nulo no rompe nada.
 - [x] **A15** (media). `registros_tardios.sql` y `confirmadas_despues.sql` leen toda la historia para una ventana corta. (La parte de `existencias.sql` quedó resuelta con A05.) **Cerrado en 1.3.0 (commit `1b0dd95`):** `ventas()` y `perdidas()` reciben `llegada_desde` y `llegada_hasta`. Medición en T39.
-- [ ] **A16** (nota). Una lectura abierta retiene un bloqueo que hace esperar a algunas migraciones: precisar la garantía de D2 y el tiempo de espera del migrador.
-- [ ] **A17** (nota). La versión de `info()` no detecta por sí sola una migración incompatible de Audit App: separar en la documentación versión del contrato y compatibilidad del esquema.
+- [x] **A16** (nota). Una lectura abierta retiene un bloqueo que hace esperar a algunas migraciones: precisar la garantía de D2 y el tiempo de espera del migrador. **Documentado (3/12/2026):** `plan.md` §2.1 y `CONTRATO.md` §5.2; pruebas en `test_reportes_ca11_migraciones.py`.
+- [x] **A17** (nota). La versión de `info()` no detecta por sí sola una migración incompatible de Audit App: separar en la documentación versión del contrato y compatibilidad del esquema. **Documentado (3/12/2026):** `plan.md` §2.1 y `CONTRATO.md` §5.1; pruebas en `test_reportes_ca11_migraciones.py`.
 - [x] **A18** (nota). `resumen_por_dia.sql` acepta más de 366 días y falla con fechas infinitas: validar los parámetros del calendario. **Cerrado en 1.3.0 (commit `99cb3db`):** `resumen_por_dia.sql` y `para_revisar()` fallan con SQLSTATE 22023 antes de leer.
 
 ### En Neon (lo hace Claude en el chat; Julio repite la comparación)
 
-- [ ] T21. Rama de prueba: huella → `db/migraciones/1.1.0.sql` → huella → `db/rol-solo-lectura.sql` (`plan.md` §7.1, pasos 1 a 6 y 8).
-- [ ] T22. Julio: comparación con Audit App sobre la rama, 0 diferencias (CA-3, CA-4; §7.1, paso 7).
-- [ ] T23. Producción: lo mismo, con el OK de Julio (§7.1, paso 9). **Antes de fusionar el PR.**
-- [ ] T24. Fusionar el PR, publicar el bot y borrar la rama de prueba (§7.1, pasos 10 y 11).
+- [x] T21. Rama de prueba: huella → `db/migraciones/1.1.0.sql` → huella → `db/rol-solo-lectura.sql` (`plan.md` §7.1, pasos 1 a 6 y 8). **Hecho: 1.1.0 en producción el 1/12/2026.**
+- [x] T22. Julio: comparación con Audit App sobre la rama, 0 diferencias (CA-3, CA-4; §7.1, paso 7). **Hecho: 1.1.0 en producción el 1/12/2026.**
+- [x] T23. Producción: lo mismo, con el OK de Julio (§7.1, paso 9). **Antes de fusionar el PR.** **Hecho: 1.1.0 en producción el 1/12/2026.**
+- [ ] T24. Fusionar el PR, publicar el bot y borrar la rama de prueba (§7.1, pasos 10 y 11). **Abierta solo por el borrado de la rama de prueba, que hace Claude en el chat (1.1.0 en producción el 1/12/2026).**
 - [ ] T25. Julio decide sobre `db/endurecer-public.sql` (parte A, parte B o ninguna).
 
 ## Reportes 1.2.0 (3/12/2026) · función `compras` para el aviso de inventario bajo (006)
@@ -83,7 +83,7 @@ Sesión J1. Lo pide el plan de 006 §1. Orden de aplicación en `plan.md` §7.2.
 
 ### Pendiente en otras sesiones (J1 no podía tocar `reporte/` ni `bot/`)
 
-- [ ] **T30. Comprobación de versión menor (duda 7 de la sesión D; plan de 006 §1, «D-7»).** Hoy `reporte/datos.py` (`abrir()`) y `bot/src/consultas.ts` (`base_version_incompatible`) solo comprueban la versión **mayor** de `reportes.info()`. Falta que cada pieza declare la versión menor mínima que necesitan sus consultas y que, si la base es de la misma versión mayor pero de una menor más vieja, se detenga antes de leer con este texto exacto, donde X es la versión de la base e Y la que pide el código:
+- [x] **T30. Comprobación de versión menor (duda 7 de la sesión D; plan de 006 §1, «D-7»).** Hoy `reporte/datos.py` (`abrir()`) y `bot/src/consultas.ts` (`base_version_incompatible`) solo comprueban la versión **mayor** de `reportes.info()`. Falta que cada pieza declare la versión menor mínima que necesitan sus consultas y que, si la base es de la misma versión mayor pero de una menor más vieja, se detenga antes de leer con este texto exacto, donde X es la versión de la base e Y la que pide el código:
 
   > la base está en reportes X; este código necesita Y
 
@@ -92,17 +92,17 @@ Sesión J1. Lo pide el plan de 006 §1. Orden de aplicación en `plan.md` §7.2.
   - `reporte/` necesita hoy 1.1.0 (`existencias.sql` lee `con_compras`); `bot/` necesitará 1.2.0 cuando la revisión de inventario use `compras_desde.sql`.
   - Con sus pruebas en `reporte/pruebas/` y `bot/pruebas/`, y un renglón en `CONTRATO.md` §5, que hoy dice «Las piezas solo comprueban la versión mayor».
   - [x] Parte de `bot/` (sesión O, 3/12/2026): `VERSION_NECESARIA` en `bot/src/consultas.ts`, hoy 1.2.0.
-  - [ ] Parte de `reporte/` y el renglón de `CONTRATO.md` §5.
-- [ ] T31. Columnas de `compras_desde.sql` y `ventas_por_dia.sql`.
+  - [x] Parte de `reporte/` y el renglón de `CONTRATO.md` §5 (3/12/2026, `cc/001-pendientes-reporte-db`): `VERSION_NECESARIA = "1.3.0"` en `reporte/datos.py`; pruebas en `reporte/pruebas/test_datos.py`.
+- [x] T31. Columnas de `compras_desde.sql` y `ventas_por_dia.sql`.
   - [x] Sesión del Worker de 006 (3/12/2026): `compras_desde` en `bot/src/consultas.ts`; en `bot/src/campos.ts`, `lote_id` y `siguiente_desde` (`interno`) y `cantidad_base` y `existencias_despues` (`cantidad`). Las siete de `ventas_por_dia.sql` ya tenían su tipo; `bot/pruebas/campos.test.ts` comprueba las dos listas.
-  - [ ] Pasar a tablas las listas de columnas de `CONTRATO.md` §2.9, §3.16 y §3.17 (esa sesión no podía tocar `db/`).
+  - [x] Pasar a tablas las listas de columnas de `CONTRATO.md` §2.9, §3.16 y §3.17 (3/12/2026; `bot/pruebas/campos.test.ts` pasa con ellas).
 
 ### En Neon (lo hace Claude en el chat; Julio repite la comparación)
 
-- [ ] T32. Rama de prueba: huella → `db/migraciones/1.2.0.sql` → huella → comprobaciones → `db/rol-solo-lectura.sql` (`plan.md` §7.2, pasos 1 a 6 y 8).
-- [ ] T33. Julio: comparación con Audit App sobre la rama, 0 diferencias (§7.2, paso 7).
-- [ ] T34. Producción: lo mismo, con el OK de Julio (§7.2, paso 9).
-- [ ] T35. Fusionar el PR y borrar la rama de prueba (§7.2, pasos 10 y 11).
+- [x] T32. Rama de prueba: huella → `db/migraciones/1.2.0.sql` → huella → comprobaciones → `db/rol-solo-lectura.sql` (`plan.md` §7.2, pasos 1 a 6 y 8). **Hecho: 1.2.0 en producción el 3/12/2026.**
+- [x] T33. Julio: comparación con Audit App sobre la rama, 0 diferencias (§7.2, paso 7). **Hecho: 1.2.0 en producción el 3/12/2026.**
+- [x] T34. Producción: lo mismo, con el OK de Julio (§7.2, paso 9). **Hecho: 1.2.0 en producción el 3/12/2026.**
+- [ ] T35. Fusionar el PR y borrar la rama de prueba (§7.2, pasos 10 y 11). **Abierta solo por el borrado de la rama de prueba, que hace Claude en el chat (1.2.0 en producción el 3/12/2026).**
 
 ## Reportes 1.3.0 (3/12/2026) · A10, A11, A14, A15 y A18 de la auditoría A1
 
@@ -126,13 +126,16 @@ Sesión de `cc/001-sql-130`. Decisiones de Julio del 3/12/2026 sobre cada hallaz
 
 ### Pendiente en otras sesiones (esta no podía tocar `reporte/` ni `bot/`)
 
-- [ ] **T40. `reporte/` necesita reportes 1.3.0.** Sus consultas `registros_tardios.sql` y `confirmadas_despues.sql` llaman a `ventas()` y `perdidas()` con cuatro argumentos. Es la parte de `reporte/` de T30: `reporte/datos.py` (`abrir()`) hoy solo comprueba la versión mayor; al declarar su versión menor mínima, que sea **1.3.0** (ya no 1.1.0), con el texto de T30: «la base está en reportes 1.2.0; este código necesita 1.3.0». El bot sigue en 1.2.0 (`VERSION_NECESARIA`): ninguna de sus consultas pide algo de la 1.3.0.
-- [ ] T41. `reporte/textos.py`, línea del porcentaje del resumen: el comentario dice «nulo solo si el anterior vendió Q0». Desde la 1.3.0 también es nulo si el porcentaje no cabe en `integer` (A10). El código ya hace lo correcto (omite el porcentaje); solo el comentario quedó corto.
+- [x] **T40. `reporte/` necesita reportes 1.3.0.** **Hecho (3/12/2026), con T30.** Sus consultas `registros_tardios.sql` y `confirmadas_despues.sql` llaman a `ventas()` y `perdidas()` con cuatro argumentos. Es la parte de `reporte/` de T30: `reporte/datos.py` (`abrir()`) hoy solo comprueba la versión mayor; al declarar su versión menor mínima, que sea **1.3.0** (ya no 1.1.0), con el texto de T30: «la base está en reportes 1.2.0; este código necesita 1.3.0». El bot sigue en 1.2.0 (`VERSION_NECESARIA`): ninguna de sus consultas pide algo de la 1.3.0.
+- [x] T41. **Hecho (3/12/2026):** comentario corregido. `reporte/textos.py`, línea del porcentaje del resumen: el comentario dice «nulo solo si el anterior vendió Q0». Desde la 1.3.0 también es nulo si el porcentaje no cabe en `integer` (A10). El código ya hace lo correcto (omite el porcentaje); solo el comentario quedó corto.
 - [ ] T42. Si el PDF o el bot quieren decir algo distinto cuando un faltante no se pudo valorar (A14: `monto` nulo en una discrepancia), hoy escriben la frase sin el monto. Es texto de `reporte/textos.py` y `bot/src/plantilla.ts`; en datos válidos no ocurre.
-- [ ] T43. `ventas_por_dia.sql` (005) genera la misma serie de días que `resumen_por_dia.sql` y no valida sus límites: la tarea de A18 nombraba solo `resumen_por_dia` y `para_revisar`. Lo usa solo el PDF a pedido, que no deja pasar de 92 días. Decide Julio si se le aplica la misma validación de §1.5.
+  - [x] PDF (3/12/2026): con `monto` nulo, la frase del faltante sin revisar dice «(sin valorar)» donde iría el monto. Es la única frase de una discrepancia que lleva monto. Prueba en `reporte/pruebas/test_textos.py`.
+  - [ ] Bot: `bot/src/plantilla.ts` sigue escribiendo la frase sin el monto.
+- [x] T43. **Hecho (3/12/2026):** misma validación que `resumen_por_dia.sql`, sin migración (CONTRATO §1.5 y §3.16; pruebas en `test_reportes_auditoria_a1_1_3_0.py`). `ventas_por_dia.sql` (005) generaba la misma serie de días que `resumen_por_dia.sql` y no validaba sus límites: la tarea de A18 nombraba solo `resumen_por_dia` y `para_revisar`. La usa solo el PDF a pedido, que no deja pasar de 92 días.
 
 ### En Neon (lo hace Claude en el chat; Julio repite la comparación)
 
+- [x] **1.3.0 en producción, 3/12/2026, 12:31 de Guatemala** (aplicada por Claude en el chat): huella idéntica, el lector ejecuta 10 de 10 y los resultados son iguales a los de la 1.2.0.
 - [ ] T44. Rama de prueba: huella → `db/migraciones/1.3.0.sql` → huella → comprobaciones M1 a M4 → `db/rol-solo-lectura.sql` (`plan.md` §7.3, pasos 1 a 6 y 8).
 - [ ] T45. Julio: comparación con Audit App sobre la rama, 0 diferencias (§7.3, paso 7).
 - [ ] T46. Producción: lo mismo, con el OK de Julio (§7.3, paso 9). **Antes de fusionar el PR:** el PDF diario de este PR no funciona con la 1.2.0.

@@ -67,7 +67,7 @@ Quitar la «s» final de los plurales («gallos» → «gallo») es trabajo de q
 
 ### 1.5 Límites de calendario y la vía del historial (1.3.0, A18)
 
-Dos entradas trabajan sobre un **calendario** y validan sus límites antes de leer nada: la consulta `resumen_por_dia.sql` (§3.5), que genera una fila por día, y la función `reportes.para_revisar()` (§2.7), y con ella `para_revisar.sql` (§3.12). En las dos:
+Tres entradas trabajan sobre un **calendario** y validan sus límites antes de leer nada: las consultas `resumen_por_dia.sql` (§3.5) y `ventas_por_dia.sql` (§3.16), que generan una fila por día, y la función `reportes.para_revisar()` (§2.7), y con ella `para_revisar.sql` (§3.12). En las tres:
 
 - `desde` y `hasta` son dos días de verdad: ni nulos ni `infinity` ni `-infinity`;
 - `desde ≤ hasta`;
@@ -77,7 +77,7 @@ Si no se cumple, fallan con **SQLSTATE `22023`** (`invalid_parameter_value`) ant
 
 > Las funciones son `LANGUAGE sql` y las consultas, una sola sentencia: en SQL no existe `RAISE`. El error lo produce `pg_size_bytes()`, que rechaza con ese SQLSTATE un texto que no es un tamaño, por lo que Postgres antepone su propia frase (`invalid size: "…"`, o su traducción según el idioma del servidor) al texto fijo. Con un rango válido recibe `'0'` y no pasa nada.
 
-Antes de la 1.3.0: con un límite nulo, `resumen_por_dia.sql` devolvía cero filas y `para_revisar()` solo lo abierto; con el rango al revés, cero filas; con más de 366 días, una fila por día sin tope; y con una fecha infinita, `resumen_por_dia.sql` fallaba con el error de la resta (SQLSTATE 22008).
+Antes de la 1.3.0: con un límite nulo, `resumen_por_dia.sql` devolvía cero filas y `para_revisar()` solo lo abierto; con el rango al revés, cero filas; con más de 366 días, una fila por día sin tope; y con una fecha infinita, `resumen_por_dia.sql` fallaba con el error de la resta (SQLSTATE 22008). `ventas_por_dia.sql` hacía lo mismo que `resumen_por_dia.sql` hasta el 3/12/2026 (001 T43). Es un archivo de consulta: valida también contra una base anterior y no lleva migración.
 
 **La vía del historial.** Lo que de verdad necesita «desde siempre» lo pide a las funciones que **no** generan un calendario, y que por eso siguen aceptando `-infinity` e `infinity`:
 
@@ -85,7 +85,7 @@ Antes de la 1.3.0: con un límite nulo, `resumen_por_dia.sql` devolvía cero fil
 - `reportes.resumen_diario('-infinity', 'infinity')`: el primer día con datos del PDF a pedido (`reporte/datos.py`, `primer_dia()`). Devuelve una fila por día **con** movimientos, no un calendario.
 - `reportes.compras('-infinity')`: todos los lotes (la comprobación final de `db/reportes.sql` y de las migraciones).
 
-`resumen.sql`, `resumen_comparado.sql`, `perdidas.sql` y las consultas de ventas tampoco generan un calendario propio ni validan el tamaño del rango: lo limita quien llama (§4.4). `ventas_por_dia.sql` (§3.16) sí genera una serie y **no** se cambió en la 1.3.0 (la usa solo el PDF a pedido, que no deja pasar de 92 días).
+`resumen.sql`, `resumen_comparado.sql`, `perdidas.sql` y las consultas de ventas tampoco generan un calendario propio ni validan el tamaño del rango: lo limita quien llama (§4.4). El PDF a pedido, que es quien usa `ventas_por_dia.sql`, además no deja pasar de 92 días.
 
 ## 2. Funciones del esquema `reportes` (lo que leen las consultas)
 
@@ -288,13 +288,16 @@ Una fila por lote de compra que llegó al servidor **después** de `desde` (`cre
 
 Columnas, en este orden:
 
-- `lote_id`, de tipo `bigint`.
-- `producto_id`, de tipo `bigint`: el producto del lote, tal como se registró.
-- `producto_base_id`, de tipo `bigint`, y `producto_base`, de tipo `text`: como en `productos()` (§2.2).
-- `cantidad_base`, de tipo `bigint`: la cantidad del lote en unidades de su producto base (`cantidad × factor` actual; en un producto base, la cantidad tal cual).
-- `ocurrido_en`, de tipo `timestamptz`: hora del equipo que registró el lote.
-- `creado_en`, de tipo `timestamptz`: hora en que llegó al servidor. Es por la que filtra `desde`.
-- `existencias_despues`, de tipo `bigint`: lo que había del producto base justo después del lote.
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `lote_id` | `bigint` | |
+| `producto_id` | `bigint` | El producto del lote, tal como se registró |
+| `producto_base_id` | `bigint` | Como en `productos()` (§2.2) |
+| `producto_base` | `text` | Como en `productos()` (§2.2) |
+| `cantidad_base` | `bigint` | La cantidad del lote en unidades de su producto base (`cantidad × factor` actual; en un producto base, la cantidad tal cual) |
+| `ocurrido_en` | `timestamptz` | Hora del equipo que registró el lote |
+| `creado_en` | `timestamptz` | Hora en que llegó al servidor. Es por la que filtra `desde` |
+| `existencias_despues` | `bigint` | Lo que había del producto base justo después del lote |
 
 **Cómo se calcula `existencias_despues`.** Es la regla de `existencias()` (§2.6) cortada en el instante del lote:
 
@@ -308,13 +311,11 @@ Con esto, si después del lote no hay más compras ni salidas del producto ni de
 - Los registros con el reloj adelantado (`reloj_sospechoso`) cuentan con la hora que traen, igual que en `existencias()` cuentan siempre.
 - Solo se recorre la historia de los productos base que tienen un lote nuevo: sin lotes nuevos no se lee ninguna salida.
 
-> Van descritas en una lista y no en una tabla a propósito, como `con_compras` en §2.6: `bot/pruebas/campos.test.ts` exige que cada columna de estas tablas tenga un tipo en `bot/src/campos.ts`, y el PR de la 1.2.0 (J1) no toca `bot/`. Faltan ahí `lote_id` (`interno`), `cantidad_base` y `existencias_despues` (`cantidad`) y, de §3.17, `siguiente_desde` (`interno`). Cuando la sesión del Worker de 006 los clasifique, las dos listas pasan a ser tablas.
-
 ## 3. Consultas compartidas (`db/consultas/*.sql`)
 
 ### 3.1 `info.sql` — **Cambio: nueva**
 
-Sin parámetros. Una fila con las columnas de §2.1. Es lo que cada pieza lee para comprobar la versión mayor antes de trabajar (001 R6).
+Sin parámetros. Una fila con las columnas de §2.1. Es lo que cada pieza lee para comprobar la versión antes de trabajar (001 R6; §5).
 
 ### 3.2 `corte.sql`
 
@@ -613,19 +614,22 @@ Ventas y mermas con `fecha` **anterior** a `:antes_de` cuyo `creado_en` cae en `
 | `:producto_base_ids` | `bigint[]` | Sí | Ids de productos **base**, con todas sus presentaciones (§3.7). El id de un derivado no coincide con nada |
 | `:categoria_ids` | `bigint[]` | Sí | Categoría del producto **tal como se vendió** (§3.8) |
 
-Una fila por **cada día calendario** del rango, en orden de `fecha`; un día sin ventas va en cero. Se pasa **una** de las dos listas y la otra nula. Con las dos nulas no coincide nada y todos los días salen en cero: para el total del negocio está `resumen_por_dia.sql` (§3.5).
+Una fila por **cada día calendario** del rango, en orden de `fecha`; un día sin ventas va en cero. `:desde` y `:hasta` cumplen §1.5 (001 T43): dos días finitos, `desde ≤ hasta` y 366 días como máximo, o la consulta falla con SQLSTATE `22023` antes de leer ninguna tabla. Se pasa **una** de las dos listas y la otra nula. Con las dos nulas no coincide nada y todos los días salen en cero: para el total del negocio está `resumen_por_dia.sql` (§3.5).
 
 Columnas, en este orden:
 
-- `fecha`, de tipo `date`.
-- `cantidad`, de tipo `bigint`: unidades tal como se vendieron (un cubetazo cuenta 1).
-- `unidades_base`, de tipo `bigint`: `cantidad × factor`.
-- `importe`, de tipo `numeric`.
-- `total_cantidad` y `total_unidades_base`, de tipo `bigint`, y `total_importe`, de tipo `numeric`: la suma de todo el rango, repetida en cada fila.
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `fecha` | `date` | |
+| `cantidad` | `bigint` | Unidades tal como se vendieron (un cubetazo cuenta 1) |
+| `unidades_base` | `bigint` | `cantidad × factor` |
+| `importe` | `numeric` | |
+| `total_cantidad`, `total_unidades_base` | `bigint` | La suma de todo el rango, repetida en cada fila |
+| `total_importe` | `numeric` | Ídem |
 
 `total_importe` cuadra al centavo con la suma de `base_importe` de los mismos productos (§3.7) o con `total_importe` de las mismas categorías (§3.8). Con varios productos base, las unidades de la fila suman productos distintos: ahí solo se muestra `importe` (§3.7).
 
-> Van descritas en una lista y no en una tabla a propósito, como `con_compras` en §2.6: `bot/pruebas/campos.test.ts` exige que cada columna de estas tablas tenga un tipo en `bot/src/campos.ts`, y el PR de 005 (H1) no toca `bot/`. Los siete nombres ya tienen ahí el tipo que les toca. Hoy la usa solo el PDF a pedido; si el bot la llega a usar, la lista pasa a ser una tabla y la consulta se agrega a `bot/src/consultas.ts`.
+Hoy la usa solo el PDF a pedido; si el bot la llega a usar, la consulta se agrega a `bot/src/consultas.ts`.
 
 ### 3.17 `compras_desde.sql` — **Cambio: nueva (3/12/2026, contrato 1.2.0)**
 
@@ -637,11 +641,13 @@ Una fila por lote de `reportes.compras(:desde)` (§2.9). Orden: `creado_en` ↑ 
 
 Columnas, en este orden: las ocho de §2.9, con sus mismos tipos, y además:
 
-- `siguiente_desde`, de tipo `text`: el `creado_en` de la fila escrito con sus microsegundos (ISO 8601, por ejemplo `2026-12-03T16:05:00.123456-06:00`). El de la última fila se guarda como cursor y se pasa tal cual en `:desde` la siguiente vez. No se arma con el `Date` de `creado_en`: en TypeScript solo guarda milisegundos (§1.2) y, con ese cursor recortado, el mismo lote volvería a salir.
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `siguiente_desde` | `text` | El `creado_en` de la fila escrito con sus microsegundos (ISO 8601, por ejemplo `2026-12-03T16:05:00.123456-06:00`). El de la última fila se guarda como cursor y se pasa tal cual en `:desde` la siguiente vez. No se arma con el `Date` de `creado_en`: en TypeScript solo guarda milisegundos (§1.2) y, con ese cursor recortado, el mismo lote volvería a salir |
 
 No trae `activo`: quien la usa lee después `existencias.sql` (§3.11) de esos productos base, que sí lo trae (006 R5).
 
-> Las columnas van en lista por lo mismo que en §2.9. Hoy no la usa ninguna pieza: la usará la revisión de inventario del Worker (006, sesión O), que la agrega a `bot/src/consultas.ts`.
+La usa la revisión de inventario del Worker (006), que la tiene en `bot/src/consultas.ts`.
 
 ## 4. Herramientas del bot (esquemas JSON, modo estricto)
 
@@ -969,14 +975,23 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 
 ## 5. Versión y compatibilidad
 
-- `reportes.info().version` es la versión de este contrato. El PDF y el bot comprueban que la versión **mayor** sea `1` antes de leer y se detienen si no lo es.
+- `reportes.info().version` es la versión de este contrato. El PDF y el bot comprueban antes de leer que la versión **mayor** sea `1` y que la menor no sea más vieja que la que necesita cada uno; si no, se detienen.
 - Quitar o renombrar una función, un parámetro o una columna, o cambiar su tipo o su significado: versión **mayor**.
 - Agregar una columna al final, una función o una consulta: versión **menor**.
 - Agregar a una función un parámetro **opcional al final**, con un valor por defecto con el que devuelve lo mismo que antes: versión **menor** (1.3.0: `llegada_desde` y `llegada_hasta` en `ventas()` y `perdidas()`). Las llamadas que ya existían no cambian ni una letra. Para Postgres es otra función, así que la migración borra la anterior y crea la nueva en la misma transacción, y le repone dueño, ruta, permisos y el `EXECUTE` del lector.
 - Rechazar con un error una entrada que el contrato nunca admitió (un rango de calendario nulo, infinito, al revés o de más de 366 días, §1.5), o devolver nulo donde antes la consulta entera fallaba (§3.4): versión **menor**. Lo que se pedía dentro del contrato devuelve lo mismo.
 - Las consultas piden las columnas por nombre (nunca `SELECT *` de una función), para que una columna nueva no rompa a nadie.
-- **Orden al subir de versión menor.** El código anterior funciona con la base nueva, pero una consulta que usa una columna nueva no funciona con la base anterior (`existencias.sql` 1.1.0 lee `con_compras`; `registros_tardios.sql` y `confirmadas_despues.sql` 1.3.0 llaman a `ventas()` y `perdidas()` con cuatro argumentos). Por eso primero se migra la base (`db/migraciones/<versión>.sql`) y después se publica el código; al revertir, al revés. Las piezas solo comprueban la versión mayor.
-- **Qué versión necesita cada pieza desde la 1.3.0.** `reporte/` (el PDF diario) necesita **1.3.0**: usa las dos consultas de arriba. El bot sigue necesitando **1.2.0**: ninguna de sus consultas pide algo que la 1.2.0 no tenga.
+- **Orden al subir de versión menor.** El código anterior funciona con la base nueva, pero una consulta que usa una columna nueva no funciona con la base anterior (`existencias.sql` 1.1.0 lee `con_compras`; `registros_tardios.sql` y `confirmadas_despues.sql` 1.3.0 llaman a `ventas()` y `perdidas()` con cuatro argumentos). Por eso primero se migra la base (`db/migraciones/<versión>.sql`) y después se publica el código; al revertir, al revés.
+- **Comprobación de la versión menor (001 T30 y T40).** Cada pieza declara la versión menor mínima que necesitan sus consultas. Con una base de la misma versión mayor y una menor más vieja se detiene antes de leer, con el texto `la base está en reportes X; este código necesita Y` (X, la de la base; Y, la que pide el código). Una menor más nueva pasa; el parche no cuenta.
+- **Qué versión pide cada pieza desde la 1.3.0.** `reporte/` pide **1.3.0** (`VERSION_NECESARIA` en `reporte/datos.py`: usa las dos consultas de arriba). `bot/` pide **1.2.0** (`VERSION_NECESARIA` en `bot/src/consultas.ts`: ninguna de sus consultas pide algo que la 1.2.0 no tenga).
+
+### 5.1 La versión no es la compatibilidad con Audit App (A17)
+
+`reportes.info().version` identifica el contrato desplegado: qué funciones hay y qué devuelven. **No** comprueba que las tablas de Audit App sigan teniendo lo que esas funciones leen. Un `migrate` incompatible no cambia la versión: la comprobación pasa y la consulta falla al leer. Una deriva se detecta **probando las funciones después de cada `migrate`** de Audit App (`plan.md` §2.1 de 001, con las diez llamadas); un cambio de significado, que no da error, solo con la comparación contra Audit App (001 `plan.md` §5).
+
+### 5.2 Una lectura abierta hace esperar a una migración (A16)
+
+Las funciones no crean dependencias, así que Postgres no rechaza ninguna migración de Audit App. Pero la transacción de una lectura retiene `AccessShareLock` sobre las tablas que leyó hasta que termina, y un `ALTER` espera. Quien lea mantiene la transacción lo más corta posible y la cierra en cuanto tiene las filas. El `lock_timeout` y los reintentos recomendados para el migrador están en `plan.md` §2.1 de 001.
 
 ## 6. Cambios respecto a las specs (para que Julio los apruebe al congelar)
 
@@ -999,6 +1014,7 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 | 15 | Consulta nueva `ventas_por_dia.sql` (§3.16; 2/12/2026) | 005: las ventas por día del PDF a pedido de un producto o una categoría. Es solo un archivo de consulta sobre `reportes.ventas()`: no cambia ninguna función ni la versión de `reportes` |
 | 16 | Función nueva `reportes.compras(desde)` y consulta nueva `compras_desde.sql` (§2.9 y §3.17; 3/12/2026). Contrato 1.2.0 | 006: el aviso de inventario bajo toma como referencia lo que había justo después de cada carga, y esa cuenta tiene que salir de la misma regla que `existencias()`. Versión menor (§5): se agrega una función; las nueve que había no cambian (en `info()`, solo el número de versión) |
 | 17 | Contrato 1.3.0 (3/12/2026): cinco hallazgos de la auditoría A1 que habían quedado para después. **A11:** el dinero es `numeric` sin precisión fija, con `round(…, 2)` (§1.2). **A10:** un porcentaje que no cabe en `integer` sale nulo, «no comparable» (§1.2 y §3.4). **A14:** la cadena de derivados sube hasta 32 niveles y detecta ciclos; sin producto base resuelto, el `monto` de la discrepancia sale nulo (§2.7). **A15:** `ventas()` y `perdidas()` reciben `llegada_desde` y `llegada_hasta`, opcionales, y `registros_tardios.sql` y `confirmadas_despues.sql` los usan (§2.3, §2.4, §3.10 y §3.15). **A18:** `resumen_por_dia.sql` y `para_revisar()` validan los límites del calendario y fallan con SQLSTATE 22023 (§1.5) | Decisiones de Julio del 3/12/2026 sobre cada hallazgo. Lo que reciben el PDF y el bot no cambia: mismas columnas, mismos nombres, mismos tipos (el dinero sigue siendo `numeric` con dos decimales) y mismos valores para todo lo que ya funcionaba. Versión menor (§5): nada se quita ni se renombra, y los parámetros nuevos son opcionales |
+| 18 | `ventas_por_dia.sql` valida sus límites igual que `resumen_por_dia.sql`: SQLSTATE 22023 con texto fijo, antes de leer tablas (§1.5 y §3.16; 3/12/2026, 001 T43) | Genera la misma serie de días y había quedado fuera de A18. Es solo un archivo de consulta: no hay migración ni cambia la versión de `reportes`. Lo que se pedía dentro del contrato devuelve lo mismo (§5) |
 
 ## 7. Historial de versiones
 

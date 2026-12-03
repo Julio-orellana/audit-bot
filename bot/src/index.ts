@@ -165,9 +165,11 @@ async function activarAclaracion(env: Env, chat: string, opciones: Opcion[], aho
 /**
  * Todo lo que pasa después del 200. Nunca lanza: los errores quedan en el registro.
  * `opciones` es para las pruebas (límites de tiempo cortos y reloj simulado).
+ * `ctx` solo lo usa «escribiendo…».
  */
 export async function procesar(
   env: Env, updateId: number, mensaje: Mensaje, ahora = new Date(), opciones: OpcionesPregunta = {},
+  ctx?: Pick<ExecutionContext, "waitUntil">,
 ): Promise<void> {
   const reloj = opciones.reloj ?? Date.now;
   const inicio = reloj();
@@ -227,9 +229,9 @@ export async function procesar(
       return;
     }
 
-    // «escribiendo…» sale a la vez que la consulta y se repite hasta enviar: no la retrasa.
-    dejarDeEscribir = mostrarEscribiendo(env, chatId);
     const msAdmision = reloj() - inicio;
+    // «escribiendo…»: el primero se espera (800 ms como mucho) antes de consultar; después se repite hasta enviar.
+    dejarDeEscribir = await mostrarEscribiendo(env, chatId, chat, ctx);
     const { texto, registro, aclaracion, cierre } = await responderPregunta(
       env, chat, mensaje.text!, ahora, inicio + limites.totalMs, topes, reserva, opciones,
     );
@@ -285,7 +287,8 @@ export default {
       return vacia(200);
     }
 
-    ctx.waitUntil(procesar(env, cuerpo.update_id, mensaje));
+    // `ctx` es para que los «escribiendo…» que nadie espera no se corten.
+    ctx.waitUntil(procesar(env, cuerpo.update_id, mensaje, new Date(), {}, ctx));
     return vacia(200);
   },
 

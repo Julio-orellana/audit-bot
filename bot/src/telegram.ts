@@ -135,40 +135,71 @@ export async function enviarMensaje(env: Env, chatId: number, texto: string, pla
   return { ok: true };
 }
 
+/** Lo más que dura una petición de `sendChatAction`, aunque ya nadie la espere. */
 const TIEMPO_ACCION_MS = 3_000;
+/** Lo más que la consulta espera al primer «escribiendo…». */
+export const TOPE_PRIMER_ESCRIBIENDO_MS = 800;
 /** Telegram borra «escribiendo…» a los 5 s: se vuelve a mandar antes. */
 export const CADA_ESCRIBIENDO_MS = 4_000;
 
-/**
- * `sendChatAction: typing` (003 plan §2, paso 6): el dueño ve «escribiendo…» mientras
- * se consulta. Es solo cortesía: si falla no se registra, y nunca lanza.
- */
-async function enviarEscribiendo(env: Env, chatId: number, parar: AbortSignal): Promise<void> {
+/** Cómo le fue a `sendChatAction`. `tope`: no contestó en `TOPE_PRIMER_ESCRIBIENDO_MS`. */
+export type EstadoEscribiendo = "ok" | `http_${number}` | "error" | "tope";
+
+/** `sendChatAction: typing`. Nunca lanza: devuelve cómo le fue. */
+async function enviarEscribiendo(env: Env, chatId: number): Promise<EstadoEscribiendo> {
   try {
     const respuesta = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendChatAction`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ chat_id: chatId, action: "typing" }),
-      signal: AbortSignal.any([parar, AbortSignal.timeout(TIEMPO_ACCION_MS)]),
+      signal: AbortSignal.timeout(TIEMPO_ACCION_MS),
     });
-    await respuesta.body?.cancel();
+    // Un fallo al soltar el cuerpo no cambia lo que Telegram ya contestó.
+    await respuesta.body?.cancel().catch(() => undefined);
+    return respuesta.ok ? "ok" : `http_${respuesta.status}`;
   } catch {
     // El mensaje del error puede traer la URL con el token: no se propaga.
+    return "error";
   }
 }
 
 /**
- * Muestra «escribiendo…» desde ya y lo repite cada 4 s hasta que se llame a la función que
- * devuelve. Nadie espera estas peticiones: un fallo o una demora no frena la respuesta. Al
- * parar se corta la que esté en camino, para que «escribiendo…» no aparezca tras la respuesta.
+ * La línea del primer «escribiendo…», para verla con `wrangler tail`. Sin texto: el hash del
+ * chat, los milisegundos y un estado de los de `EstadoEscribiendo`.
  */
-export function mostrarEscribiendo(env: Env, chatId: number): () => void {
-  const control = new AbortController();
-  const enviar = () => void enviarEscribiendo(env, chatId, control.signal);
-  enviar();
-  const repeticion = setInterval(enviar, CADA_ESCRIBIENDO_MS);
-  return () => {
-    clearInterval(repeticion);
-    control.abort();
+function registrarEscribiendo(chat: string, ms: number, estado: EstadoEscribiendo): void {
+  const linea = JSON.stringify({ evento: "escribiendo", chat, escribiendo_ms: ms, escribiendo_estado: estado });
+  if (estado === "ok") console.log(linea);
+  else console.error(linea);
+}
+
+/**
+ * Muestra «escribiendo…» (003 plan §2, paso 6) y lo repite cada 4 s hasta que se llame a la
+ * función que devuelve.
+ *
+ * El primer envío SE ESPERA, como mucho `TOPE_PRIMER_ESCRIBIENDO_MS`, y queda en el registro.
+ * Los siguientes no se esperan. Con `ctx`, todos van a `waitUntil` para que el Worker no los
+ * corte. Es cortesía: nunca lanza. Al parar no se corta lo que ya salió.
+ *
+ * `chat` es el hash del chat (`hashChat`), solo para el registro.
+ */
+export async function mostrarEscribiendo(
+  env: Env, chatId: number, chat: string, ctx?: Pick<ExecutionContext, "waitUntil">,
+): Promise<() => void> {
+  const enviar = () => {
+    const envio = enviarEscribiendo(env, chatId);
+    ctx?.waitUntil(envio);
+    return envio;
   };
+  const inicio = Date.now();
+  const primero = enviar();
+  const repeticion = setInterval(() => void enviar(), CADA_ESCRIBIENDO_MS);
+  let temporizador: ReturnType<typeof setTimeout> | undefined;
+  const tope = new Promise<"tope">((resolver) => {
+    temporizador = setTimeout(() => resolver("tope"), TOPE_PRIMER_ESCRIBIENDO_MS);
+  });
+  const estado = await Promise.race([primero, tope]);
+  clearTimeout(temporizador);
+  registrarEscribiendo(chat, Date.now() - inicio, estado);
+  return () => clearInterval(repeticion);
 }

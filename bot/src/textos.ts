@@ -8,6 +8,7 @@
  *     eligió una opción de una aclaración, solo las consultas que ya hizo el servidor.
  */
 import { ahoraEnGuatemala } from "./formato.ts";
+import { respondeDeQue } from "./pedido_pdf.ts";
 import { buscarSinonimos, cuantoSinVerbo, diceCuando, pidePdf, type Coincidencia } from "./sinonimos.ts";
 
 /**
@@ -399,7 +400,10 @@ export function mensajeParaModelo(
       ...anteriores.map((a) => `- ${a.funcion} ${JSON.stringify(a.parametros ?? {})}`),
     );
   }
-  const delDiccionario = pistas(pregunta);
+  // «de cervezas», con un PDF pendiente, lleva las pistas de «PDF de cervezas»: sin la de «pdf»,
+  // Luna no usaba las categorías de ventas (C03-h).
+  const pedido = anteriores.some((a) => a.funcion === "pedir_pdf") && respondeDeQue(pregunta) ? `PDF ${pregunta}` : pregunta;
+  const delDiccionario = pistas(pedido);
   if (delDiccionario.length > 0) {
     contexto.push("Pistas del diccionario del bar para esta pregunta:", ...delDiccionario.map((p) => `- ${p}`));
   }
@@ -410,7 +414,7 @@ export function mensajeParaModelo(
     contexto.push(
       PREVIA_HECHA,
       ...previas.flatMap((c) => [`- ${c.funcion} ${JSON.stringify(c.parametros ?? {})}`, `  Resultado: ${JSON.stringify(c.resultado)}`]),
-      pidePdf(pregunta) ? PREVIA_FALTA_PDF : PREVIA_FALTA,
+      pidePdf(pedido) ? PREVIA_FALTA_PDF : PREVIA_FALTA,
     );
   }
   // Lo que la pregunta no dice. Solo sin consulta anterior: un seguimiento hereda su período.

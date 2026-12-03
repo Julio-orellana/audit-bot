@@ -5,7 +5,7 @@
  *
  * Sin la base ni KV. El banco lo carga con Node: rutas con `.ts`.
  */
-import { palabrasDe, palabrasSinEntender, buscarProductoOCategoria, pideQueLoManden } from "./sinonimos.ts";
+import { buscarProductoOCategoria, buscarSinonimos, palabrasDe, palabrasSinEntender, palabrasSueltas, pideQueLoManden } from "./sinonimos.ts";
 
 /** Con una de estas palabras, y sin nombrar nada más, el PDF es de todo el negocio. */
 const TODO: ReadonlySet<string> = new Set([
@@ -23,6 +23,15 @@ const RELLENO: ReadonlySet<string> = new Set([
 export function respondeTodo(texto: string): boolean {
   const lista = palabrasDe(texto);
   return lista.some((p) => TODO.has(p)) && lista.every((p) => TODO.has(p) || RELLENO.has(p));
+}
+
+/**
+ * ¿Contesta con un producto o una categoría y nada más («de cervezas»)? Con un PDF pendiente es un
+ * pedido de PDF. «¿cuántas cervezas hay?» o «borrá las cervezas» dicen otra cosa.
+ */
+export function respondeDeQue(texto: string): boolean {
+  return buscarProductoOCategoria(texto).length > 0 && buscarSinonimos(texto, ["intencion"]).length === 0
+    && palabrasSueltas(texto).every((p) => RELLENO.has(p));
 }
 
 /** En un pedido de PDF: ¿dice que es de todo y no nombra ningún producto ni categoría? */

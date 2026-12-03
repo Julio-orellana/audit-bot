@@ -12,11 +12,11 @@ import { crearContexto, ejecutarHerramienta, HERRAMIENTAS, herramientasPara } fr
 import type { Resultado } from "../src/herramientas/pedir_pdf";
 import { procesar } from "../src/index";
 import { AVISO_PDF, claveEnCurso, pedirPdf } from "../src/pdf";
-import { pideTodo, preguntaPorSuPdf, respondeTodo } from "../src/pedido_pdf";
+import { pideTodo, preguntaPorSuPdf, respondeDeQue, respondeTodo } from "../src/pedido_pdf";
 import { hashChat } from "../src/registro";
 import { claveUltima } from "../src/seguimiento";
 import { pidePdf } from "../src/sinonimos";
-import { confirmacionPdf, estadoPdf, TEXTOS } from "../src/textos";
+import { confirmacionPdf, estadoPdf, mensajeParaModelo, TEXTOS } from "../src/textos";
 import { ADMIN, clavesKv, cuerpoDelProveedor, DUENO, env, periodo, SECRETO, TUTEO, URL_OPENAI, type Paso } from "./utiles";
 
 const CON_BASE = (env as unknown as { PRUEBAS_CON_BASE: string }).PRUEBAS_CON_BASE === "1";
@@ -419,6 +419,20 @@ describe("de punta a punta, sin base", () => {
     expect(r.disparos[0]!.inputs).toMatchObject({ productos: "", categorias: "", desde: "2026-11-09", hasta: "2026-11-15" });
     expect((await clavesKv()).some((k) => k.startsWith("ultima:"))).toBe(false);
   });
+
+  test.each(["de cervezas", "cervezas", "de gallos", "las cervezas de ayer, por favor"])(
+    "con un PDF pendiente, «%s» lleva las mismas pistas que si dijera PDF", (texto) => {
+      const anteriores = [{ funcion: "pedir_pdf", parametros: { producto_ids: null, categorias: null, periodo: periodo("semana_pasada") } }];
+      const previas = [{ funcion: "buscar_productos", parametros: { texto: "gallo" }, resultado: { productos: [] } }];
+      const contexto = (t: string) => mensajeParaModelo(t, anteriores, previas).split("<mensaje_del_dueno>");
+      expect(contexto(texto)[0]).toBe(contexto(`PDF ${texto}`)[0]);
+      expect(contexto(texto)[0]).toContain("Use las categorías de ventas");
+      expect(contexto(texto)[1]).toBe(`\n${texto}\n</mensaje_del_dueno>`); // lo que escribió el dueño no se toca
+      expect(mensajeParaModelo(texto)).not.toContain("pedir_pdf"); // sin PDF pendiente, nada cambia
+    });
+
+  test.each(["¿cuántas cervezas hay?", "borrá las cervezas", "ventas de cerveza", "gracias", "pues eso"])(
+    "con un PDF pendiente, «%s» no es un pedido de PDF", (texto) => expect(respondeDeQue(texto)).toBe(false));
 
   test("CA-13: una respuesta que no se entiende insiste una sola vez, y el pendiente sigue hasta entonces", async () => {
     await dejarPendiente();

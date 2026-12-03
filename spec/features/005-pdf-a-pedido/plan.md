@@ -84,7 +84,7 @@ Si las entradas no pasaron el primer paso del flujo, ninguno de los tres corre.
 ### 2.1 Cómo decide el bot (spec R8 y R9)
 
 1. **¿Pregunta por un PDF ya pedido?** (`preguntaPorSuPdf`, en `bot/src/pedido_pdf.ts`.) Lo contesta el servidor con la marca `pdf_en_curso:<hash chat>`, que guarda qué PDF es y a qué hora se pidió, y vence a los 5 minutos. Algunas frases («¿a qué hora llega el PDF?») solo cuentan si hay uno en preparación; si no, son por el reporte de cada mañana.
-2. **¿Hay un PDF pendiente y contestó «todo»?** El servidor lo pide con su período, sin el modelo. Cualquier otra respuesta va al modelo con el pendiente. Desde esta versión no quedan pendientes nuevos: el caso se acaba 15 minutos después de desplegar.
+2. **¿Hay un PDF pendiente y contestó «todo»?** El servidor lo pide con su período, sin el modelo. Cualquier otra respuesta va al modelo con el pendiente. Si es solo un producto o una categoría («de cervezas»), lleva las mismas pistas que «PDF de cervezas» (`respondeDeQue`). Desde esta versión no quedan pendientes nuevos: el caso se acaba 15 minutos después de desplegar.
 3. **Lo demás** va al modelo, que llama a `pedir_pdf`. Si el mensaje dice «todo», «general» o parecido y no nombra nada más, el servidor descarta los productos y categorías que el modelo haya puesto.
 
 ## 3. Secretos nuevos

@@ -16,6 +16,7 @@ este paso, después de que el primer paso del flujo comprobó su forma:
    del primer día con datos, no hay PDF: el chat recibe un texto fijo que lo
    dice, y el proceso termina con código 0 (auditoría A4a-03).
 4. Se lee la base, se arma el PDF completo y se envía **solo a ese chat** (R4).
+   Si el PDF pasa del límite de Telegram, no se intenta enviar (A4a-08).
 5. Si algo de 2 a 4 falla, Julio y el chat reciben un texto fijo (R5) y el
    proceso termina con código 1.
 
@@ -43,7 +44,7 @@ from reporte import aviso_pedido, firma, generar, pdf_pedido, textos, textos_ped
 from reporte import datos as modulo_datos
 from reporte.fechas import GUATEMALA
 from reporte.periodos import periodo
-from reporte.telegram import Telegram, silenciar_httpx
+from reporte.telegram import MAX_DOCUMENTO, Telegram, silenciar_httpx
 
 MAX_PRODUCTOS = 5
 MAX_CATEGORIAS = 3
@@ -57,6 +58,10 @@ _FECHA = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 class ErrorPedido(ValueError):
     """Un pedido bien firmado que no se puede atender. El mensaje no repite lo que llegó (R2)."""
+
+
+class DocumentoGrande(RuntimeError):
+    """El PDF pasa del límite de Telegram para un documento. El mensaje no dice de qué es ni cuánto pesa."""
 
 
 @dataclass(frozen=True)
@@ -227,17 +232,21 @@ def main(
             telegram.enviar_mensaje(chat, texto_sin_datos(primer_dia))
             registro("Listo.")
             return SALIO_BIEN
+        if len(documento) > MAX_DOCUMENTO:  # antes de transmitir nada: Telegram lo rechazaría entero
+            raise DocumentoGrande("el PDF pasa del límite de Telegram y no se envió")
         registro("Paso 2 de 2: enviar al chat que lo pidió.")
         telegram.enviar_documento(chat, nombre, documento, leyenda)
         registro("Listo.")
         return SALIO_BIEN
     except Exception as error:  # noqa: BLE001 — cualquier falla es R5, y un traceback mostraría datos
-        propio = isinstance(error, (ErrorPedido, firma.ErrorSecreto))
+        propio = isinstance(error, (ErrorPedido, DocumentoGrande, firma.ErrorSecreto))
         registro(f"Falló: {error if propio else generar.causa_segura(error)}.")
+        textos_del_aviso = aviso_pedido.GRANDE if isinstance(error, DocumentoGrande) else aviso_pedido.FALLA
     if token:
         telegram = telegram or Telegram(token, cliente=cliente_http, esperar=esperar)
         enviar = telegram.enviar_mensaje
-        avisos = aviso_pedido.avisar(lambda destino, texto: enviar(destino, texto).ok, admin, chat)
+        avisos = aviso_pedido.avisar(lambda destino, texto: enviar(destino, texto).ok, admin, chat,
+                                     textos=textos_del_aviso)
         for linea in avisos.lineas():
             registro(linea)
         # Lo que quede pendiente lo reintenta el paso de respaldo del flujo, y solo eso (A4a-04).

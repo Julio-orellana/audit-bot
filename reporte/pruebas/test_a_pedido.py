@@ -19,7 +19,7 @@ from urllib.parse import parse_qs
 
 import pytest
 
-from reporte import a_pedido, aviso_pedido, firma, generar, pdf, pdf_pedido, textos_pedido
+from reporte import a_pedido, aviso_pedido, firma, generar, pdf, pdf_pedido, telegram, textos_pedido
 from reporte import datos as modulo_datos
 from reporte.a_pedido import ErrorPedido, validar
 from reporte.pruebas import datos_prueba as dp
@@ -414,6 +414,47 @@ def test_r5_sin_el_secreto_solo_se_entera_julio(corrida):
                   "no queda nada pendiente")
     afirmar_igual(corrida.salida.getvalue().splitlines()[-1], "[reporte] Aviso al chat: no se sabe qué chat fue.",
                   "el registro lo dice")
+
+
+# ------------------------------------------------------------------ A4a-08: un PDF demasiado grande
+
+
+def test_a4a_08_un_pdf_que_pasa_del_limite_no_se_intenta_enviar(corrida, monkeypatch):
+    grande = b"%PDF-" + bytes(telegram.MAX_DOCUMENTO)  # un byte más de 50 MB ya no cabe
+    monkeypatch.setattr(a_pedido, "armar", lambda *_a: ("muestra.pdf", grande, ""))
+    afirmar(corrida() == 1, "termina con error")
+    afirmar_igual(corrida.enviados, [
+        ("sendMessage", ADMIN, "Un PDF a pedido salió demasiado grande para Telegram y no se envió. "
+                               "El detalle está en el registro del flujo PDF a pedido, en GitHub."),
+        ("sendMessage", DUENOS[0], "El PDF salió demasiado grande para enviarlo por Telegram. "
+                                   "Pruebe con un período más corto. Ya le avisé a Julio.")],
+        "ningún sendDocument: solo un aviso a Julio y un texto fijo al chat")
+    afirmar(max(len(s.read()) for s in corrida.telegram.llamadas) < 1000, "no se transmite el documento")
+    afirmar_igual(corrida.salida.getvalue().splitlines()[1], "[reporte] Falló: el PDF pasa del límite de Telegram y "
+                                                              "no se envió.", "el registro, con una causa fija")
+    afirmar_igual(corrida.resultado.read_text(), COMPLETOS, "los dos avisos constan")
+
+
+def test_a4a_08_el_limite_es_el_de_telegram_y_justo_en_el_limite_si_sale(corrida, monkeypatch):
+    afirmar_igual((telegram.MAX_DOCUMENTO, a_pedido.MAX_DOCUMENTO), (50_000_000, 50_000_000), "50 MB, en bytes")
+    documento = _documento(corrida.datos, productos=(1,))
+    monkeypatch.setattr(a_pedido, "armar", lambda *_a: ("muestra.pdf", documento, ""))
+    monkeypatch.setattr(a_pedido, "MAX_DOCUMENTO", len(documento))
+    afirmar(corrida() == 0, "con el tamaño justo, sale")
+    afirmar_igual([m for m, _c, _t in corrida.enviados], ["sendDocument"], "el documento")
+    monkeypatch.setattr(a_pedido, "MAX_DOCUMENTO", len(documento) - 1)
+    afirmar(corrida() == 1, "con un byte de más, no")
+    afirmar_igual([m for m, _c, _t in corrida.enviados], ["sendDocument", "sendMessage", "sendMessage"],
+                  "ningún otro documento")
+
+
+def test_a4a_08_si_el_aviso_a_julio_no_sale_al_chat_no_se_le_dice_que_si(tmp_path, monkeypatch):
+    corrida = Corrida(tmp_path, telegram=Simulado(NO, NO))
+    monkeypatch.setattr(a_pedido, "armar", lambda *_a: ("muestra.pdf", b"x" * 10, ""))
+    monkeypatch.setattr(a_pedido, "MAX_DOCUMENTO", 9)
+    corrida()
+    afirmar_igual(corrida.enviados[-1], ("sendMessage", DUENOS[0], "El PDF salió demasiado grande para enviarlo por "
+                                         "Telegram. Pruebe con un período más corto."), "no promete de más")
 
 
 # ------------------------------------------------------------------ A4a-04: el resultado por destinatario

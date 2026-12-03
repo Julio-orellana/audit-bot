@@ -45,6 +45,12 @@ PARA_EL_CHAT = "No pude generar el PDF. Ya le avisé a Julio."
 SIN_AVISO_A_JULIO = "No pude generar el PDF."
 FALLA = Textos(PARA_JULIO, PARA_EL_CHAT, SIN_AVISO_A_JULIO)
 
+# El PDF salió, pero pasa del límite de Telegram para un documento (auditoría A4a-08).
+_GRANDE = "El PDF salió demasiado grande para enviarlo por Telegram. Pruebe con un período más corto."
+GRANDE = Textos("Un PDF a pedido salió demasiado grande para Telegram y no se envió. "
+                "El detalle está en el registro del flujo PDF a pedido, en GitHub.",
+                f"{_GRANDE} Ya le avisé a Julio.", _GRANDE)
+
 # El respaldo corre al final del flujo, que ya aceptó el pedido cuando era
 # reciente: se le suma lo que puede durar el flujo (su `timeout-minutes`).
 GRACIA = timedelta(minutes=12)

@@ -9,7 +9,7 @@
  * - La API no guarda la conversación: cada petición la lleva entera.
  */
 import {
-  ErrorModelo, esObjeto, pedirJson, tokens, tokensInformados,
+  detalleDelProveedor, ErrorModelo, esObjeto, pedirJson, tokens, tokensInformados,
   type Adaptador, type Llamada, type Mensaje, type Solicitud, type Turno, type Uso,
 } from "./tipos.ts";
 
@@ -118,7 +118,7 @@ export function adaptadorAnthropic(clave: string, modelo: string): Adaptador {
         cuerpoAnthropic(modelo, solicitud),
         senal,
       );
-      if (!ok) throw new ErrorModelo("modelo_http", http);
+      if (!ok) throw new ErrorModelo("modelo_http", http, undefined, detalleDelProveedor(json));
       return leerRespuestaAnthropic(json);
     },
   };

@@ -98,9 +98,38 @@ export const CODIGOS_MODELO = [
 export type CodigoModelo = (typeof CODIGOS_MODELO)[number];
 
 /**
- * Falla de una petición al modelo. Solo lleva el código, el HTTP y los tokens ya
- * gastados: el mensaje del proveedor puede repetir la pregunta del dueño y la
- * excepción de `fetch` puede traer encabezados, así que ninguno sale de aquí.
+ * Los campos `type`, `code` y `param` del error que devolvió el proveedor: identificadores
+ * cortos («invalid_request_error», «input[3]»), nunca su `message`, que puede repetir la
+ * entrada. Lo que no parece un identificador se descarta.
+ */
+export interface DetalleProveedor {
+  tipo?: string;
+  codigo?: string;
+  param?: string;
+}
+
+const IDENTIFICADOR = /^[A-Za-z0-9_.:\[\]-]{1,80}$/;
+
+/** Lee `{ error: { type, code, param } }` del cuerpo de un error del proveedor (OpenAI o Anthropic). */
+export function detalleDelProveedor(json: unknown): DetalleProveedor | undefined {
+  const error = esObjeto(json) && esObjeto(json.error) ? json.error : null;
+  if (error === null) return undefined;
+  const detalle: DetalleProveedor = {};
+  const campo = (valor: unknown) => (typeof valor === "string" && IDENTIFICADOR.test(valor) ? valor : undefined);
+  const tipo = campo(error.type);
+  const codigo = campo(error.code);
+  const param = campo(error.param);
+  if (tipo) detalle.tipo = tipo;
+  if (codigo) detalle.codigo = codigo;
+  if (param) detalle.param = param;
+  return Object.keys(detalle).length > 0 ? detalle : undefined;
+}
+
+/**
+ * Falla de una petición al modelo. Solo lleva el código, el HTTP, los tokens ya
+ * gastados y, con `modelo_http`, los identificadores del error (`DetalleProveedor`): el
+ * mensaje del proveedor puede repetir la pregunta del dueño y la excepción de `fetch`
+ * puede traer encabezados, así que ninguno sale de aquí.
  */
 export class ErrorModelo extends Error {
   override name = "ErrorModelo";
@@ -115,14 +144,17 @@ export class ErrorModelo extends Error {
    * petición, nunca cero (A2-05).
    */
   readonly usoConocido: boolean;
+  /** Con `modelo_http`: `type`, `code` y `param` del error del proveedor, si los mandó. */
+  readonly detalle: DetalleProveedor | undefined;
 
   /** `uso` en `null`: costo desconocido. */
-  constructor(codigo: CodigoModelo, http?: number, uso: Uso | null = SIN_USO) {
+  constructor(codigo: CodigoModelo, http?: number, uso: Uso | null = SIN_USO, detalle?: DetalleProveedor) {
     super(codigo);
     this.codigo = codigo;
     this.http = http;
     this.uso = uso ?? SIN_USO;
     this.usoConocido = uso !== null;
+    this.detalle = detalle;
   }
 }
 

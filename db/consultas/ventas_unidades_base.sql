@@ -14,7 +14,7 @@ vendido AS (
   SELECT v.producto_id,
          sum(v.cantidad)::bigint        AS cantidad,
          sum(v.unidades_base)::bigint   AS unidades_base,
-         sum(v.importe)::numeric(14,2)  AS importe
+         round(sum(v.importe), 2)       AS importe
     FROM reportes.ventas(:desde::date, :hasta::date) AS v
    WHERE v.producto_base_id IN (SELECT b.producto_id FROM bases AS b)
    GROUP BY v.producto_id
@@ -28,7 +28,7 @@ presentaciones AS (
          p.factor,
          COALESCE(x.cantidad, 0)::bigint        AS cantidad,
          COALESCE(x.unidades_base, 0)::bigint   AS unidades_base,
-         COALESCE(x.importe, 0)::numeric(14,2)  AS importe
+         round(COALESCE(x.importe, 0), 2)       AS importe
     FROM reportes.productos() AS p
     LEFT JOIN vendido AS x ON x.producto_id = p.producto_id
    WHERE p.producto_base_id IN (SELECT b.producto_id FROM bases AS b)
@@ -44,6 +44,6 @@ SELECT s.producto_base_id,
        s.unidades_base,
        s.importe,
        (sum(s.unidades_base) OVER (PARTITION BY s.producto_base_id))::bigint     AS base_unidades,
-       (sum(s.importe) OVER (PARTITION BY s.producto_base_id))::numeric(14,2)    AS base_importe
+       round(sum(s.importe) OVER (PARTITION BY s.producto_base_id), 2)           AS base_importe
   FROM presentaciones AS s
  ORDER BY s.producto_base, s.producto_base_id, s.es_derivado, s.producto, s.producto_id

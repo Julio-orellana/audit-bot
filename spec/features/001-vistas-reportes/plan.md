@@ -224,6 +224,65 @@ reportes 1.2.0 · <rama de prueba prueba-reportes-1-2-0 | producción> · <fecha
 Pendiente: <lo que falte, o «nada»>. Reversión disponible: db/migraciones/1.2.0-reversion.sql.
 ```
 
+### 7.3 Pasar de 1.2.0 a 1.3.0 (auditoría A1: A10, A11, A14, A15 y A18, 3/12/2026)
+
+Producción y sus ramas están en la 1.2.0 desde el 3/12/2026. Igual que entonces, no se vuelve a aplicar `db/reportes.sql`: se aplica **`db/migraciones/1.3.0.sql`**. Vuelve a crear las diez funciones con el mismo texto de `db/reportes.sql`: cambian cinco cuerpos (`info`, `ventas`, `perdidas`, `resumen_diario` y `para_revisar`) y los otros cinco quedan byte por byte. `ventas` y `perdidas` ganan dos parámetros opcionales y, como para Postgres eso es otra función, la migración borra `ventas(date, date)` y `perdidas(date, date)` y crea las nuevas en la misma transacción, con su dueño, su ruta, sin `EXECUTE` para PUBLIC y con el `EXECUTE` que tenía el lector; al final lo comprueba. No toca roles, membresías, permisos sobre tablas ni nada de `public`, y no crea dependencias, así que el `migrate` de Audit App no se entera. Lo aplica Claude (chat) con el rol dueño; Julio repite la comparación con Audit App antes de producción.
+
+**Orden: primero la base, después el código que la usa. Esta vez no es opcional.** `registros_tardios.sql` y `confirmadas_despues.sql` de este PR llaman a `ventas()` y `perdidas()` con cuatro argumentos, que en la 1.2.0 no existen, y las dos las usa el **PDF diario**: si el PR se fusiona antes de migrar producción, el reporte del día siguiente falla. Al revés no hay problema: el PDF y el bot que están publicados hoy llaman con dos argumentos y funcionan igual con la 1.2.0 y con la 1.3.0. El bot no usa esas dos consultas: su código nuevo funciona con las dos versiones.
+
+| # | Dónde | Qué | Se espera |
+| --- | --- | --- | --- |
+| 1 | Neon | Rama de respaldo `respaldo-pre-1-3-0-AAAAMMDD` desde `main` y rama `prueba-reportes-1-3-0` desde `main` | Las dos ramas creadas |
+| 2 | Rama de prueba | `db/verificacion/huella.sql` → `huella-antes.txt`, y la consulta M2 de la migración (md5 de los cuerpos y qué ejecuta el lector; solo lee el catálogo, así que sirve también antes de aplicarla) | Diez funciones con los md5 de la 1.2.0 (lista de abajo) y `lector_ejecuta = true` en las diez. Si un md5 es distinto, o el lector ejecuta solo algunas, la migración se va a detener en su paso 0: avisar antes de seguir |
+| 3 | Rama de prueba | `db/migraciones/1.3.0.sql`, el archivo completo, de una vez | `NOTICE: reportes 1.3.0 aplicado: 10 funciones a nombre de reportes_definidor.` y `NOTICE: Migración a reportes 1.3.0 aplicada. reportes_lector ejecuta 10 de 10 funciones.` Sin ningún `ERROR`. La comprobación del paso 6 ya ensayó en ese servidor que un rango sin límites se rechaza con SQLSTATE 22023 y que la historia entera se suma sin desbordar |
+| 4 | Rama de prueba | `huella.sql` → `huella-despues.txt` y `diff` con la de antes; M1 a M4 de la migración; `db/verificacion/permisos_fuera_de_reportes.sql`; `db/verificacion/compras_contra_existencias.sql` | Huella idéntica (CA-2). Versión `1.3.0`. En las diez: los md5 de la 1.3.0 (lista de abajo), ruta `pg_catalog, pg_temp`, dueño `reportes_definidor`, `lector_ejecuta = true`, `publico_ejecuta = false`; `ventas` y `perdidas`, con cuatro parámetros. M3: las dos cuentas de cada función iguales y `sin_firmas_anteriores = true`. M4: `discrepancias_sin_valorar = 0` (si no es 0, hay un producto en un ciclo o a más de 32 niveles: avisar). Las mismas 11 líneas de permisos del definidor. `diferencias=0` en la comparación de `compras` con `existencias` |
+| 5 | Rama de prueba | `db/rol-solo-lectura.sql` (ya pide las firmas nuevas) y sus comprobaciones V1 a V8 | Termina sin `ERROR`. Los tres `WARNING` de siempre: tablas temporales, objetos grandes y otras bases (vienen de PUBLIC). V2 y V6: 0 filas. V7: **diez** filas en `true` / `false`. Si se detiene, el mensaje dice qué encontró: no se corrige a mano, se avisa |
+| 6 | Rama de prueba | Huella otra vez | Idéntica a la del paso 2 |
+| 7 | Rama de prueba, Julio | Comparación con Audit App de §5 (`comparar_con_audit_app.py` con `RAMA_ESPERADA` de esta rama) | 0 diferencias en existencias (CA-3) y en día, semana, mes e historial (CA-4). `ventas`, `perdidas` y `resumen_diario` cambiaron de cuerpo: esta es la comprobación de que sus números no |
+| 8 | Rama de prueba | `EXPLAIN (ANALYZE, BUFFERS)` de `registros_tardios.sql` y de `confirmadas_despues.sql` con la ventana de ayer, y de `resumen_por_dia.sql` y `para_revisar.sql` con los últimos 31 días (CA-9) | Anotar las cifras. En las dos primeras, la lectura de `ventas` y `perdidas` entrega solo lo que llegó en la ventana (pocas filas), no la historia. Todas, muy por debajo de 2 s |
+| 9 | Producción, de día (el bar cerrado), con el OK de Julio | Pasos 2 a 6, en el mismo orden | Lo mismo que en la rama |
+| 10 | GitHub | Fusionar el PR de la 1.3.0, **después** del paso 9 | El reporte del día siguiente sale igual que siempre |
+| 11 | Neon | Borrar `prueba-reportes-1-3-0`; conservar el respaldo 7 días | |
+
+**Huellas (md5 del cuerpo de cada función, `pg_catalog.md5(prosrc)`).**
+
+| Función | 1.2.0 (partida) | 1.3.0 (final) |
+| --- | --- | --- |
+| `compras` | `1b8289458ac993de40e7f899e40b4c33` | igual |
+| `corte_datos` | `6bb912e3f0d64aa15d5c6bcd936d9891` | igual |
+| `existencias` | `a0bcaa805b9dfac08fcf6424035ae39b` | igual |
+| `info` | `ae0e5199c7ca5b65253169a96e3c7991` | `f5f9870595f39b667c4be94c52a45091` |
+| `normalizar` | `a29dce79e5a8bbcf0bbd8a46516fdb76` | igual |
+| `para_revisar` | `48d18544ba2aedf1b9930958457c1ddb` | `766a15d6fd1df62f7dfbfe0a46cbf5cd` |
+| `perdidas` | `893004cc8f74f207fe7311b6d1367c34` | `672fd206c9797288ed23dd88f0587aa5` |
+| `productos` | `31b54daa15a0b40e3f586b23f2e5b0e0` | igual |
+| `resumen_diario` | `402c0a388841df44621727f95a1b9b22` | `e9c9e00c614abeedd14cddc5beffc7e7` |
+| `ventas` | `f2872a0608890b853c811f1904ab3b51` | `b71f88a4541c95e53fd1f69a415a44f2` |
+
+**Si la migración se detiene**, no queda nada a medias (todo va en una transacción, también el borrado de las dos firmas anteriores) y el mensaje dice por qué: la base no está en 1.2.0 ni en 1.3.0 (una 1.1.0 pasa antes por §7.2), algún cuerpo no es el de la 1.2.0 publicada, falta o sobra una función, quien ejecuta no es el dueño, el lector ejecuta solo algunas de las diez, el servidor no rechaza un rango sin límites con el SQLSTATE esperado, o el texto llegó alterado (la comprobación final compara el md5 de los diez cuerpos con los del archivo).
+
+**Reversión a 1.2.0.** `db/migraciones/1.3.0-reversion.sql`, con las mismas guardas: borra las `ventas` y `perdidas` de cuatro parámetros y deja las diez funciones de la 1.2.0, con los mismos md5 de la columna «partida». **Antes hay que volver atrás el código** (revertir el PR): las dos consultas del PDF diario fallan sin las firmas de cuatro parámetros. `db/rol-solo-lectura.sql` de esta versión pide las firmas nuevas: después de revertir no hace falta ejecutarlo (el lector conserva las diez) y, si se ejecuta, se detiene diciendo cuáles faltan.
+
+**Texto para el informe.** Lo que Claude (chat) le devuelve a Julio después de cada aplicación, una vez por la rama de prueba y otra por producción. Solo números y estados, sin datos del negocio:
+
+```
+reportes 1.3.0 · <rama de prueba prueba-reportes-1-3-0 | producción> · <fecha y hora de Guatemala>
+1. Partida: reportes 1.2.0; md5 de los diez cuerpos = los de la 1.2.0: <sí | no: cuáles>; el lector ejecutaba <10> de 10.
+2. Migración: db/migraciones/1.3.0.sql aplicado entero, en una transacción. Sin ERROR.
+   NOTICE: «reportes 1.3.0 aplicado: 10 funciones a nombre de reportes_definidor.»
+   NOTICE: «Migración a reportes 1.3.0 aplicada. reportes_lector ejecuta 10 de 10 funciones.»
+3. Después: info() = 1.3.0; md5 de los diez cuerpos = los de la 1.3.0: <sí | no: cuáles>;
+   ruta pg_catalog, pg_temp, dueño reportes_definidor, lector ejecuta y PUBLIC no, en las diez: <sí | no>.
+   ventas y perdidas con cuatro parámetros; sin las firmas anteriores: <sí | no>.
+4. Huella de Audit App: antes = después: <idéntica | qué cambió>. Permisos del definidor: <11> líneas, las mismas.
+5. Discrepancias sin valorar (M4): <0>. compras contra existencias(): diferencias=<0>.
+6. rol-solo-lectura.sql: sin ERROR; V7 con diez filas en true / false; los tres WARNING de PUBLIC.
+7. Tiempos: registros_tardios <X> ms (ventas entrega <n> filas); confirmadas_despues <Y> ms (perdidas entrega <n> filas);
+   resumen_por_dia <Z> ms; para_revisar <W> ms.
+8. Comparación con Audit App (Julio, solo en la rama): <0 diferencias | pendiente>.
+Pendiente: <lo que falte, o «nada»>. Reversión disponible: db/migraciones/1.3.0-reversion.sql (antes, revertir el PR).
+```
+
 ## 8. Riesgos
 
 | Riesgo | Nivel | Mitigación |
@@ -233,4 +292,5 @@ Pendiente: <lo que falte, o «nada»>. Reversión disponible: db/migraciones/1.2
 | Una corrección de `fecha` cambia días pasados | Bajo | Sale en «Para revisar»; el semanal y el mensual se recalculan al generarse |
 | Lo registrado sin conexión llega tarde | Medio | `corte_datos` en cada PDF; D3 para faltantes |
 | `fecha` no tiene índice (solo `ocurrido_en` y las FK) | Bajo | Volumen de un bar; se mide con CA-9 antes de pensar en índices |
+| `creado_en` tampoco tiene índice: las consultas de ventana corta recorren la tabla de salidas aunque ya no armen su historia (A15, §7.3) | Bajo | Medido con 200 000 movimientos: 30 ms y 18 ms. Un índice sería una migración de Audit App, no de este proyecto |
 | Más consultas despiertan más seguido el cómputo de Neon | Medio | Revisar el plan del cliente (CONTEXTO §7) |

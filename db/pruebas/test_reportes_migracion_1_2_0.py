@@ -1,21 +1,24 @@
 """`db/migraciones/1.2.0.sql` y su reversión (feature 006: `reportes.compras`).
 
-Producción está en la 1.1.0. No se vuelve a aplicar `db/reportes.sql`: se
-aplica la migración. Aquí se comprueba que:
+Producción pasó de la 1.1.0 a la 1.2.0 con esta migración el 3/12/2026. Aquí
+se comprueba que:
 
-* sus diez funciones son, letra por letra, las de `db/reportes.sql`, y las
-  de la reversión, las de la 1.1.0 publicada;
+* sus diez funciones son, letra por letra, las de la 1.2.0 publicada (la
+  copia que lleva la reversión de la 1.3.0), y las de la reversión, las de la
+  1.1.0 publicada;
 * de las nueve que había, ocho no cambian y `info()` solo cambia de versión;
-* partiendo de la 1.1.0 deja exactamente lo mismo que instalar de cero;
+* partiendo de la 1.1.0 deja exactamente la 1.2.0 publicada;
 * no se aplica sobre algo que no conoce;
 * el lector conserva lo que ejecutaba y gana `compras`, y nada fuera de
   `reportes` cambia (la huella de Audit App);
 * la reversión devuelve la 1.1.0 publicada y se puede volver a migrar.
 
-A la 1.1.0 se llega con la propia reversión, que termina comparando el md5 de
-los nueve cuerpos con los de la 1.1.0. Todo se ensaya como el dueño de las
-tablas (que no es superusuario) y dentro de una transacción que se deshace;
-las pruebas que usan el archivo con su COMMIT dejan la base como estaba.
+`db/reportes.sql` ya instala la 1.3.0. A la 1.2.0 y a la 1.1.0 se llega con
+las reversiones (`reportes_migraciones.py`), que terminan comparando el md5 de
+cada cuerpo con el de la versión publicada. Todo se ensaya como el dueño de
+las tablas (que no es superusuario) y dentro de una transacción que se
+deshace. La migración de la 1.2.0 a la 1.3.0, con sus ensayos con COMMIT,
+está en `test_reportes_migracion_1_3_0.py`.
 """
 
 from __future__ import annotations
@@ -23,21 +26,17 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import re
-import shutil
-import subprocess
 
 import psycopg
 import pytest
-from psycopg.conninfo import conninfo_to_dict
 
 from reporte.datos import ejecutar
 from reportes_base import (
-    FUNCIONES, HUELLA, LECTOR, MIGRACION, MIGRACION_1_2_0, REPORTES, REVERSION_1_2_0, ROL_LECTOR, VERSION, aplicar,
-    lineas, transacciones,
+    HUELLA, LECTOR, MIGRACION, MIGRACION_1_2_0, REVERSION_1_2_0, REVERSION_1_3_0, VERSION, lineas, transacciones,
 )
 from reportes_migraciones import (
-    HUELLAS_1_1_0, HUELLAS_1_2_0, a_la_1_1_0, bloque, clases_de_sentencia, cuerpos, entre, estado, huellas,
-    lector_ejecuta, migrar_a_1_2_0, pasos_de_reportes, revertir_la_1_2_0, version,
+    HUELLAS_1_1_0, HUELLAS_1_2_0, a_la_1_1_0, a_la_1_2_0, bloque, clases_de_sentencia, cuerpos, entre, estado,
+    huellas, lector_ejecuta, migrar_a_1_2_0, revertir_la_1_2_0, version,
 )
 
 NUEVE = sorted(HUELLAS_1_1_0)
@@ -65,19 +64,16 @@ def _reemplazar_info(con, version_nueva: str) -> None:
 # ---------------------------------------------------------------- los archivos
 
 
-def test_la_base_de_pruebas_se_instala_en_la_version_de_reportes_sql(dueno):
-    assert VERSION == "1.2.0" == version(dueno)
-    assert f"SELECT '{VERSION}'::text" in REPORTES.read_text(encoding="utf-8")
-    assert huellas(dueno) == HUELLAS_1_2_0
-
-
-def test_las_funciones_de_la_migracion_son_copia_literal_de_reportes_sql():
-    """Si alguien corrige una función en un archivo y no en el otro, esta prueba lo dice."""
-    funciones, comprobacion = pasos_de_reportes(REPORTES.read_text(encoding="utf-8"))
+def test_las_funciones_de_la_migracion_son_copia_literal_de_la_1_2_0_publicada():
+    """`db/reportes.sql` ya es la 1.3.0. La 1.2.0 quedó copiada, letra por letra, en dos archivos:
+    esta migración y la reversión de la 1.3.0. Si alguien toca uno y no el otro, esta prueba lo dice."""
     migracion = MIGRACION_1_2_0.read_text(encoding="utf-8")
-    assert entre(migracion, "copia literal de db/reportes.sql, pasos 4 y 5") == funciones
-    assert entre(migracion, "copia literal de db/reportes.sql, paso 6") == comprobacion
-    assert VERSION in MIGRACION_1_2_0.name
+    reversion = REVERSION_1_3_0.read_text(encoding="utf-8")
+    funciones = entre(migracion, "copia literal de db/reportes.sql, pasos 4 y 5")
+    assert funciones == entre(reversion, "copia literal de db/reportes.sql 1.2.0 (commit c97ef93), pasos 4 y 5")
+    assert entre(migracion, "copia literal de db/reportes.sql, paso 6") == entre(
+        reversion, "copia literal de db/reportes.sql 1.2.0 (commit c97ef93), paso 6")
+    assert "1.2.0" in MIGRACION_1_2_0.name and "SELECT '1.2.0'::text" in funciones
 
 
 def test_las_funciones_de_la_reversion_son_copia_literal_de_la_1_1_0():
@@ -91,15 +87,15 @@ def test_las_funciones_de_la_reversion_son_copia_literal_de_la_1_1_0():
     assert "SELECT '1.1.0'::text" in funciones and "reportes.compras" not in funciones
 
 
-def test_los_diez_cuerpos_coinciden_con_reportes_sql(dueno):
-    """El texto de `db/reportes.sql`, el de la migración, lo instalado y las huellas que se comprueban."""
-    en_reportes = cuerpos(REPORTES.read_text(encoding="utf-8"))
+def test_los_diez_cuerpos_de_la_migracion_son_los_de_la_1_2_0_publicada(dueno):
+    """El texto de la migración, lo que queda instalado al volver a la 1.2.0 y las huellas que se comprueban."""
+    a_la_1_2_0(dueno)
     en_migracion = cuerpos(MIGRACION_1_2_0.read_text(encoding="utf-8"))
     instalados = {f["proname"]: f["prosrc"] for f in dueno.execute(
         "SELECT proname, prosrc FROM pg_proc WHERE pronamespace = 'reportes'::regnamespace").fetchall()}
-    assert sorted(en_reportes) == DIEZ == sorted(FUNCIONES)
-    assert en_migracion == en_reportes == instalados
-    md5 = {n: hashlib.md5(c.encode("utf-8")).hexdigest() for n, c in en_reportes.items()}
+    assert sorted(en_migracion) == DIEZ
+    assert en_migracion == instalados
+    md5 = {n: hashlib.md5(c.encode("utf-8")).hexdigest() for n, c in en_migracion.items()}
     assert md5 == HUELLAS_1_2_0 == huellas(dueno)
     # La migración parte de las huellas de la 1.1.0 (paso 0) y termina en las de la 1.2.0 (paso 7).
     assert _listas_de_huellas(MIGRACION_1_2_0) == [HUELLAS_1_1_0, HUELLAS_1_2_0]
@@ -111,7 +107,7 @@ def test_los_diez_cuerpos_coinciden_con_reportes_sql(dueno):
 def test_de_las_nueve_funciones_que_habia_solo_cambia_la_version_de_info():
     """La regla de esta versión: ningún cuerpo existente cambia. `info()` dice 1.2.0 y nada más."""
     antes = cuerpos(entre(MIGRACION.read_text(encoding="utf-8"), "copia literal de db/reportes.sql, pasos 4 y 5"))
-    ahora = cuerpos(REPORTES.read_text(encoding="utf-8"))
+    ahora = cuerpos(entre(MIGRACION_1_2_0.read_text(encoding="utf-8"), "copia literal de db/reportes.sql, pasos 4 y 5"))
     assert sorted(antes) == NUEVE
     assert {n for n in NUEVE if antes[n] != ahora[n]} == {"info"}
     assert ahora["info"] == antes["info"].replace("'1.1.0'", "'1.2.0'")
@@ -163,9 +159,10 @@ def test_el_unico_permiso_nuevo_es_execute_en_compras_para_el_lector():
 # ---------------------------------------------------------------- 1.1.0 → 1.2.0
 
 
-def test_sobre_la_1_1_0_deja_lo_mismo_que_instalar_de_cero(dueno, entorno):
-    de_cero = estado(dueno)
-    assert version(dueno) == "1.2.0"
+def test_sobre_la_1_1_0_deja_la_1_2_0_publicada(dueno, entorno):
+    a_la_1_2_0(dueno)
+    de_cero = estado(dueno)  # la 1.2.0 a la que se vuelve desde la instalación de cero
+    assert version(dueno) == "1.2.0" and huellas(dueno) == HUELLAS_1_2_0
 
     a_la_1_1_0(dueno)
     assert version(dueno) == "1.1.0"
@@ -203,82 +200,26 @@ def test_las_ocho_funciones_que_no_cambian_dan_lo_mismo_antes_y_despues(dueno):
 
 
 def test_la_migracion_se_puede_repetir(dueno):
+    a_la_1_2_0(dueno)
     antes = estado(dueno)
     migrar_a_1_2_0(dueno)
     migrar_a_1_2_0(dueno)
     assert estado(dueno) == antes
 
 
-def test_el_archivo_completo_con_su_transaccion_no_cambia_una_base_ya_migrada(entorno):
-    """Tal como lo recibe Neon: el archivo entero, con BEGIN y COMMIT, dos veces."""
+@pytest.mark.parametrize("ruta", [MIGRACION_1_2_0, REVERSION_1_2_0], ids=["migración", "reversión"])
+def test_sobre_la_1_3_0_no_se_aplica(entorno, ruta):
+    """Tal como lo recibiría Neon hoy: el archivo entero, con BEGIN y COMMIT. Los dos archivos de la
+    1.2.0 no conocen la 1.3.0 y se detienen sin tocar nada. Para volver atrás desde la 1.3.0 se
+    empieza por su propia reversión."""
     with psycopg.connect(entorno.dueno, row_factory=psycopg.rows.dict_row, autocommit=True) as con:
         antes = estado(con)
-    aplicar(entorno.dueno, MIGRACION_1_2_0)
-    aplicar(entorno.dueno, MIGRACION_1_2_0)
-    with psycopg.connect(entorno.dueno, row_factory=psycopg.rows.dict_row, autocommit=True) as con:
-        assert estado(con) == antes
-    with psycopg.connect(entorno.lector) as con:
-        assert con.execute("SELECT version FROM reportes.info()").fetchone()[0] == "1.2.0"
-        assert con.execute("SELECT count(*) FROM reportes.compras('-infinity')").fetchone()[0] == 2
-
-
-def test_reversion_migracion_y_rol_lector_con_sus_archivos_completos(entorno):
-    """El ensayo de la rama de prueba, con COMMIT de verdad: 1.2.0 → 1.1.0 → 1.2.0 → rol lector.
-    En cada paso se lee como `reportes_lector`, en su propia conexión. Al final todo queda como estaba."""
-    def leer(consulta: str):
-        with psycopg.connect(entorno.lector) as con:
-            return con.execute(consulta).fetchall()
-
-    with psycopg.connect(entorno.dueno, row_factory=psycopg.rows.dict_row, autocommit=True) as con:
-        de_cero = estado(con)
-    try:
-        aplicar(entorno.dueno, REVERSION_1_2_0)
-        assert leer("SELECT version FROM reportes.info()") == [("1.1.0",)]
-        assert leer("SELECT count(*) FROM reportes.existencias() WHERE con_compras") == [(3,)]
-        with pytest.raises(psycopg.errors.UndefinedFunction):
-            leer("SELECT count(*) FROM reportes.compras('-infinity')")
-        # El rol-solo-lectura.sql de esta versión pide las diez: sobre la 1.1.0 se detiene y lo dice.
         with pytest.raises(psycopg.errors.RaiseException) as error:
-            aplicar(entorno.dueno, ROL_LECTOR)
-        assert "faltan funciones del contrato: reportes.compras(timestamp with time zone)" in str(error.value)
-        assert "db/migraciones/" in str(error.value)
-
-        aplicar(entorno.dueno, MIGRACION_1_2_0)
-        assert leer("SELECT version FROM reportes.info()") == [("1.2.0",)]
-        assert leer("SELECT lote_id, existencias_despues FROM reportes.compras('-infinity')") == [(1, 100), (2, 24)]
-        aplicar(entorno.dueno, ROL_LECTOR)
-        assert leer("SELECT lote_id, existencias_despues FROM reportes.compras('-infinity')") == [(1, 100), (2, 24)]
-    finally:
-        aplicar(entorno.dueno, MIGRACION_1_2_0)
-        aplicar(entorno.dueno, ROL_LECTOR)
-    with psycopg.connect(entorno.dueno, row_factory=psycopg.rows.dict_row, autocommit=True) as con:
-        assert estado(con) == de_cero
-        assert tuple(lineas(con, HUELLA)) == entorno.huella_inicial
-
-
-def test_con_psql_y_on_error_stop_devuelve_cero(entorno):
-    psql = shutil.which("psql")
-    if psql is None:
-        pytest.skip("No hay cliente psql en este equipo; la misma comprobación corre con psycopg arriba.")
-    datos = conninfo_to_dict(entorno.dueno)
-    entorno_psql = {
-        "PGHOST": datos["host"], "PGPORT": str(datos.get("port", "5432")), "PGUSER": datos["user"],
-        "PGPASSWORD": datos["password"], "PGDATABASE": datos["dbname"], "PATH": "/usr/bin:/bin",
-    }
-    resultado = subprocess.run(
-        [psql, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", str(MIGRACION_1_2_0)],
-        env=entorno_psql, capture_output=True, text=True, check=False,
-    )
-    assert resultado.returncode == 0, resultado.stderr
-    assert "ERROR" not in resultado.stderr
-    assert "reportes 1.2.0 aplicado: 10 funciones a nombre de reportes_definidor." in resultado.stderr
-    assert "Migración a reportes 1.2.0 aplicada. reportes_lector ejecuta 10 de 10 funciones." in resultado.stderr
-    # Las comprobaciones M1 a M3 que siguen al COMMIT: la versión, las diez funciones y los lotes.
-    assert re.search(r"^\s*1\.2\.0\s*$", resultado.stdout, re.M)
-    for nombre, huella in HUELLAS_1_2_0.items():
-        assert re.search(rf"^\s*{nombre}\s*\|\s*{huella}\s*\|.*reportes_definidor\s*\|\s*t\s*\|\s*f\s*$",
-                         resultado.stdout, re.M), nombre
-    assert re.search(r"^\s*2\s*\|\s*0\s*$", resultado.stdout, re.M)
+            con.execute(ruta.read_text(encoding="utf-8"))
+        assert "La base tiene la versión 1.3.0" in str(error.value)
+        con.execute("ROLLBACK")  # el BEGIN del archivo quedó abierto con el error
+        assert version(con) == VERSION == "1.3.0"
+        assert estado(con) == antes
 
 
 # ---------------------------------------------------------------- el lector
@@ -319,10 +260,8 @@ def test_si_el_lector_no_tenia_permisos_la_migracion_no_se_los_da(dueno):
     migrar_a_1_2_0(dueno)
     assert version(dueno) == "1.2.0"
     assert lector_ejecuta(dueno) == []
-    # Lo da después `rol-solo-lectura.sql`, que ya conoce las diez.
-    (cuerpo,) = transacciones(ROL_LECTOR)
-    dueno.execute(cuerpo)
-    assert lector_ejecuta(dueno) == DIEZ
+    # Lo da después `rol-solo-lectura.sql`. El de hoy pide las firmas de la 1.3.0: ese camino,
+    # completo, está en `test_reportes_migracion_1_3_0.py`.
 
 
 def test_si_el_lector_ejecutaba_solo_algunas_no_se_aplica(dueno):
@@ -337,6 +276,7 @@ def test_si_el_lector_ejecutaba_solo_algunas_no_se_aplica(dueno):
 
 
 def test_repetirla_sobre_la_1_2_0_no_le_quita_ni_le_da_nada_al_lector(dueno):
+    a_la_1_2_0(dueno)
     dueno.execute("REVOKE EXECUTE ON FUNCTION reportes.compras(timestamptz) FROM reportes_lector")
     migrar_a_1_2_0(dueno)  # ejecutaba las otras nueve: vuelve a ganar `compras`
     assert lector_ejecuta(dueno) == DIEZ
@@ -415,6 +355,7 @@ def test_no_se_aplica_donde_no_esta_reportes(dueno):
 
 
 def test_no_se_aplica_si_falta_o_sobra_una_funcion(dueno):
+    a_la_1_2_0(dueno)
     # Sobre la 1.2.0, una de más.
     with dueno.transaction(force_rollback=True):
         dueno.execute("CREATE FUNCTION reportes.zz_extra() RETURNS integer LANGUAGE sql AS 'SELECT 1'")
@@ -439,6 +380,9 @@ def test_no_se_aplica_si_falta_o_sobra_una_funcion(dueno):
 
 
 def test_no_la_ejecuta_un_rol_que_no_sea_el_dueno(admin):
+    admin.execute("SET LOCAL ROLE audit_app_dueno")
+    a_la_1_2_0(admin)
+    admin.execute("RESET ROLE")
     admin.execute("CREATE ROLE zz_ajeno NOLOGIN")
     admin.execute("GRANT USAGE ON SCHEMA reportes TO zz_ajeno")
     admin.execute("GRANT EXECUTE ON FUNCTION reportes.info() TO zz_ajeno")
@@ -482,12 +426,13 @@ def test_partido_en_sentencias_sueltas_se_detiene_antes_de_cambiar_nada(entorno,
     with psycopg.connect(entorno.dueno, autocommit=True) as con:
         with pytest.raises(psycopg.errors.NoActiveSqlTransaction):
             con.execute(primera)
-        assert con.execute("SELECT version FROM reportes.info()").fetchone()[0] == "1.2.0"
+        assert con.execute("SELECT version FROM reportes.info()").fetchone()[0] == VERSION
 
 
 def test_los_bloques_que_borran_o_dan_permisos_no_actuan_fuera_de_la_transaccion_del_archivo(dueno):
     """Aunque alguien siguiera después de ese primer error: sin la marca de la transacción del
     paso 0, ni se borra `compras`, ni se da el permiso, ni pasan las comprobaciones."""
+    a_la_1_2_0(dueno)
     dueno.execute("SELECT set_config('reportes.transaccion', '', true)")
     casos = [(REVERSION_1_2_0, "compras_fuera"), (REVERSION_1_2_0, "final"), (MIGRACION_1_2_0, "lector_compras"),
              (MIGRACION_1_2_0, "existencias_anterior"), (MIGRACION_1_2_0, "devolver_execute"),
@@ -514,6 +459,7 @@ def test_el_bloque_heredado_de_existencias_no_borra_nada_en_esta_migracion(dueno
 
 
 def test_la_reversion_se_puede_repetir(dueno):
+    a_la_1_2_0(dueno)
     revertir_la_1_2_0(dueno)
     una_vez = estado(dueno)
     assert version(dueno) == "1.1.0" and huellas(dueno) == HUELLAS_1_1_0
@@ -524,6 +470,7 @@ def test_la_reversion_se_puede_repetir(dueno):
 
 
 def test_revertir_y_volver_a_aplicar_las_veces_que_haga_falta(dueno, entorno):
+    a_la_1_2_0(dueno)
     de_cero = estado(dueno)
     for _ in range(3):
         revertir_la_1_2_0(dueno)
@@ -536,6 +483,7 @@ def test_revertir_y_volver_a_aplicar_las_veces_que_haga_falta(dueno, entorno):
 
 
 def test_la_reversion_no_le_da_al_lector_lo_que_no_tenia(dueno):
+    a_la_1_2_0(dueno)
     dueno.execute("REVOKE ALL ON ALL FUNCTIONS IN SCHEMA reportes FROM reportes_lector")
     revertir_la_1_2_0(dueno)
     assert lector_ejecuta(dueno) == []
@@ -548,6 +496,7 @@ def test_la_reversion_no_le_da_al_lector_lo_que_no_tenia(dueno):
 
 def test_el_codigo_nuevo_no_funciona_con_la_1_1_0_y_el_de_hoy_si_con_la_1_2_0(dueno):
     """Por eso el orden: primero la base, después el código. Y al revertir, primero el código."""
+    a_la_1_2_0(dueno)
     desde = dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc)
     assert len(ejecutar(dueno, "compras_desde", desde=desde)) == 2
     # Lo que leen hoy el PDF y el bot funciona igual con la 1.2.0…
@@ -564,6 +513,7 @@ def test_el_codigo_nuevo_no_funciona_con_la_1_1_0_y_el_de_hoy_si_con_la_1_2_0(du
 
 def test_el_lector_sigue_leyendo_despues_de_revertir(admin):
     admin.execute("SET LOCAL ROLE audit_app_dueno")
+    a_la_1_2_0(admin)
     revertir_la_1_2_0(admin)
     admin.execute("RESET ROLE")
     admin.execute("SET LOCAL ROLE reportes_lector")

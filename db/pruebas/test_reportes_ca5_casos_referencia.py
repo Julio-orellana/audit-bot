@@ -270,7 +270,7 @@ def test_corte_de_datos(lector):
 
 def test_info_y_catalogo(lector):
     info = lector.execute("SELECT * FROM reportes.info()").fetchall()
-    assert info == [{"version": "1.2.0", "zona": "America/Guatemala", "hora_corte_jornada": 0}]
+    assert info == [{"version": "1.3.0", "zona": "America/Guatemala", "hora_corte_jornada": 0}]
 
     productos = {p["nombre"]: p for p in lector.execute("SELECT * FROM reportes.productos()").fetchall()}
     assert len(productos) == 4

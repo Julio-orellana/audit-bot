@@ -133,7 +133,7 @@ def test_la_reversion_completa_deja_la_base_como_estaba(entorno, dueno):
         assert por_defecto["n"] == 0
 
     # La prueba deshace la reversión: todo sigue aplicado para las demás.
-    assert dueno.execute("SELECT version FROM reportes.info()").fetchone()["version"] == "1.2.0"
+    assert dueno.execute("SELECT version FROM reportes.info()").fetchone()["version"] == "1.3.0"
 
 
 def test_quitar_solo_al_lector_deja_las_funciones(entorno, dueno):

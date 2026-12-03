@@ -2,7 +2,7 @@
 
 | Campo | Valor |
 | --- | --- |
-| Versión del contrato | **1.2.0** (la que devuelve `reportes.info()`). Historial en §7. |
+| Versión del contrato | **1.3.0** (la que devuelve `reportes.info()`). Historial en §7. |
 | Estado | Propuesto el 25/11/2026 para congelar. Después se cambia solo con un PR propio (`roadmap.md`). |
 | Fuentes | 001 `plan.md` §3 y §4 · 003 `spec.md` §4 · `banco-preguntas.md` §10 |
 | Lo cumplen | `db/reportes.sql` (funciones), `db/consultas/*.sql` (día 2), `reporte/` y `bot/src/herramientas/` |
@@ -36,7 +36,8 @@ Lo que cambia respecto a las specs está marcado con **«Cambio»** y resumido e
 | `text`, `boolean`, `jsonb` | — | `str`, `bool`, `dict` | `string`, `boolean`, objeto |
 
 - Dinero: quetzales con 2 decimales exactos. Ninguna pieza redondea ni suma dinero por su cuenta.
-- Porcentajes: `integer`, redondeado en SQL (mitad hacia afuera). Nulo cuando el período anterior vale 0.
+  - **Sin tope de tamaño (1.3.0, A11).** Es `numeric` sin precisión fija, redondeado a centavos con `round(…, 2)` (la mitad, hacia afuera). Hasta la 1.2.0 las funciones y las consultas lo convertían a `numeric(14,2)`: un importe de más de Q999 999 999 999.99, o un total que lo pasara al sumar, hacía fallar la consulta entera. Los valores que cabían salen idénticos, con sus dos decimales.
+- Porcentajes: `integer`, redondeado en SQL (mitad hacia afuera). **Nulo significa «no comparable»**: el período anterior vale 0 o (1.3.0, A10) el porcentaje no cabe en `integer`. En los dos casos los importes de los dos períodos y su diferencia llegan completos; quien lo muestra omite el porcentaje y no dice por cuál de los dos motivos falta.
 - Los totales que necesita una respuesta vienen **ya calculados** en columnas `total_*`, aunque el cliente recorte filas.
 
 ### 1.3 Normalización de texto para buscar
@@ -64,6 +65,28 @@ Quitar la «s» final de los plurales («gallos» → «gallo») es trabajo de q
 - `jornada` acompaña a `fecha`: con `hora_corte_jornada = 0` (hoy) es igual a `fecha`; con una hora de corte `h > 0` sería el día en `America/Guatemala` de `ocurrido_en` menos `h` horas. Pasar a filtrar por `jornada` (D1 = B) sube la versión mayor.
 - El día de un **evento** (corrección, resolución de un faltante, confirmación) es el día calendario en `America/Guatemala` de su hora en el servidor.
 
+### 1.5 Límites de calendario y la vía del historial (1.3.0, A18)
+
+Dos entradas trabajan sobre un **calendario** y validan sus límites antes de leer nada: la consulta `resumen_por_dia.sql` (§3.5), que genera una fila por día, y la función `reportes.para_revisar()` (§2.7), y con ella `para_revisar.sql` (§3.12). En las dos:
+
+- `desde` y `hasta` son dos días de verdad: ni nulos ni `infinity` ni `-infinity`;
+- `desde ≤ hasta`;
+- como mucho **366 días** contando los dos extremos (`hasta − desde ≤ 365`), el mismo tope que el bot aplica a todo `periodo` (§4.4).
+
+Si no se cumple, fallan con **SQLSTATE `22023`** (`invalid_parameter_value`) antes de restar las fechas, de generar la serie y de abrir ninguna tabla. El mensaje contiene siempre el texto fijo `reportes, rango de fechas no válido (días finitos, desde <= hasta y 366 días como máximo)` y **nunca** los valores recibidos ni datos de la base. Quien llama reconoce el error por el SQLSTATE; el texto es para quien lea el registro.
+
+> Las funciones son `LANGUAGE sql` y las consultas, una sola sentencia: en SQL no existe `RAISE`. El error lo produce `pg_size_bytes()`, que rechaza con ese SQLSTATE un texto que no es un tamaño, por lo que Postgres antepone su propia frase (`invalid size: "…"`, o su traducción según el idioma del servidor) al texto fijo. Con un rango válido recibe `'0'` y no pasa nada.
+
+Antes de la 1.3.0: con un límite nulo, `resumen_por_dia.sql` devolvía cero filas y `para_revisar()` solo lo abierto; con el rango al revés, cero filas; con más de 366 días, una fila por día sin tope; y con una fecha infinita, `resumen_por_dia.sql` fallaba con el error de la resta (SQLSTATE 22008).
+
+**La vía del historial.** Lo que de verdad necesita «desde siempre» lo pide a las funciones que **no** generan un calendario, y que por eso siguen aceptando `-infinity` e `infinity`:
+
+- `reportes.ventas()` y `reportes.perdidas()` con `desde = '-infinity'`: `registros_tardios.sql` (§3.15) y `confirmadas_despues.sql` (§3.10), porque un registro atrasado puede ser de cualquier día anterior. Desde la 1.3.0 la ventana de llegada va también a la función (§2.3), así que ya no arman toda la historia.
+- `reportes.resumen_diario('-infinity', 'infinity')`: el primer día con datos del PDF a pedido (`reporte/datos.py`, `primer_dia()`). Devuelve una fila por día **con** movimientos, no un calendario.
+- `reportes.compras('-infinity')`: todos los lotes (la comprobación final de `db/reportes.sql` y de las migraciones).
+
+`resumen.sql`, `resumen_comparado.sql`, `perdidas.sql` y las consultas de ventas tampoco generan un calendario propio ni validan el tamaño del rango: lo limita quien llama (§4.4). `ventas_por_dia.sql` (§3.16) sí genera una serie y **no** se cambió en la 1.3.0 (la usa solo el PDF a pedido, que no deja pasar de 92 días).
+
 ## 2. Funciones del esquema `reportes` (lo que leen las consultas)
 
 Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_catalog, pg_temp`, cuerpo en texto y dueño `reportes_definidor`. El lector (`reportes_lector`) solo tiene `EXECUTE`, dado función por función.
@@ -75,8 +98,8 @@ Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_cata
 | `reportes.info()` | 1 fila |
 | `reportes.normalizar(texto text)` | Un `text`: el texto normalizado (§1.3). Nulo si recibe nulo. **Cambio: no estaba en 001 `plan.md` §3.** |
 | `reportes.productos()` | 1 fila por producto (activos e inactivos) |
-| `reportes.ventas(desde date, hasta date)` | 1 fila por venta vigente |
-| `reportes.perdidas(desde date, hasta date)` | 1 fila por merma o faltante confirmado |
+| `reportes.ventas(desde date, hasta date, llegada_desde timestamptz DEFAULT NULL, llegada_hasta timestamptz DEFAULT NULL)` | 1 fila por venta vigente. **1.3.0: dos parámetros opcionales** (§2.3) |
+| `reportes.perdidas(desde date, hasta date, llegada_desde timestamptz DEFAULT NULL, llegada_hasta timestamptz DEFAULT NULL)` | 1 fila por merma o faltante confirmado. **1.3.0: dos parámetros opcionales** (§2.4) |
 | `reportes.resumen_diario(desde date, hasta date)` | 1 fila por día con al menos una venta o una pérdida |
 | `reportes.existencias()` | 1 fila por producto (base y derivados) |
 | `reportes.para_revisar(desde date, hasta date, incluir_abiertos boolean DEFAULT true)` | 1 fila por elemento |
@@ -87,7 +110,7 @@ Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_cata
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
-| `version` | `text` | Semver del contrato: `1.2.0` |
+| `version` | `text` | Semver del contrato: `1.3.0` |
 | `zona` | `text` | `America/Guatemala` |
 | `hora_corte_jornada` | `integer` | `0` (D1 = A) |
 
@@ -107,9 +130,11 @@ Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_cata
 | `factor` | `integer` | `factor_equivalencia` si es derivado; `1` si es base |
 | `precio_venta_actual` | `numeric` | Precio de hoy en el catálogo (no el de una venta pasada) |
 
-### 2.3 `ventas(desde, hasta)`
+### 2.3 `ventas(desde, hasta, llegada_desde, llegada_hasta)`
 
 `tipo = 'venta'` y `fecha` entre `desde` y `hasta`.
+
+**Límites de llegada (1.3.0, A15).** `llegada_desde` y `llegada_hasta` son opcionales (por defecto, nulos) y acotan además por `creado_en`, la hora en que el registro llegó al servidor: `llegada_desde ≤ creado_en < llegada_hasta` (incluye el inicio, excluye el fin). Un nulo es «sin ese límite»: `ventas(desde, hasta)`, con dos argumentos, devuelve lo mismo que siempre. No cambian el criterio del día, que sigue siendo `fecha` (§1.4): solo dejan fuera lo que no llegó en la ventana **antes** de armar las filas. Existen porque una función `SECURITY DEFINER` no se puede filtrar desde afuera: sin ellos, `registros_tardios.sql` traía todas las ventas de la historia para quedarse con las que llegaron ayer.
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
@@ -132,9 +157,11 @@ Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_cata
 | `registrado_por` | `text` | Nombre para mostrar; nulo si ya no hay usuario |
 | `reloj_sospechoso` | `boolean` | |
 
-### 2.4 `perdidas(desde, hasta)`
+### 2.4 `perdidas(desde, hasta, llegada_desde, llegada_hasta)`
 
 `tipo = 'merma'`, o `tipo = 'ajuste'` con `cantidad > 0`; `fecha` entre `desde` y `hasta`. Los sobrantes (`ajuste` con `cantidad < 0`) no aparecen.
+
+**Límites de llegada (1.3.0, A15).** Los mismos dos parámetros opcionales de `ventas()` (§2.3), sobre el `creado_en` del movimiento, que aquí es la columna `confirmado_en`.
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
@@ -198,6 +225,8 @@ Misma regla que `Producto.stock_teorico()` sin argumentos (todo lo registrado ha
 
 Devuelve los elementos cuyo `dia` está entre `desde` y `hasta` y, si `incluir_abiertos`, además todos los que tienen `abierto = true`, sin importar su día.
 
+**Límites (1.3.0, A18).** `desde` y `hasta` cumplen §1.5 o la función falla con SQLSTATE `22023` antes de leer nada, también cuando solo se piden los abiertos. `incluir_abiertos` nulo sigue valiendo `true`.
+
 | Columna | Tipo | Regla |
 | --- | --- | --- |
 | `tipo` | `text` | Ver la tabla de abajo |
@@ -205,7 +234,7 @@ Devuelve los elementos cuyo `dia` está entre `desde` y `hasta` y, si `incluir_a
 | `momento` | `timestamptz` | Instante del hecho |
 | `producto` | `text` | |
 | `cantidad` | `integer` | |
-| `monto` | `numeric` | Nulo donde no aplica |
+| `monto` | `numeric` | Nulo donde no aplica y, en una discrepancia, si no se pudo valorar (ver «Costo promedio») |
 | `quien` | `text` | Nombre para mostrar |
 | `motivo` | `text` | Lo que escribió la persona |
 | `detalle` | `jsonb` | Solo las claves listadas abajo |
@@ -230,7 +259,8 @@ Devuelve los elementos cuyo `dia` está entre `desde` y `hasta` y, si `incluir_a
 - Un faltante resuelto con `cantidad_confirmada = 0` («revisado, no hay nada que ajustar») cuenta como `faltante_reducido`.
 - Las notas automáticas (`accion = 'nota'`) no aparecen.
 - **Cambio (revisión del PR #2).** `faltante_descartado` usa la diferencia vigente porque `descartar_discrepancia()` de Audit App no borra `diferencia_recalculada`: un faltante de 3 recalculado a 0 y luego descartado no aparece. En su `detalle`, `diferencia` sigue siendo la original (no se pidió cambiarla).
-- Para ubicar el producto base de un derivado se siguen como máximo 5 niveles de `producto_base`, para que un ciclo en los datos no cuelgue la función. Audit App no deja encadenar derivados: en datos válidos hay 1 nivel.
+- **Producto base de un derivado (1.3.0, A14).** Se sube por `producto_base` hasta el producto que ya no tiene base, como máximo **32 niveles**, y se detecta un ciclo (A → B → A). Audit App no deja encadenar derivados: en datos válidos hay 1 nivel. Hasta la 1.2.0 el tope era 5 y, pasado el tope o dentro de un ciclo, la discrepancia se valoraba con las compras del propio derivado: casi siempre Q0.00, como si no valiera nada.
+- **Valoración desconocida (1.3.0, A14).** Si la cadena no llega a su producto base (más de 32 niveles o un ciclo), el costo promedio no se conoce: `monto` y `detalle.costo_unitario` salen **nulos** en los cinco tipos de discrepancia. La fila sale igual, con su cantidad. No es lo mismo que un producto base **sin compras**, que sigue valiendo `0.00`. `para_revisar.sql` ya ordena los montos nulos al final de su prioridad, y el PDF y el bot ya escribían la frase sin monto cuando es nulo.
 - Un dato dañado dentro de una corrección (una cantidad que no es número, por ejemplo) deja nulos `cantidad` y `monto`; nunca hace fallar la función.
 - **Correcciones de un conteo (1.1.0, A06).** Audit App guarda la cantidad de un conteo como `cantidad_contada`. En las correcciones de `ConteoFisico` se lee como `cantidad` en `antes` y en `despues`: la columna `cantidad`, el `detalle` y `cambios` la muestran igual que en una venta o una compra (editar un conteo de 8 a 5 da `cantidad = 8` y `cambios = ["cantidad"]`).
 - **Clase de valor de cada clave del detalle (1.1.0, A07).** `tipo`, `fecha`, `producto_nombre` y `registrado_por_username` solo admiten un texto; `cantidad`, solo un número; `precio_venta_unitario` y `costo_unitario_snapshot`, un número o un texto con forma de número (Audit App guarda los precios como texto, `"35.00"`). Cualquier otro valor (un objeto, una lista, un texto donde va un número) sale como nulo en `antes` y `despues`, y la columna `producto` no se arma con él. Las demás claves de la corrección se conservan.
@@ -242,7 +272,7 @@ Claves de `detalle`:
 | Tipos | Claves |
 | --- | --- |
 | Correcciones | `registro` (`venta` \| `merma` \| `ajuste` \| `salida` \| `compra` \| `conteo` \| `otro`), `antes` (objeto), y en ediciones `despues` (objeto) y `cambios` (lista de claves que cambiaron). `antes` y `despues` solo copian: `tipo`, `fecha`, `cantidad`, `precio_venta_unitario`, `costo_unitario_snapshot`, `producto_nombre`, `registrado_por_username`. |
-| Discrepancias | `fecha_conteo`, `contado`, `diferencia` (la vigente en pendientes; la original en cerradas), `costo_unitario` (texto con 2 decimales, como los precios de las correcciones); además `diferencia_original` en `revisar_de_nuevo` y `cantidad_confirmada` en `faltante_reducido` |
+| Discrepancias | `fecha_conteo`, `contado`, `diferencia` (la vigente en pendientes; la original en cerradas), `costo_unitario` (texto con 2 decimales, como los precios de las correcciones; nulo si la valoración es desconocida); además `diferencia_original` en `revisar_de_nuevo` y `cantidad_confirmada` en `faltante_reducido` |
 | `reloj_mal_puesto` | `registro` (`venta` \| `merma` \| `ajuste` \| `compra` \| `conteo`), `ocurrido_en`, `creado_en` |
 
 ### 2.8 `corte_datos()`
@@ -332,9 +362,11 @@ Siempre **una** fila. Para cada medida `m` de `vendio`, `productos_vendidos`, `c
 | `m` | como en §3.3 | Período pedido |
 | `m_ant` | ídem | Período anterior |
 | `m_dif` | ídem | `m − m_ant` |
-| `m_pct` | `integer` | `round(100 × m_dif ÷ abs(m_ant))`; **nulo si `m_ant = 0`** |
+| `m_pct` | `integer` | `round(100 × m_dif ÷ abs(m_ant))`; **nulo («no comparable») si `m_ant = 0` o si no cabe en `integer`** |
 
 Además: `desde`, `hasta`, `desde_ant`, `hasta_ant` (`date`), `perdida_mermas`, `perdida_faltantes` (`numeric`), `lineas_venta` (`bigint`), `dias_con_datos` y `dias_con_datos_ant` (`integer`).
+
+**Porcentajes extremos (1.3.0, A10).** Un porcentaje menor que −2 147 483 648 o mayor que 2 147 483 647 (después de redondear) sale nulo, igual que con el anterior en 0. Antes hacía fallar la consulta entera con SQLSTATE 22003: de Q0.01 a Q250 000.00 son 2 499 999 900 %. Las columnas `m`, `m_ant` y `m_dif` de esa medida y todas las demás de la fila salen igual que siempre. Para distinguir los dos motivos basta mirar `m_ant`.
 
 ### 3.5 `resumen_por_dia.sql`
 
@@ -342,7 +374,7 @@ Además: `desde`, `hasta`, `desde_ant`, `hasta_ant` (`date`), `perdida_mermas`, 
 | --- | --- |
 | `:desde`, `:hasta` | `date` |
 
-Una fila por **cada día calendario** del rango, en orden de `fecha`.
+Una fila por **cada día calendario** del rango, en orden de `fecha`. **1.3.0 (A18):** `:desde` y `:hasta` cumplen §1.5 (dos días finitos, `desde ≤ hasta`, 366 días como máximo) o la consulta falla con SQLSTATE `22023`.
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
@@ -456,6 +488,8 @@ Una fila por pérdida; orden `costo` ↓, `movimiento_id` ↑. Sin filas = no hu
 
 Faltantes confirmados cuyo **día de confirmación** (Guatemala) cae en la ventana y cuya `fecha` es **anterior a `:desde_evento`**: pérdidas que ya están sumadas en un día anterior al del reporte. Orden: `confirmado_en` ↑.
 
+**1.3.0 (A15): ya no lee toda la historia.** Le pasa a `reportes.perdidas()` los límites de llegada (§2.4): desde la medianoche de Guatemala del día anterior a `:desde_evento` hasta la del segundo día después de `:hasta_evento`. El día de margen a cada lado es a propósito: el criterio sigue siendo el día de confirmación, que la consulta decide igual que antes. Mismas columnas y mismas filas. Necesita reportes 1.3.0.
+
 | Columna | Tipo |
 | --- | --- |
 | `movimiento_id`, `producto_id`, `discrepancia_id` | `bigint` |
@@ -503,7 +537,7 @@ Faltantes confirmados cuyo **día de confirmación** (Guatemala) cae en la venta
 | --- | --- |
 | `:desde`, `:hasta` | `date` |
 
-Elementos con `dia` en el rango **y** todos los que siguen abiertos. El PDF diario pasa el mismo día en los dos; el bot, los últimos 7 días.
+Elementos con `dia` en el rango **y** todos los que siguen abiertos. El PDF diario pasa el mismo día en los dos; el bot, los últimos 7 días. `:desde` y `:hasta` cumplen §1.5 (1.3.0, A18): si no, falla con SQLSTATE `22023`.
 
 Columnas: las 11 de §2.7, más:
 
@@ -558,6 +592,8 @@ Sin parámetros. Una fila por categoría con al menos un producto; orden `catego
 | `:desde_registro`, `:hasta_registro` | `timestamptz` |
 
 Ventas y mermas con `fecha` **anterior** a `:antes_de` cuyo `creado_en` cae en `[:desde_registro, :hasta_registro)`. Lee `reportes.ventas` y `reportes.perdidas` (solo `origen = 'merma'`: los faltantes confirmados después ya los cubre §3.10) desde el inicio del historial hasta `:antes_de − 1`. Una fila por `tipo`, `fecha` y `registrado_por`. Orden: `monto` ↓, luego `fecha`, `tipo` y `registrado_por`.
+
+**1.3.0 (A15): ya no lee toda la historia.** La ventana `[:desde_registro, :hasta_registro)` se pasa también a las dos funciones como límites de llegada (§2.3 y §2.4), que la aplican en la tabla antes de armar las filas. La fecha sigue yendo desde el inicio del historial: un registro atrasado puede ser de cualquier día anterior. Mismas columnas y mismas filas. Necesita reportes 1.3.0.
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
@@ -936,8 +972,11 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 - `reportes.info().version` es la versión de este contrato. El PDF y el bot comprueban que la versión **mayor** sea `1` antes de leer y se detienen si no lo es.
 - Quitar o renombrar una función, un parámetro o una columna, o cambiar su tipo o su significado: versión **mayor**.
 - Agregar una columna al final, una función o una consulta: versión **menor**.
+- Agregar a una función un parámetro **opcional al final**, con un valor por defecto con el que devuelve lo mismo que antes: versión **menor** (1.3.0: `llegada_desde` y `llegada_hasta` en `ventas()` y `perdidas()`). Las llamadas que ya existían no cambian ni una letra. Para Postgres es otra función, así que la migración borra la anterior y crea la nueva en la misma transacción, y le repone dueño, ruta, permisos y el `EXECUTE` del lector.
+- Rechazar con un error una entrada que el contrato nunca admitió (un rango de calendario nulo, infinito, al revés o de más de 366 días, §1.5), o devolver nulo donde antes la consulta entera fallaba (§3.4): versión **menor**. Lo que se pedía dentro del contrato devuelve lo mismo.
 - Las consultas piden las columnas por nombre (nunca `SELECT *` de una función), para que una columna nueva no rompa a nadie.
-- **Orden al subir de versión menor.** El código anterior funciona con la base nueva, pero una consulta que usa una columna nueva no funciona con la base anterior (`existencias.sql` 1.1.0 lee `con_compras`). Por eso primero se migra la base (`db/migraciones/<versión>.sql`) y después se publica el código; al revertir, al revés. Las piezas solo comprueban la versión mayor.
+- **Orden al subir de versión menor.** El código anterior funciona con la base nueva, pero una consulta que usa una columna nueva no funciona con la base anterior (`existencias.sql` 1.1.0 lee `con_compras`; `registros_tardios.sql` y `confirmadas_despues.sql` 1.3.0 llaman a `ventas()` y `perdidas()` con cuatro argumentos). Por eso primero se migra la base (`db/migraciones/<versión>.sql`) y después se publica el código; al revertir, al revés. Las piezas solo comprueban la versión mayor.
+- **Qué versión necesita cada pieza desde la 1.3.0.** `reporte/` (el PDF diario) necesita **1.3.0**: usa las dos consultas de arriba. El bot sigue necesitando **1.2.0**: ninguna de sus consultas pide algo que la 1.2.0 no tenga.
 
 ## 6. Cambios respecto a las specs (para que Julio los apruebe al congelar)
 
@@ -959,6 +998,7 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 | 14 | `ventas` acepta en `producto_ids` cualquier id de `buscar_productos` y lo pasa a su producto base; motivo `presentacion_cambiada_por_su_base` en `ajustes` (§4.4, §4.5; 29/11/2026). Cambia la descripción de `producto_ids` en `ventas` (§4.3) | En el banco, el modelo barato confundía `producto_base_id` (ventas) con `producto_id` (existencias). Quitar la distinción en el servidor sale más barato que subir de modelo. No cambia ninguna función ni ninguna consulta |
 | 15 | Consulta nueva `ventas_por_dia.sql` (§3.16; 2/12/2026) | 005: las ventas por día del PDF a pedido de un producto o una categoría. Es solo un archivo de consulta sobre `reportes.ventas()`: no cambia ninguna función ni la versión de `reportes` |
 | 16 | Función nueva `reportes.compras(desde)` y consulta nueva `compras_desde.sql` (§2.9 y §3.17; 3/12/2026). Contrato 1.2.0 | 006: el aviso de inventario bajo toma como referencia lo que había justo después de cada carga, y esa cuenta tiene que salir de la misma regla que `existencias()`. Versión menor (§5): se agrega una función; las nueve que había no cambian (en `info()`, solo el número de versión) |
+| 17 | Contrato 1.3.0 (3/12/2026): cinco hallazgos de la auditoría A1 que habían quedado para después. **A11:** el dinero es `numeric` sin precisión fija, con `round(…, 2)` (§1.2). **A10:** un porcentaje que no cabe en `integer` sale nulo, «no comparable» (§1.2 y §3.4). **A14:** la cadena de derivados sube hasta 32 niveles y detecta ciclos; sin producto base resuelto, el `monto` de la discrepancia sale nulo (§2.7). **A15:** `ventas()` y `perdidas()` reciben `llegada_desde` y `llegada_hasta`, opcionales, y `registros_tardios.sql` y `confirmadas_despues.sql` los usan (§2.3, §2.4, §3.10 y §3.15). **A18:** `resumen_por_dia.sql` y `para_revisar()` validan los límites del calendario y fallan con SQLSTATE 22023 (§1.5) | Decisiones de Julio del 3/12/2026 sobre cada hallazgo. Lo que reciben el PDF y el bot no cambia: mismas columnas, mismos nombres, mismos tipos (el dinero sigue siendo `numeric` con dos decimales) y mismos valores para todo lo que ya funcionaba. Versión menor (§5): nada se quita ni se renombra, y los parámetros nuevos son opcionales |
 
 ## 7. Historial de versiones
 
@@ -967,3 +1007,4 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 | 1.0.0 | 25/11/2026 | Primera versión, en producción desde ese día. |
 | 1.1.0 | 29/11/2026 | Correcciones de la auditoría A1 (`spec/features/001-vistas-reportes/auditoria-a1.md`). **Columna nueva:** `existencias().con_compras`, al final (A05). **Endurecimiento sin cambio de firmas:** ruta `pg_catalog, pg_temp` en las nueve funciones (A01); en `para_revisar`, la cantidad de los conteos corregidos (A06), la clase de valor de cada clave del detalle (A07) y las cantidades de diez dígitos (A12); `corte_datos().ultimo_en_servidor` cuenta `resuelta_en` (A08); `alcanza_para` con cociente entero exacto (A13). `existencias.sql` toma `con_inventario` de `con_compras`. Se aplica con `db/migraciones/1.1.0.sql`. Versión menor (§5): ninguna función, parámetro ni columna se quita, se renombra ni cambia de tipo. |
 | 1.2.0 | 3/12/2026 | Lo que necesita el aviso de inventario bajo (006). **Función nueva:** `compras(desde timestamptz)`, con `existencias_despues` (§2.9), y su consulta `compras_desde.sql` (§3.17). `info()` dice `1.2.0`. Las otras ocho funciones no cambian ni una letra (mismo md5 del cuerpo que en la 1.1.0). El lector gana `EXECUTE` en `compras`. Se aplica con `db/migraciones/1.2.0.sql`. Versión menor (§5): nada se quita, se renombra ni cambia de tipo. |
+| 1.3.0 | 3/12/2026 | Cinco hallazgos de la auditoría A1 que habían quedado para después. **Sin tope en el dinero (A11):** `numeric` sin precisión fija y `round(…, 2)` en `ventas`, `perdidas`, `resumen_diario`, `para_revisar` y diez consultas. **Porcentajes extremos (A10):** en `resumen_comparado.sql`, nulo si no cabe en `integer`. **Derivados (A14):** en `para_revisar`, hasta 32 niveles y con detección de ciclos; sin producto base resuelto, `monto` y `detalle.costo_unitario` nulos. **Ventanas cortas (A15):** `ventas()` y `perdidas()` ganan dos parámetros opcionales, `llegada_desde` y `llegada_hasta`; `registros_tardios.sql` y `confirmadas_despues.sql` los usan y ya no arman toda la historia. **Calendario (A18):** `resumen_por_dia.sql` y `para_revisar()` rechazan con SQLSTATE 22023 un rango nulo, infinito, al revés o de más de 366 días (§1.5). `info()` dice `1.3.0`. Cambian cinco cuerpos (`info`, `ventas`, `perdidas`, `resumen_diario`, `para_revisar`) y cinco no (mismo md5 que en la 1.2.0). `ventas` y `perdidas` se borran y se vuelven a crear con su dueño, su ruta, sin `EXECUTE` para PUBLIC y con el del lector. Se aplica con `db/migraciones/1.3.0.sql`. Versión menor (§5). |

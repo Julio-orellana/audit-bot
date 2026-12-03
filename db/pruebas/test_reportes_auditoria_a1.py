@@ -24,7 +24,7 @@ import pytest
 
 import reportes_ayudas as ay
 from reporte.datos import ejecutar
-from reportes_base import DEFINIDOR, DUENO, ENDURECER, LECTOR, RAIZ, ROL_LECTOR, transacciones
+from reportes_base import DEFINIDOR, DUENO, ENDURECER, LECTOR, LLEGADA, RAIZ, ROL_LECTOR, transacciones
 
 D = date(2026, 10, 1)
 E = date(2026, 10, 2)
@@ -61,7 +61,7 @@ def test_una_tabla_temporal_con_nombre_de_tipo_del_sistema_no_cambia_nada(entorn
         for tipo in ("text", "date", "jsonb", "numeric", "int4", "int8", "bool", "timestamptz"):
             con.execute(psycopg.sql.SQL("CREATE TEMP TABLE {} (x integer)").format(psycopg.sql.Identifier(tipo)))
         con.execute("SET search_path = pg_temp, reportes, public")
-        assert con.execute("SELECT version, zona FROM reportes.info()").fetchone() == ("1.2.0", "America/Guatemala")
+        assert con.execute("SELECT version, zona FROM reportes.info()").fetchone() == ("1.3.0", "America/Guatemala")
         assert con.execute("SELECT reportes.normalizar('Ron Zacapà')").fetchone()[0] == "ron zacapa"
         assert str(con.execute(
             "SELECT vendio FROM reportes.resumen_diario('2026-11-18', '2026-11-18')").fetchone()[0]) == "575.00"
@@ -496,10 +496,10 @@ def test_el_lector_tiene_execute_exactamente_en_las_diez_del_contrato(lector):
         ("reportes.info()", "EXECUTE"),
         ("reportes.normalizar(texto text)", "EXECUTE"),
         ("reportes.para_revisar(desde date, hasta date, incluir_abiertos boolean)", "EXECUTE"),
-        ("reportes.perdidas(desde date, hasta date)", "EXECUTE"),
+        (f"reportes.perdidas(desde date, hasta date, {LLEGADA})", "EXECUTE"),
         ("reportes.productos()", "EXECUTE"),
         ("reportes.resumen_diario(desde date, hasta date)", "EXECUTE"),
-        ("reportes.ventas(desde date, hasta date)", "EXECUTE"),
+        (f"reportes.ventas(desde date, hasta date, {LLEGADA})", "EXECUTE"),
     ]
     esquemas = lector.execute("""
         SELECT n.nspname, a.privilege_type
@@ -595,7 +595,7 @@ def test_parte_a_quita_las_tablas_temporales_al_lector_y_no_al_dueno(admin):
     # Las funciones no necesitan TEMP, y el archivo del lector deja de avisarlo.
     with admin.transaction():
         admin.execute("SET LOCAL ROLE reportes_lector")
-        assert admin.execute("SELECT version FROM reportes.info()").fetchone()["version"] == "1.2.0"
+        assert admin.execute("SELECT version FROM reportes.info()").fetchone()["version"] == "1.3.0"
     avisos = _instalar_lector_como_dueno(admin)
     assert not any("tablas temporales" in a for a in avisos)
     admin.execute("RESET ROLE")

@@ -5,12 +5,12 @@ se comprueba que:
 
 * sus funciones son, letra por letra, las de la 1.1.0;
 * partiendo de la 1.0.0 deja exactamente la 1.1.0 publicada y, con la 1.2.0
-  encima, lo mismo que instalar de cero;
+  y la 1.3.0 encima, lo mismo que instalar de cero;
 * no se aplica sobre algo que no conoce;
 * el lector conserva sus permisos y nada fuera de `reportes` cambia;
 * la reversión devuelve la 1.0.0 publicada.
 
-`db/reportes.sql` ya instala la 1.2.0. A la 1.1.0 y a la 1.0.0 se llega con
+`db/reportes.sql` ya instala la 1.3.0. A la 1.1.0 y a la 1.0.0 se llega con
 las reversiones (`reportes_migraciones.py`), que terminan comparando el md5 de
 cada cuerpo con el de la versión publicada. Todo se ensaya como el dueño de
 las tablas (que no es superusuario) y dentro de una transacción que se deshace.
@@ -26,11 +26,13 @@ import psycopg
 import pytest
 
 from reporte.datos import ejecutar
-from reportes_base import HUELLA, LECTOR, MIGRACION, REPORTES, REVERSION_1_2_0, REVERSION_MIGRACION, lineas, transacciones
+from reportes_base import (
+    HUELLA, LECTOR, MIGRACION, REPORTES, REVERSION_1_2_0, REVERSION_MIGRACION, VERSION, lineas, transacciones,
+)
 from reportes_migraciones import (
     HUELLAS_1_0_0, HUELLAS_1_1_0, a_la_1_0_0 as _volver_a_la_1_0_0, a_la_1_1_0, bloque as _bloque, cuerpos,
     entre as _entre, estado as _estado, huellas as _huellas, migrar_a_1_1_0 as _migrar, migrar_a_1_2_0,
-    version as _version,
+    migrar_a_1_3_0, version as _version,
 )
 
 
@@ -43,7 +45,7 @@ def _solo_la_reversion_de_la_1_1_0(con) -> None:
 
 
 def test_las_funciones_de_la_migracion_son_copia_literal_de_reportes_sql_1_1_0():
-    """`db/reportes.sql` ya es la 1.2.0. La 1.1.0 quedó copiada, letra por letra, en dos archivos:
+    """`db/reportes.sql` ya es la 1.3.0. La 1.1.0 quedó copiada, letra por letra, en dos archivos:
     esta migración y la reversión de la 1.2.0. Si alguien toca uno y no el otro, esta prueba lo dice."""
     migracion = MIGRACION.read_text(encoding="utf-8")
     reversion = REVERSION_1_2_0.read_text(encoding="utf-8")
@@ -80,9 +82,9 @@ def test_no_toca_roles_ni_tablas_ni_crea_dependencias(ruta):
 # ---------------------------------------------------------------- 1.0.0 → 1.1.0
 
 
-def test_sobre_la_1_0_0_deja_la_1_1_0_y_con_la_1_2_0_encima_lo_mismo_que_instalar_de_cero(dueno):
+def test_sobre_la_1_0_0_deja_la_1_1_0_y_con_las_siguientes_encima_lo_mismo_que_instalar_de_cero(dueno):
     de_cero = _estado(dueno)
-    assert _version(dueno) == "1.2.0"
+    assert _version(dueno) == VERSION
     a_la_1_1_0(dueno)
     en_1_1_0 = _estado(dueno)
     assert _huellas(dueno) == HUELLAS_1_1_0
@@ -101,8 +103,9 @@ def test_sobre_la_1_0_0_deja_la_1_1_0_y_con_la_1_2_0_encima_lo_mismo_que_instala
     assert _version(dueno) == "1.1.0"
     assert _estado(dueno) == en_1_1_0
 
-    # El camino completo de una base vieja: 1.0.0 → 1.1.0 → 1.2.0.
+    # El camino completo de una base vieja: 1.0.0 → 1.1.0 → 1.2.0 → 1.3.0.
     migrar_a_1_2_0(dueno)
+    migrar_a_1_3_0(dueno)
     assert _estado(dueno) == de_cero
 
 
@@ -115,17 +118,17 @@ def test_la_migracion_se_puede_repetir(dueno):
 
 
 @pytest.mark.parametrize("ruta", [MIGRACION, REVERSION_MIGRACION], ids=["migración", "reversión"])
-def test_sobre_la_1_2_0_no_se_aplica(entorno, ruta):
+def test_sobre_una_version_posterior_no_se_aplica(entorno, ruta):
     """Tal como lo recibiría Neon hoy: el archivo entero, con BEGIN y COMMIT. Los dos archivos de la
     1.1.0 conocen nueve funciones; con `compras` en el esquema se detienen sin tocar nada. Para
-    volver atrás desde la 1.2.0 se empieza por su propia reversión."""
+    volver atrás se empieza por la reversión de la versión que hay."""
     with psycopg.connect(entorno.dueno, row_factory=psycopg.rows.dict_row, autocommit=True) as con:
         antes = _estado(con)
         with pytest.raises(psycopg.errors.RaiseException) as error:
             con.execute(ruta.read_text(encoding="utf-8"))
         assert "no tiene exactamente las nueve funciones" in str(error.value)
         con.execute("ROLLBACK")  # el BEGIN del archivo quedó abierto con el error
-        assert _version(con) == "1.2.0"
+        assert _version(con) == VERSION
         assert _estado(con) == antes
 
 
@@ -265,7 +268,7 @@ def test_partido_en_sentencias_sueltas_se_detiene_antes_de_cambiar_nada(entorno,
     with psycopg.connect(entorno.dueno, autocommit=True) as con:
         with pytest.raises(psycopg.errors.NoActiveSqlTransaction):
             con.execute(primera)
-        assert con.execute("SELECT version FROM reportes.info()").fetchone()[0] == "1.2.0"
+        assert con.execute("SELECT version FROM reportes.info()").fetchone()[0] == VERSION
 
 
 def test_existencias_no_se_borra_fuera_de_la_transaccion_del_archivo(dueno):

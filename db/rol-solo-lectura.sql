@@ -23,8 +23,9 @@
 --   * Se vuelve a ejecutar en la fase 1, después de db/reportes.sql: ahí
 --     da los permisos sobre `reportes`.
 --   * Y después de cada migración que agrega una función (la 1.2.0
---     agrega `compras`): con una versión anterior de `reportes` se detiene
---     y dice qué función falta.
+--     agrega `compras`) o le cambia los parámetros (la 1.3.0 agrega dos
+--     a `ventas` y a `perdidas`): con una versión anterior de `reportes`
+--     se detiene y dice qué función falta.
 --   * Ejecutarlo varias veces no cambia el resultado.
 --
 -- SI ALGO NO ESTÁ COMO DEBE, NO SE INSTALA (auditoría A1, A03)
@@ -128,10 +129,10 @@ DECLARE
     'reportes.info()',
     'reportes.normalizar(text)',
     'reportes.para_revisar(date, date, boolean)',
-    'reportes.perdidas(date, date)',
+    'reportes.perdidas(date, date, timestamp with time zone, timestamp with time zone)',
     'reportes.productos()',
     'reportes.resumen_diario(date, date)',
-    'reportes.ventas(date, date)'
+    'reportes.ventas(date, date, timestamp with time zone, timestamp with time zone)'
   ];
   funcion text;
   faltan  text;

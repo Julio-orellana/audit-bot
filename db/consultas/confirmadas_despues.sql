@@ -4,6 +4,12 @@
 -- desde_evento: pérdidas que ya están sumadas en un día anterior al del
 -- reporte. Se lee perdidas() desde el inicio del historial ('-infinity')
 -- hasta el día anterior a desde_evento. Orden confirmado_en ↑.
+-- A perdidas() se le pasa además la ventana de llegada (reportes 1.3.0,
+-- A15), para que no arme toda la historia: desde la medianoche de la
+-- zona del día anterior a desde_evento hasta la del segundo día después
+-- de hasta_evento. Lleva un día de margen a cada lado a propósito: el
+-- criterio sigue siendo el día de confirmación, que se decide aquí
+-- afuera exactamente igual que antes, con cualquier zona horaria.
 WITH x AS (
   SELECT p.movimiento_id,
          p.producto_id,
@@ -16,8 +22,13 @@ WITH x AS (
          p.registrado_por,
          p.cantidad,
          p.costo
-    FROM reportes.perdidas('-infinity'::date, :desde_evento::date - 1) AS p
-   CROSS JOIN reportes.info() AS i
+    FROM reportes.info() AS i
+   CROSS JOIN LATERAL reportes.perdidas(
+           '-infinity'::date,
+           :desde_evento::date - 1,
+           (:desde_evento::date - 1)::timestamp AT TIME ZONE i.zona,
+           (:hasta_evento::date + 2)::timestamp AT TIME ZONE i.zona
+         ) AS p
    WHERE p.origen = 'faltante_confirmado'
 )
 SELECT x.movimiento_id,
@@ -31,7 +42,7 @@ SELECT x.movimiento_id,
        x.registrado_por,
        x.cantidad,
        x.costo,
-       (sum(x.costo) OVER ())::numeric(14,2) AS total_costo
+       round(sum(x.costo) OVER (), 2) AS total_costo
   FROM x
  WHERE x.dia_confirmado >= :desde_evento::date
    AND x.dia_confirmado <= :hasta_evento::date

@@ -12,8 +12,8 @@ WITH vendido AS (
   SELECT v.producto_id,
          sum(v.cantidad)::bigint        AS cantidad,
          sum(v.unidades_base)::bigint   AS unidades_base,
-         sum(v.importe)::numeric(14,2)  AS importe,
-         sum(v.costo)::numeric(14,2)    AS costo
+         round(sum(v.importe), 2)       AS importe,
+         round(sum(v.costo), 2)         AS costo
     FROM reportes.ventas(:desde::date, :hasta::date) AS v
    GROUP BY v.producto_id
 ),
@@ -28,8 +28,8 @@ candidatos AS (
          p.factor,
          COALESCE(x.cantidad, 0)::bigint        AS cantidad,
          COALESCE(x.unidades_base, 0)::bigint   AS unidades_base,
-         COALESCE(x.importe, 0)::numeric(14,2)  AS importe,
-         COALESCE(x.costo, 0)::numeric(14,2)    AS costo
+         round(COALESCE(x.importe, 0), 2)       AS importe,
+         round(COALESCE(x.costo, 0), 2)         AS costo
     FROM reportes.productos() AS p
     LEFT JOIN vendido AS x ON x.producto_id = p.producto_id
    WHERE CASE :orden::text
@@ -67,7 +67,7 @@ SELECT o.puesto::bigint                AS puesto,
        o.costo,
        o.total_productos::bigint       AS total_productos,
        o.total_cantidad::bigint        AS total_cantidad,
-       o.total_importe::numeric(14,2)  AS total_importe
+       round(o.total_importe, 2)       AS total_importe
   FROM ordenados AS o
  ORDER BY o.puesto
  LIMIT :limite::integer

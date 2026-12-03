@@ -18,7 +18,7 @@ vendido AS (
   SELECT v.fecha,
          sum(v.cantidad)::bigint        AS cantidad,
          sum(v.unidades_base)::bigint   AS unidades_base,
-         sum(v.importe)::numeric(14,2)  AS importe
+         round(sum(v.importe), 2)       AS importe
     FROM reportes.ventas(:desde::date, :hasta::date) AS v
     JOIN reportes.productos() AS p ON p.producto_id = v.producto_id
    WHERE v.producto_base_id = ANY (:producto_base_ids::bigint[])
@@ -28,10 +28,10 @@ vendido AS (
 SELECT d.fecha,
        COALESCE(x.cantidad, 0)::bigint                              AS cantidad,
        COALESCE(x.unidades_base, 0)::bigint                         AS unidades_base,
-       COALESCE(x.importe, 0)::numeric(14,2)                        AS importe,
+       round(COALESCE(x.importe, 0), 2)                             AS importe,
        (COALESCE(sum(x.cantidad) OVER (), 0))::bigint               AS total_cantidad,
        (COALESCE(sum(x.unidades_base) OVER (), 0))::bigint          AS total_unidades_base,
-       (COALESCE(sum(x.importe) OVER (), 0))::numeric(14,2)         AS total_importe
+       round(COALESCE(sum(x.importe) OVER (), 0), 2)                AS total_importe
   FROM dias AS d
   LEFT JOIN vendido AS x ON x.fecha = d.fecha
  ORDER BY d.fecha

@@ -1,5 +1,5 @@
 -- =====================================================================
--- audit-bot · db/reportes.sql · versión 1.2.0
+-- audit-bot · db/reportes.sql · versión 1.3.0
 --
 -- Crea el esquema `reportes`: las funciones de SOLO LECTURA que definen
 -- en un solo lugar todos los números del PDF diario y del bot.
@@ -66,10 +66,10 @@
 --   * Después se ejecuta db/rol-solo-lectura.sql.
 --   * Se puede ejecutar las veces que haga falta: el resultado es el mismo.
 --   * Sobre una base que ya tiene una versión anterior, en producción se
---     usa su migración: db/migraciones/1.1.0.sql sobre la 1.0.0 y
---     db/migraciones/1.2.0.sql sobre la 1.1.0 (mismas funciones, con
---     comprobación de la versión de partida y sin tocar roles ni permisos
---     de tablas).
+--     usa su migración: db/migraciones/1.1.0.sql sobre la 1.0.0,
+--     db/migraciones/1.2.0.sql sobre la 1.1.0 y db/migraciones/1.3.0.sql
+--     sobre la 1.2.0 (mismas funciones, con comprobación de la versión
+--     de partida y sin tocar roles ni permisos de tablas).
 --   * Todo va en una transacción. Si algo falla, no queda nada a medias.
 --
 -- REVERSIÓN: al final del archivo.
@@ -184,7 +184,7 @@ TO reportes_definidor;
 GRANT SELECT (id, username, first_name, last_name) ON public.auth_user TO reportes_definidor;
 
 -- ---------------------------------------------------------------------
--- 4. Las funciones (contrato 1.2.0)
+-- 4. Las funciones (contrato 1.3.0)
 -- ---------------------------------------------------------------------
 
 -- 4.1 info: versión del contrato, zona horaria y hora de corte de jornada.
@@ -200,7 +200,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 ROWS 1
 AS $cuerpo$
-  SELECT '1.2.0'::text,
+  SELECT '1.3.0'::text,
          'America/Guatemala'::text,
          0::integer   -- D1 = A: el día es la columna `fecha`
 $cuerpo$;
@@ -270,7 +270,73 @@ $cuerpo$;
 --     Mismas sumas que services.resumen_general() de Audit App:
 --       vendió = Σ cantidad × precio_venta_unitario
 --       costo  = Σ cantidad × costo_unitario_snapshot
-CREATE OR REPLACE FUNCTION reportes.ventas(desde date, hasta date)
+--     El dinero es `numeric` exacto redondeado a centavos con round(…, 2),
+--     aquí y en todas las funciones. Hasta la 1.2.0 se convertía a
+--     numeric(14,2), y un importe que las columnas de Audit App sí admiten
+--     (o la suma de varios) desbordaba y hacía fallar el rango entero (A11).
+--
+--     `llegada_desde` y `llegada_hasta` (1.3.0, A15) son opcionales y
+--     acotan además por la hora en que el registro llegó al servidor:
+--     llegada_desde <= creado_en < llegada_hasta. Nulo = sin ese límite.
+--     El día sigue siendo la columna `fecha` (`desde` y `hasta`): esto no
+--     cambia a qué día pertenece una venta, solo deja de leer las que no
+--     llegaron en la ventana. Una función SECURITY DEFINER no se puede
+--     filtrar desde afuera: sin estos límites, quien busca lo que llegó
+--     ayer tenía que traer toda la historia y descartarla después.
+--
+--     Hasta la 1.2.0 `ventas` y `perdidas` recibían solo (desde, hasta).
+--     Con dos parámetros más son, para Postgres, otras funciones: si
+--     están las anteriores se borran aquí y se vuelven a crear abajo, en
+--     la misma transacción (quien llama con dos argumentos no nota la
+--     diferencia: los nuevos tienen valor por defecto). Se anota quién
+--     tenía EXECUTE en cada una para devolvérselo en el paso 5.
+DO $firmas_anteriores$
+DECLARE
+  conservar text;
+BEGIN
+  -- Sin la misma transacción no hay garantía de volver a crearlas ni de
+  -- devolver el permiso: no se borra.
+  IF pg_catalog.current_setting('reportes.transaccion', true) IS DISTINCT FROM pg_catalog.txid_current()::text THEN
+    RAISE EXCEPTION 'Este archivo se ejecuta entero y dentro de una sola transacción (de BEGIN a COMMIT). Aquí llegó partido en sentencias sueltas. No se sigue: vuelve a ejecutarlo completo.';
+  END IF;
+
+  conservar := '';
+  IF pg_catalog.to_regprocedure('reportes.ventas(date, date)') IS NOT NULL THEN
+    SELECT COALESCE(pg_catalog.string_agg(pg_catalog.quote_ident(r.rolname), ', ' ORDER BY r.rolname), '')
+      INTO conservar
+      FROM pg_catalog.pg_proc p
+     CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a
+      JOIN pg_catalog.pg_roles r ON r.oid = a.grantee
+     WHERE p.oid = pg_catalog.to_regprocedure('reportes.ventas(date, date)')
+       AND a.privilege_type = 'EXECUTE'
+       AND a.grantee <> p.proowner;
+    DROP FUNCTION reportes.ventas(date, date);
+  END IF;
+  -- Solo dura esta transacción.
+  PERFORM pg_catalog.set_config('reportes.conservar_execute_ventas', conservar, true);
+
+  conservar := '';
+  IF pg_catalog.to_regprocedure('reportes.perdidas(date, date)') IS NOT NULL THEN
+    SELECT COALESCE(pg_catalog.string_agg(pg_catalog.quote_ident(r.rolname), ', ' ORDER BY r.rolname), '')
+      INTO conservar
+      FROM pg_catalog.pg_proc p
+     CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a
+      JOIN pg_catalog.pg_roles r ON r.oid = a.grantee
+     WHERE p.oid = pg_catalog.to_regprocedure('reportes.perdidas(date, date)')
+       AND a.privilege_type = 'EXECUTE'
+       AND a.grantee <> p.proowner;
+    DROP FUNCTION reportes.perdidas(date, date);
+  END IF;
+  PERFORM pg_catalog.set_config('reportes.conservar_execute_perdidas', conservar, true);
+END
+$firmas_anteriores$;
+
+CREATE OR REPLACE FUNCTION reportes.ventas(
+  desde         date,
+  hasta         date,
+  llegada_desde timestamptz DEFAULT NULL,
+  llegada_hasta timestamptz DEFAULT NULL
+)
 RETURNS TABLE (
   movimiento_id    bigint,
   fecha            date,
@@ -312,9 +378,9 @@ AS $cuerpo$
          m.cantidad,
          m.precio_venta_unitario,
          -- Sin precio, la venta suma 0: Sum() de Django ignora los nulos.
-         COALESCE(m.cantidad * m.precio_venta_unitario, 0)::numeric(14,2),
+         round(COALESCE(m.cantidad * m.precio_venta_unitario, 0), 2),
          m.costo_unitario_snapshot,
-         (m.cantidad * m.costo_unitario_snapshot)::numeric(14,2),
+         round(m.cantidad * m.costo_unitario_snapshot, 2),
          m.cantidad::bigint
            * CASE WHEN p.producto_base_id IS NULL THEN 1 ELSE p.factor_equivalencia END,
          COALESCE(NULLIF(btrim(u.first_name || ' ' || u.last_name), ''), u.username)::text,
@@ -328,6 +394,8 @@ AS $cuerpo$
    WHERE m.tipo = 'venta'
      AND m.fecha >= ventas.desde
      AND m.fecha <= ventas.hasta
+     AND (ventas.llegada_desde IS NULL OR m.creado_en >= ventas.llegada_desde)
+     AND (ventas.llegada_hasta IS NULL OR m.creado_en <  ventas.llegada_hasta)
 $cuerpo$;
 
 -- 4.5 perdidas: mermas y faltantes confirmados, al costo.
@@ -335,7 +403,15 @@ $cuerpo$;
 --     nunca también de la discrepancia: así no se cuenta dos veces.
 --     Un sobrante (ajuste con cantidad < 0) no entra, igual que en
 --     services._perdida_por_ajuste_faltante().
-CREATE OR REPLACE FUNCTION reportes.perdidas(desde date, hasta date)
+--     `llegada_desde` y `llegada_hasta` (1.3.0, A15): como en ventas(),
+--     sobre el `creado_en` del movimiento, que aquí sale como
+--     `confirmado_en`. La firma anterior se borró en el bloque de 4.4.
+CREATE OR REPLACE FUNCTION reportes.perdidas(
+  desde         date,
+  hasta         date,
+  llegada_desde timestamptz DEFAULT NULL,
+  llegada_hasta timestamptz DEFAULT NULL
+)
 RETURNS TABLE (
   movimiento_id    bigint,
   fecha            date,
@@ -373,7 +449,7 @@ AS $cuerpo$
          COALESCE(p.producto_base_id, p.id),
          m.cantidad,
          m.costo_unitario_snapshot,
-         (m.cantidad * m.costo_unitario_snapshot)::numeric(14,2),
+         round(m.cantidad * m.costo_unitario_snapshot, 2),
          m.motivo::text,
          COALESCE(NULLIF(btrim(u.first_name || ' ' || u.last_name), ''), u.username)::text,
          d.id,
@@ -390,6 +466,8 @@ AS $cuerpo$
    WHERE (m.tipo = 'merma' OR (m.tipo = 'ajuste' AND m.cantidad > 0))
      AND m.fecha >= perdidas.desde
      AND m.fecha <= perdidas.hasta
+     AND (perdidas.llegada_desde IS NULL OR m.creado_en >= perdidas.llegada_desde)
+     AND (perdidas.llegada_hasta IS NULL OR m.creado_en <  perdidas.llegada_hasta)
 $cuerpo$;
 
 -- 4.6 resumen_diario: por día, lo que vendió, costó, perdió y ganó.
@@ -430,14 +508,14 @@ AS $cuerpo$
      GROUP BY x.fecha
   )
   SELECT COALESCE(v.fecha, p.fecha),
-         COALESCE(v.vendio, 0)::numeric(14,2),
+         round(COALESCE(v.vendio, 0), 2),
          COALESCE(v.productos_vendidos, 0)::bigint,
-         COALESCE(v.costo, 0)::numeric(14,2),
-         COALESCE(p.mermas, 0)::numeric(14,2),
-         COALESCE(p.faltantes, 0)::numeric(14,2),
-         (COALESCE(p.mermas, 0) + COALESCE(p.faltantes, 0))::numeric(14,2),
-         (COALESCE(v.vendio, 0) - COALESCE(v.costo, 0)
-            - COALESCE(p.mermas, 0) - COALESCE(p.faltantes, 0))::numeric(14,2),
+         round(COALESCE(v.costo, 0), 2),
+         round(COALESCE(p.mermas, 0), 2),
+         round(COALESCE(p.faltantes, 0), 2),
+         round(COALESCE(p.mermas, 0) + COALESCE(p.faltantes, 0), 2),
+         round(COALESCE(v.vendio, 0) - COALESCE(v.costo, 0)
+                 - COALESCE(p.mermas, 0) - COALESCE(p.faltantes, 0), 2),
          COALESCE(v.lineas_venta, 0)::bigint
     FROM v
     FULL JOIN p ON p.fecha = v.fecha
@@ -599,6 +677,19 @@ $cuerpo$;
 --     redondea a centavos «mitad al par» (el redondeo por defecto de
 --     Decimal en Python), no «mitad hacia arriba» como round() de
 --     Postgres, así que se hace con enteros para que dé idéntico.
+--
+--     Límites del calendario (1.3.0, A18). `desde` y `hasta` tienen que
+--     ser dos días de verdad (ni nulos ni infinitos), con desde <= hasta
+--     y como mucho 366 días contando los dos. Si no, la función falla con
+--     SQLSTATE 22023 (parámetro no válido) antes de leer ninguna tabla, y
+--     el mensaje lleva un texto fijo que empieza por «reportes, rango de
+--     fechas no válido»: nunca los valores recibidos. Antes, con un nulo
+--     devolvía solo lo abierto y con cualquier rango recorría todo.
+--     En una función LANGUAGE sql no existe RAISE. El error lo da
+--     pg_size_bytes(), que rechaza con ese SQLSTATE un texto que no es
+--     un tamaño; con un rango válido recibe '0' y no pasa nada. El texto
+--     va dentro de un CASE que depende de los parámetros para que
+--     Postgres no lo evalúe al planificar.
 CREATE OR REPLACE FUNCTION reportes.para_revisar(
   desde            date,
   hasta            date,
@@ -647,19 +738,40 @@ AS $cuerpo$
            COALESCE(NULLIF(btrim(u.first_name || ' ' || u.last_name), ''), u.username)::text AS nombre
       FROM public.auth_user u
   ),
-  -- Cada producto con su producto base final y el factor acumulado.
-  -- `nivel` pone un tope de profundidad: un ciclo en los datos (A → B → A)
-  -- nunca hace que la recursión siga sin fin. Audit App no deja encadenar
-  -- derivados, así que en datos válidos el nivel máximo es 1.
+  -- Cada producto con su producto base final (su «raíz») y el factor
+  -- acumulado hasta ella. Se sube desde el producto por `producto_base`
+  -- hasta llegar a uno que ya no tiene base (1.3.0, A14):
+  --   * `camino` lleva los productos ya visitados: si la cadena vuelve a
+  --     uno de ellos es un ciclo (A → B → A) y se corta ahí;
+  --   * `nivel` pone el tope: como mucho 32 niveles de derivados.
+  -- Audit App no deja encadenar derivados, así que en datos válidos el
+  -- nivel máximo es 1.
   cadena AS (
-    SELECT p.id AS producto_id, p.id AS raiz_id, 1::numeric AS factor, 0 AS nivel
+    SELECT p.id               AS producto_id,
+           p.id               AS actual_id,
+           p.producto_base_id AS base_id,
+           (CASE WHEN p.producto_base_id IS NULL THEN 1 ELSE p.factor_equivalencia END)::numeric AS factor,
+           0                  AS nivel,
+           ARRAY[p.id]        AS camino
       FROM public.inventario_producto p
-     WHERE p.producto_base_id IS NULL
     UNION ALL
-    SELECT d.id, c.raiz_id, c.factor * d.factor_equivalencia, c.nivel + 1
+    SELECT c.producto_id,
+           b.id,
+           b.producto_base_id,
+           c.factor * CASE WHEN b.producto_base_id IS NULL THEN 1 ELSE b.factor_equivalencia END,
+           c.nivel + 1,
+           c.camino || b.id
       FROM cadena c
-      JOIN public.inventario_producto d ON d.producto_base_id = c.producto_id
-     WHERE c.nivel < 5
+      JOIN public.inventario_producto b ON b.id = c.base_id
+     WHERE c.nivel < 32
+       AND b.id <> ALL (c.camino)
+  ),
+  -- Solo las cadenas que llegaron a su raíz: como mucho una fila por
+  -- producto. Un producto en un ciclo o a más de 32 niveles no tiene fila.
+  raices AS (
+    SELECT c.producto_id, c.actual_id AS raiz_id, c.factor
+      FROM cadena c
+     WHERE c.base_id IS NULL
   ),
   -- ----- Correcciones hechas por una persona (las notas automáticas no) -----
   correcciones AS (
@@ -776,27 +888,32 @@ AS $cuerpo$
            p.nombre::text       AS producto,
            -- Costo promedio del producto base hasta la fecha del conteo,
            -- a centavos con «mitad al par», por su factor si es derivado.
-           (CASE
-              WHEN lot.unidades IS NULL OR lot.unidades = 0 THEN 0
-              ELSE sign(lot.centavos)
-                   * ( div(abs(lot.centavos), lot.unidades)
-                       + CASE
-                           WHEN 2 * mod(abs(lot.centavos), lot.unidades) > lot.unidades THEN 1
-                           WHEN 2 * mod(abs(lot.centavos), lot.unidades) = lot.unidades
-                                AND mod(div(abs(lot.centavos), lot.unidades), 2) = 1 THEN 1
-                           ELSE 0
-                         END )
-                   / 100
-            END * COALESCE(cad.factor, 1))::numeric(14,2) AS costo_unitario
+           --   * raíz sin compras: 0, como siempre;
+           --   * cadena que no llegó a su raíz (A14): nulo. No se sabe
+           --     cuánto vale, y decir Q0.00 sería afirmar que no vale nada.
+           CASE WHEN cad.producto_id IS NOT NULL THEN
+             round(CASE
+                WHEN lot.unidades IS NULL OR lot.unidades = 0 THEN 0
+                ELSE sign(lot.centavos)
+                     * ( div(abs(lot.centavos), lot.unidades)
+                         + CASE
+                             WHEN 2 * mod(abs(lot.centavos), lot.unidades) > lot.unidades THEN 1
+                             WHEN 2 * mod(abs(lot.centavos), lot.unidades) = lot.unidades
+                                  AND mod(div(abs(lot.centavos), lot.unidades), 2) = 1 THEN 1
+                             ELSE 0
+                           END )
+                     / 100
+              END * cad.factor, 2)
+           END AS costo_unitario
       FROM public.inventario_discrepanciainventario d
       JOIN public.inventario_conteofisico cf ON cf.id = d.conteo_id
       JOIN public.inventario_producto p ON p.id = d.producto_id
-      LEFT JOIN cadena cad ON cad.producto_id = d.producto_id
+      LEFT JOIN raices cad ON cad.producto_id = d.producto_id
       LEFT JOIN LATERAL (
         SELECT sum(l.cantidad)::numeric                 AS unidades,
                sum(l.cantidad * l.costo_unitario) * 100 AS centavos
           FROM public.inventario_lotecompra l
-         WHERE l.producto_id = COALESCE(cad.raiz_id, d.producto_id)
+         WHERE l.producto_id = cad.raiz_id
            AND l.fecha <= cf.fecha
       ) lot ON true
   ),
@@ -978,15 +1095,28 @@ AS $cuerpo$
          t.momento,
          t.producto::text,
          t.cantidad::integer,
-         t.monto::numeric(14,2),
+         round(t.monto, 2),
          t.quien::text,
          t.motivo::text,
          t.detalle,
          t.referencia::text,
          t.abierto
     FROM todo t
-   WHERE (t.dia >= para_revisar.desde AND t.dia <= para_revisar.hasta)
-      OR (COALESCE(para_revisar.incluir_abiertos, true) AND t.abierto)
+   -- Los límites se validan antes de leer nada (ver arriba, A18). Esta
+   -- condición no mira ninguna fila: Postgres la evalúa una sola vez, al
+   -- empezar, y si no se cumple no llega a leer `todo`.
+   WHERE pg_size_bytes(
+           CASE WHEN CASE
+                       WHEN para_revisar.desde IS NULL OR para_revisar.hasta IS NULL THEN false
+                       WHEN NOT (isfinite(para_revisar.desde) AND isfinite(para_revisar.hasta)) THEN false
+                       WHEN para_revisar.desde > para_revisar.hasta THEN false
+                       ELSE para_revisar.hasta - para_revisar.desde <= 365
+                     END
+                THEN '0'
+                ELSE 'reportes, rango de fechas no válido (días finitos, desde <= hasta y 366 días como máximo)'
+           END) = 0
+     AND (   (t.dia >= para_revisar.desde AND t.dia <= para_revisar.hasta)
+          OR (COALESCE(para_revisar.incluir_abiertos, true) AND t.abierto))
    ORDER BY t.dia, t.momento, t.referencia, t.tipo
 $cuerpo$;
 
@@ -1143,38 +1273,41 @@ $cuerpo$;
 --    * El dueño pasa a ser `reportes_definidor`. Para eso necesita
 --      CREATE en el esquema solo mientras dura el cambio.
 -- ---------------------------------------------------------------------
-REVOKE ALL ON FUNCTION reportes.info()                               FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.normalizar(text)                     FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.productos()                          FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.ventas(date, date)                   FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.perdidas(date, date)                 FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.resumen_diario(date, date)           FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.existencias()                        FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.para_revisar(date, date, boolean)    FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.corte_datos()                        FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.compras(timestamptz)                 FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.info()                                         FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.normalizar(text)                               FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.productos()                                    FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.ventas(date, date, timestamptz, timestamptz)   FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.perdidas(date, date, timestamptz, timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.resumen_diario(date, date)                     FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.existencias()                                  FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.para_revisar(date, date, boolean)              FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.corte_datos()                                  FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.compras(timestamptz)                           FROM PUBLIC;
 
 GRANT CREATE ON SCHEMA reportes TO reportes_definidor;
 
-ALTER FUNCTION reportes.info()                            OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.normalizar(text)                  OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.productos()                       OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.ventas(date, date)                OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.perdidas(date, date)              OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.resumen_diario(date, date)        OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.existencias()                     OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.para_revisar(date, date, boolean) OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.corte_datos()                     OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.compras(timestamptz)              OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.info()                                         OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.normalizar(text)                               OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.productos()                                    OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.ventas(date, date, timestamptz, timestamptz)   OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.perdidas(date, date, timestamptz, timestamptz) OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.resumen_diario(date, date)                     OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.existencias()                                  OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.para_revisar(date, date, boolean)              OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.corte_datos()                                  OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.compras(timestamptz)                           OWNER TO reportes_definidor;
 
 REVOKE CREATE ON SCHEMA reportes FROM reportes_definidor;
 
--- Si arriba se borró la existencias() anterior, se devuelve EXECUTE a
--- quien lo tenía (el lector). Lo concede el dueño de la función, igual
--- que en db/rol-solo-lectura.sql.
+-- Si arriba se borró la existencias() anterior, o las ventas() y
+-- perdidas() de dos parámetros, se devuelve EXECUTE a quien lo tenía (el
+-- lector). Lo concede el dueño de la función, igual que en
+-- db/rol-solo-lectura.sql.
 DO $devolver_execute$
 DECLARE
-  conservar text := pg_catalog.current_setting('reportes.conservar_execute_existencias', true);
+  conservar          text := pg_catalog.current_setting('reportes.conservar_execute_existencias', true);
+  conservar_ventas   text := pg_catalog.current_setting('reportes.conservar_execute_ventas', true);
+  conservar_perdidas text := pg_catalog.current_setting('reportes.conservar_execute_perdidas', true);
 BEGIN
   IF pg_catalog.current_setting('reportes.transaccion', true) IS DISTINCT FROM pg_catalog.txid_current()::text THEN
     RAISE EXCEPTION 'Este archivo se ejecuta entero y dentro de una sola transacción (de BEGIN a COMMIT). Aquí llegó partido en sentencias sueltas. No se sigue: vuelve a ejecutarlo completo.';
@@ -1183,20 +1316,28 @@ BEGIN
   IF COALESCE(conservar, '') <> '' THEN
     EXECUTE 'GRANT EXECUTE ON FUNCTION reportes.existencias() TO ' || conservar;
   END IF;
+  IF COALESCE(conservar_ventas, '') <> '' THEN
+    EXECUTE 'GRANT EXECUTE ON FUNCTION reportes.ventas(date, date, timestamptz, timestamptz) TO ' || conservar_ventas;
+  END IF;
+  IF COALESCE(conservar_perdidas, '') <> '' THEN
+    EXECUTE 'GRANT EXECUTE ON FUNCTION reportes.perdidas(date, date, timestamptz, timestamptz) TO ' || conservar_perdidas;
+  END IF;
   PERFORM pg_catalog.set_config('reportes.conservar_execute_existencias', '', true);
+  PERFORM pg_catalog.set_config('reportes.conservar_execute_ventas', '', true);
+  PERFORM pg_catalog.set_config('reportes.conservar_execute_perdidas', '', true);
 END
 $devolver_execute$;
 
-COMMENT ON FUNCTION reportes.info()                            IS 'Versión del contrato (semver), zona horaria y hora de corte de jornada. Una fila.';
-COMMENT ON FUNCTION reportes.normalizar(text)                  IS 'Minúsculas sin tildes y con espacios simples, para buscar por nombre.';
-COMMENT ON FUNCTION reportes.productos()                       IS 'Catálogo de Audit App con producto base, factor y precio actual.';
-COMMENT ON FUNCTION reportes.ventas(date, date)                IS 'Una fila por venta vigente entre dos fechas (inclusive), con importe, costo y unidades base.';
-COMMENT ON FUNCTION reportes.perdidas(date, date)              IS 'Mermas y faltantes confirmados entre dos fechas (inclusive), al costo.';
-COMMENT ON FUNCTION reportes.resumen_diario(date, date)        IS 'Por día: vendió, costo, pérdida y ganancia = vendió − costo − pérdida.';
-COMMENT ON FUNCTION reportes.existencias()                     IS 'Existencias por producto con la regla de Producto.stock_teorico(), último conteo físico y si su producto base tiene compras.';
-COMMENT ON FUNCTION reportes.para_revisar(date, date, boolean) IS 'Correcciones, faltantes sin revisar, descartados o reducidos y registros con el reloj mal puesto.';
-COMMENT ON FUNCTION reportes.corte_datos()                     IS 'Hasta qué hora hay datos en el servidor (registros, correcciones y resoluciones de faltantes).';
-COMMENT ON FUNCTION reportes.compras(timestamptz)              IS 'Lotes de compra que llegaron al servidor después de un instante, con las existencias de su producto base justo después de cada uno.';
+COMMENT ON FUNCTION reportes.info()                                         IS 'Versión del contrato (semver), zona horaria y hora de corte de jornada. Una fila.';
+COMMENT ON FUNCTION reportes.normalizar(text)                               IS 'Minúsculas sin tildes y con espacios simples, para buscar por nombre.';
+COMMENT ON FUNCTION reportes.productos()                                    IS 'Catálogo de Audit App con producto base, factor y precio actual.';
+COMMENT ON FUNCTION reportes.ventas(date, date, timestamptz, timestamptz)   IS 'Una fila por venta vigente entre dos fechas (inclusive), con importe, costo y unidades base. Opcional: solo las que llegaron al servidor en una ventana.';
+COMMENT ON FUNCTION reportes.perdidas(date, date, timestamptz, timestamptz) IS 'Mermas y faltantes confirmados entre dos fechas (inclusive), al costo. Opcional: solo los que llegaron al servidor en una ventana.';
+COMMENT ON FUNCTION reportes.resumen_diario(date, date)                     IS 'Por día: vendió, costo, pérdida y ganancia = vendió − costo − pérdida.';
+COMMENT ON FUNCTION reportes.existencias()                                  IS 'Existencias por producto con la regla de Producto.stock_teorico(), último conteo físico y si su producto base tiene compras.';
+COMMENT ON FUNCTION reportes.para_revisar(date, date, boolean)              IS 'Correcciones, faltantes sin revisar, descartados o reducidos y registros con el reloj mal puesto.';
+COMMENT ON FUNCTION reportes.corte_datos()                                  IS 'Hasta qué hora hay datos en el servidor (registros, correcciones y resoluciones de faltantes).';
+COMMENT ON FUNCTION reportes.compras(timestamptz)                           IS 'Lotes de compra que llegaron al servidor después de un instante, con las existencias de su producto base justo después de cada uno.';
 
 -- ---------------------------------------------------------------------
 -- 6. Comprobación final. Si algo no quedó como debe, se deshace todo.
@@ -1210,10 +1351,10 @@ DECLARE
     'info()',
     'normalizar(texto text)',
     'para_revisar(desde date, hasta date, incluir_abiertos boolean)',
-    'perdidas(desde date, hasta date)',
+    'perdidas(desde date, hasta date, llegada_desde timestamp with time zone, llegada_hasta timestamp with time zone)',
     'productos()',
     'resumen_diario(desde date, hasta date)',
-    'ventas(desde date, hasta date)'
+    'ventas(desde date, hasta date, llegada_desde timestamp with time zone, llegada_hasta timestamp with time zone)'
   ];
   encontradas text[];
   mal text;
@@ -1299,8 +1440,8 @@ BEGIN
     RAISE EXCEPTION 'reportes.normalizar() no da lo esperado: este archivo se leyó con una codificación que no es UTF-8.';
   END IF;
 
-  IF (SELECT i.version FROM reportes.info() i) IS DISTINCT FROM '1.2.0' THEN
-    RAISE EXCEPTION 'reportes.info() no devuelve la versión 1.2.0.';
+  IF (SELECT i.version FROM reportes.info() i) IS DISTINCT FROM '1.3.0' THEN
+    RAISE EXCEPTION 'reportes.info() no devuelve la versión 1.3.0.';
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
@@ -1322,6 +1463,21 @@ BEGIN
   PERFORM 1 FROM reportes.corte_datos();
   -- Con todos los lotes: recorre la historia completa de cada producto.
   PERFORM 1 FROM reportes.compras('-infinity');
+  -- La vía del historial: todos los días con movimientos, y ventas y
+  -- pérdidas con sus cuatro parámetros (A15). Con la historia entera
+  -- también se comprueba que ningún importe desborda (A11).
+  PERFORM 1 FROM reportes.resumen_diario('-infinity', 'infinity');
+  PERFORM 1 FROM reportes.ventas('-infinity', 'infinity', '-infinity', 'infinity');
+  PERFORM 1 FROM reportes.perdidas('-infinity', 'infinity', '-infinity', 'infinity');
+
+  -- Los límites del calendario (A18): en este servidor, un rango que no
+  -- cumple se rechaza con SQLSTATE 22023 y no con otro error.
+  BEGIN
+    PERFORM 1 FROM reportes.para_revisar('-infinity', 'infinity', true);
+    RAISE EXCEPTION 'reportes.para_revisar() aceptó un rango sin límites.';
+  EXCEPTION
+    WHEN invalid_parameter_value THEN NULL;
+  END;
 
   RAISE NOTICE 'reportes % aplicado: % funciones a nombre de reportes_definidor.',
     (SELECT i.version FROM reportes.info() i), pg_catalog.cardinality(encontradas);

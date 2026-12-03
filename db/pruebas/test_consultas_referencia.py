@@ -42,8 +42,8 @@ def _por(filas, clave):
 
 
 def test_info(lector):
-    assert lector.una("info") == {"version": "1.1.0", "zona": "America/Guatemala", "hora_corte_jornada": 0}
-    assert lector.info["version"] == "1.1.0"
+    assert lector.una("info") == {"version": "1.2.0", "zona": "America/Guatemala", "hora_corte_jornada": 0}
+    assert lector.info["version"] == "1.2.0"
 
 
 def test_corte(lector):

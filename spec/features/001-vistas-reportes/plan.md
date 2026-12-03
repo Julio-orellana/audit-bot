@@ -49,7 +49,9 @@ Decisiones por defecto, que se pueden cambiar:
 
 ## 3. Contrato de los objetos (versión 1.0.0)
 
-> **Cambio (29/11/2026, auditoría A1).** El contrato vigente es el **1.1.0** (`db/consultas/CONTRATO.md` §2 y §7): `existencias()` agrega al final `con_compras`, las nueve funciones usan la ruta `pg_catalog, pg_temp` y `corte_datos()` cuenta también `resuelta_en`. La tabla de abajo queda como el punto de partida.
+> **Cambio (3/12/2026, feature 006).** El contrato vigente es el **1.2.0** (`db/consultas/CONTRATO.md` §2.9 y §7): hay una décima función, `reportes.compras(desde timestamptz)`, con los lotes de compra que llegaron al servidor después de `desde` y lo que había de su producto base justo después de cada uno. Las nueve de abajo no cambian (en `info()`, solo el número de versión). Se aplica con §7.2.
+
+> **Cambio (29/11/2026, auditoría A1).** El contrato pasó a **1.1.0** (`db/consultas/CONTRATO.md` §2 y §7): `existencias()` agrega al final `con_compras`, las nueve funciones usan la ruta `pg_catalog, pg_temp` y `corte_datos()` cuenta también `resuelta_en`. La tabla de abajo queda como el punto de partida.
 
 El texto de abajo dice qué devuelve cada uno. Con D2 = A son vistas; con D2 = B, funciones con las mismas columnas (`reportes.ventas(desde, hasta)`, etc.).
 
@@ -164,6 +166,63 @@ Producción y sus ramas ya tienen la 1.0.0. No se vuelve a aplicar `db/reportes.
 **Reversión a 1.0.0.** `db/migraciones/1.1.0-reversion.sql`, con las mismas guardas. Antes hay que volver al código anterior (revertir el PR y, si ya se publicó, el bot): las consultas de la 1.1.0 no funcionan con la 1.0.0. Devuelve también lo corregido (A01, A05 a A08, A12 y A13), así que es para salir de un problema, no para quedarse. `db/rol-solo-lectura.sql` nuevo no hace falta revertirlo: funciona igual con la 1.0.0.
 
 **`db/endurecer-public.sql` no forma parte de este orden.** Es una propuesta aparte (tablas temporales y objetos grandes, que el lector tiene por PUBLIC) y la decide Julio. Su parte B cambia la huella de `pg_proc`: si se aplica, la huella «de antes» de cualquier comparación posterior se toma después.
+
+### 7.2 Pasar de 1.1.0 a 1.2.0 (función `compras` para 006, 3/12/2026)
+
+Producción y sus ramas están en la 1.1.0 desde el 1/12/2026. Igual que entonces, no se vuelve a aplicar `db/reportes.sql`: se aplica **`db/migraciones/1.2.0.sql`**. Vuelve a crear las diez funciones con el mismo texto de `db/reportes.sql`: ocho quedan con el mismo cuerpo, byte por byte; en `info()` solo cambia el número de versión; y `compras(desde)` es nueva. El lector conserva `EXECUTE` en las nueve y lo gana en `compras`. No toca roles, membresías, permisos sobre tablas ni nada de `public`, y no crea dependencias, así que el `migrate` de Audit App no se entera. Lo aplica Claude (chat) con el rol dueño; Julio repite la comparación con Audit App antes de producción.
+
+**Orden: primero la base, después el código que la usa.** La consulta nueva `db/consultas/compras_desde.sql` lee `reportes.compras()`, que en la 1.1.0 no existe: la revisión de inventario del Worker (006) se publica después de que producción esté en 1.2.0. A diferencia de la 1.1.0, el PDF y las preguntas del bot no usan nada nuevo: funcionan igual con la 1.1.0 y con la 1.2.0, así que fusionar el PR antes de migrar no rompería el reporte del día. Se mantiene el mismo orden de siempre para no tener dos procedimientos.
+
+| # | Dónde | Qué | Se espera |
+| --- | --- | --- | --- |
+| 1 | Neon | Rama de respaldo `respaldo-pre-1-2-0-AAAAMMDD` desde `main` y rama `prueba-reportes-1-2-0` desde `main` | Las dos ramas creadas |
+| 2 | Rama de prueba | `db/verificacion/huella.sql` → `huella-antes.txt`, y la consulta M2 de la migración (md5 de los cuerpos y qué ejecuta el lector) | Nueve funciones con los md5 de la 1.1.0 (lista de abajo) y `lector_ejecuta = true` en las nueve. Si un md5 es distinto, o el lector ejecuta solo algunas, la migración se va a detener en su paso 0: avisar antes de seguir |
+| 3 | Rama de prueba | `db/migraciones/1.2.0.sql`, el archivo completo, de una vez | `NOTICE: reportes 1.2.0 aplicado: 10 funciones a nombre de reportes_definidor.` y `NOTICE: Migración a reportes 1.2.0 aplicada. reportes_lector ejecuta 10 de 10 funciones.` Sin ningún `ERROR` |
+| 4 | Rama de prueba | `huella.sql` → `huella-despues.txt` y `diff` con la de antes; M1, M2 y M3 de la migración; `db/verificacion/permisos_fuera_de_reportes.sql`; `db/verificacion/compras_contra_existencias.sql` | Huella idéntica (CA-2). Versión `1.2.0`. En las diez: los md5 de la 1.2.0 (lista de abajo), ruta `pg_catalog, pg_temp`, dueño `reportes_definidor`, `lector_ejecuta = true`, `publico_ejecuta = false`. M3: tantos lotes como hay y `sin_existencias = 0`. Las mismas 11 líneas de permisos del definidor. `diferencias=0` y `sin_existencias=0` en la comparación de `compras` con `existencias` |
+| 5 | Rama de prueba | `db/rol-solo-lectura.sql` (ya conoce las diez) y sus comprobaciones V1 a V8 | Termina sin `ERROR`. Los tres `WARNING` de siempre: tablas temporales, objetos grandes y otras bases (vienen de PUBLIC). V2 y V6: 0 filas. V7: **diez** filas en `true` / `false`. Si se detiene, el mensaje dice qué encontró: no se corrige a mano, se avisa |
+| 6 | Rama de prueba | Huella otra vez | Idéntica a la del paso 2 |
+| 7 | Rama de prueba, Julio | Comparación con Audit App de §5 (`comparar_con_audit_app.py` con `RAMA_ESPERADA` de esta rama) | 0 diferencias en existencias (CA-3) y en día, semana, mes e historial (CA-4), igual que con la 1.1.0: las funciones que compara no cambiaron |
+| 8 | Rama de prueba | `EXPLAIN (ANALYZE)` de `compras_desde.sql` con `:desde = '-infinity'` (toda la historia) y con `:desde` = hace un día (CA-9) | Anotar las dos cifras. La primera recorre la historia de cada producto una vez; la segunda, solo la de los productos con un lote en el último día. Las dos, muy por debajo de 2 s |
+| 9 | Producción, de día (el bar cerrado), con el OK de Julio | Pasos 2 a 6, en el mismo orden | Lo mismo que en la rama |
+| 10 | GitHub | Fusionar el PR de la 1.2.0. Después, la sesión del Worker de 006 puede publicar la revisión de inventario | El reporte del día siguiente sale igual que siempre |
+| 11 | Neon | Borrar `prueba-reportes-1-2-0`; conservar el respaldo 7 días | |
+
+**Huellas (md5 del cuerpo de cada función, `pg_catalog.md5(prosrc)`).**
+
+| Función | 1.1.0 (partida) | 1.2.0 (final) |
+| --- | --- | --- |
+| `compras` | no existe | `1b8289458ac993de40e7f899e40b4c33` |
+| `corte_datos` | `6bb912e3f0d64aa15d5c6bcd936d9891` | igual |
+| `existencias` | `a0bcaa805b9dfac08fcf6424035ae39b` | igual |
+| `info` | `32d9abd859067c9cc96c65b3857a7cc2` | `ae0e5199c7ca5b65253169a96e3c7991` |
+| `normalizar` | `a29dce79e5a8bbcf0bbd8a46516fdb76` | igual |
+| `para_revisar` | `48d18544ba2aedf1b9930958457c1ddb` | igual |
+| `perdidas` | `893004cc8f74f207fe7311b6d1367c34` | igual |
+| `productos` | `31b54daa15a0b40e3f586b23f2e5b0e0` | igual |
+| `resumen_diario` | `402c0a388841df44621727f95a1b9b22` | igual |
+| `ventas` | `f2872a0608890b853c811f1904ab3b51` | igual |
+
+**Si la migración se detiene**, no queda nada a medias (todo va en una transacción) y el mensaje dice por qué: la base no está en 1.1.0 ni en 1.2.0 (una 1.0.0 pasa antes por §7.1), algún cuerpo no es el de la 1.1.0 publicada, falta o sobra una función, quien ejecuta no es el dueño, el lector ejecuta solo algunas de las nueve, o el texto llegó alterado (la comprobación final compara el md5 de los diez cuerpos con los del archivo).
+
+**Reversión a 1.1.0.** `db/migraciones/1.2.0-reversion.sql`, con las mismas guardas: borra `compras` y deja las nueve funciones de la 1.1.0. Antes hay que apagar o volver atrás la revisión de inventario del Worker, que es lo único que usa `compras`; el PDF y las preguntas del bot siguen funcionando. `db/rol-solo-lectura.sql` de esta versión pide las diez funciones: después de revertir no hace falta ejecutarlo (el lector conserva las nueve) y, si se ejecuta, se detiene diciendo que falta `compras`.
+
+**Texto para el informe.** Lo que Claude (chat) le devuelve a Julio después de cada aplicación, una vez por la rama de prueba y otra por producción. Solo números y estados, sin datos del negocio:
+
+```
+reportes 1.2.0 · <rama de prueba prueba-reportes-1-2-0 | producción> · <fecha y hora de Guatemala>
+1. Partida: reportes 1.1.0; md5 de los nueve cuerpos = los de la 1.1.0: <sí | no: cuáles>; el lector ejecutaba <9> de 9.
+2. Migración: db/migraciones/1.2.0.sql aplicado entero, en una transacción. Sin ERROR.
+   NOTICE: «reportes 1.2.0 aplicado: 10 funciones a nombre de reportes_definidor.»
+   NOTICE: «Migración a reportes 1.2.0 aplicada. reportes_lector ejecuta 10 de 10 funciones.»
+3. Después: info() = 1.2.0; md5 de los diez cuerpos = los de la 1.2.0: <sí | no: cuáles>;
+   ruta pg_catalog, pg_temp, dueño reportes_definidor, lector ejecuta y PUBLIC no, en las diez: <sí | no>.
+4. Huella de Audit App: antes = después: <idéntica | qué cambió>. Permisos del definidor: <11> líneas, las mismas.
+5. compras: <N> lotes; sin existencias: <0>; contra existencias(): productos=<N>, diferencias=<0>.
+6. rol-solo-lectura.sql: sin ERROR; V7 con diez filas en true / false; los tres WARNING de PUBLIC.
+7. Tiempos: compras_desde con toda la historia <X> ms; con el último día <Y> ms.
+8. Comparación con Audit App (Julio, solo en la rama): <0 diferencias | pendiente>.
+Pendiente: <lo que falte, o «nada»>. Reversión disponible: db/migraciones/1.2.0-reversion.sql.
+```
 
 ## 8. Riesgos
 

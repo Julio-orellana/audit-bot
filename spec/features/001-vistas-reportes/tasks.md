@@ -69,3 +69,33 @@ Informe: `auditoria-a1.md`. Decisiones de Julio del 29/11/2026. Entre paréntesi
 - [ ] T23. Producción: lo mismo, con el OK de Julio (§7.1, paso 9). **Antes de fusionar el PR.**
 - [ ] T24. Fusionar el PR, publicar el bot y borrar la rama de prueba (§7.1, pasos 10 y 11).
 - [ ] T25. Julio decide sobre `db/endurecer-public.sql` (parte A, parte B o ninguna).
+
+## Reportes 1.2.0 (3/12/2026) · función `compras` para el aviso de inventario bajo (006)
+
+Sesión J1. Lo pide el plan de 006 §1. Orden de aplicación en `plan.md` §7.2.
+
+### Hecho en el PR de `cc/001-sql-120`
+
+- [x] T26. `reportes.compras(desde timestamptz)` en `db/reportes.sql`: una fila por lote con `creado_en > desde`, con `existencias_despues` según la regla de `existencias()` cortada en el instante del lote (empates de `ocurrido_en` por `id`; el lote de un derivado va en unidades de su base y no suma). `info()` dice 1.2.0. Las otras ocho funciones no cambian ni una letra. `CONTRATO.md` §2.9.
+- [x] T27. `db/consultas/compras_desde.sql`, con `siguiente_desde` (el cursor en texto, sin perder microsegundos). `CONTRATO.md` §3.17 y cambio n.º 16.
+- [x] T28. `db/migraciones/1.2.0.sql` y `db/migraciones/1.2.0-reversion.sql`, con el modelo de la 1.1.0: una transacción que comprueba que llegó entera, paso 0 con los md5 de la 1.1.0, comprobación final con los de la 1.2.0, y el lector conserva lo suyo y gana `compras`. `db/rol-solo-lectura.sql` da `EXECUTE` en las diez.
+- [x] T29. Pruebas en `db/pruebas`: `test_reportes_compras.py` (la función, la consulta y `db/verificacion/compras_contra_existencias.sql`) y `test_reportes_migracion_1_2_0.py` (migración desde la 1.1.0, reversión, reaplicación, huella de Audit App y los diez cuerpos contra `reportes.sql`). `test_reportes_migracion.py` (1.1.0) parte ahora de la reversión de la 1.2.0.
+
+### Pendiente en otras sesiones (J1 no podía tocar `reporte/` ni `bot/`)
+
+- [ ] **T30. Comprobación de versión menor (duda 7 de la sesión D; plan de 006 §1, «D-7»).** Hoy `reporte/datos.py` (`abrir()`) y `bot/src/consultas.ts` (`base_version_incompatible`) solo comprueban la versión **mayor** de `reportes.info()`. Falta que cada pieza declare la versión menor mínima que necesitan sus consultas y que, si la base es de la misma versión mayor pero de una menor más vieja, se detenga antes de leer con este texto exacto, donde X es la versión de la base e Y la que pide el código:
+
+  > la base está en reportes X; este código necesita Y
+
+  Ejemplo: «la base está en reportes 1.1.0; este código necesita 1.2.0».
+  - Una base con una menor **más nueva** que la pedida sigue pasando (`CONTRATO.md` §5: el código anterior funciona con la base nueva).
+  - `reporte/` necesita hoy 1.1.0 (`existencias.sql` lee `con_compras`); `bot/` necesitará 1.2.0 cuando la revisión de inventario use `compras_desde.sql`.
+  - Con sus pruebas en `reporte/pruebas/` y `bot/pruebas/`, y un renglón en `CONTRATO.md` §5, que hoy dice «Las piezas solo comprueban la versión mayor».
+- [ ] T31. Sesión del Worker de 006: agregar `compras_desde` a `bot/src/consultas.ts`; clasificar en `bot/src/campos.ts` `lote_id` y `siguiente_desde` (`interno`) y `cantidad_base` y `existencias_despues` (`cantidad`); y pasar a tablas las listas de columnas de `CONTRATO.md` §2.9 y §3.17.
+
+### En Neon (lo hace Claude en el chat; Julio repite la comparación)
+
+- [ ] T32. Rama de prueba: huella → `db/migraciones/1.2.0.sql` → huella → comprobaciones → `db/rol-solo-lectura.sql` (`plan.md` §7.2, pasos 1 a 6 y 8).
+- [ ] T33. Julio: comparación con Audit App sobre la rama, 0 diferencias (§7.2, paso 7).
+- [ ] T34. Producción: lo mismo, con el OK de Julio (§7.2, paso 9).
+- [ ] T35. Fusionar el PR y borrar la rama de prueba (§7.2, pasos 10 y 11).

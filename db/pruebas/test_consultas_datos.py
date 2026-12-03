@@ -34,7 +34,7 @@ def _reemplazar_info(con, version: str) -> None:
 
 def test_con_el_lector_pasa_y_lee(entorno):
     with datos.abrir(entorno.lector, LECTOR) as abiertos:
-        assert abiertos.info["version"] == "1.1.0"
+        assert abiertos.info["version"] == "1.2.0"
         assert abiertos.una("resumen", desde=DIA_D, hasta=DIA_D)["ganancia"] == 146
         con = abiertos._con
         assert con.execute("SHOW transaction_read_only").fetchone()[0] == "on"

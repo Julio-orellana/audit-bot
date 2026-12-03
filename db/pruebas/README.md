@@ -41,7 +41,7 @@ La base se arma como en Neon: el dueño de las tablas (`audit_app_dueno`) **no e
 | `test_reportes_ca5_casos_referencia.py` | CA-5: los 9 casos de §6, uno por uno, leídos como `reportes_lector` |
 | `test_reportes_ca6_ca7_cuadre_y_columnas.py` | CA-6 (ganancia = vendió − costo − pérdida) y CA-7 (nombres prohibidos) |
 | `test_reportes_ca8_seguridad.py` | CA-8: `SECURITY DEFINER`, `search_path`, dueño, y que el lector no lee ni escribe |
-| `test_reportes_ca11_migraciones.py` | CA-11: cambiar el tipo de una columna usada pasa sin error |
+| `test_reportes_ca11_migraciones.py` | CA-11: cambiar el tipo de una columna usada pasa sin error. Auditoría A1: una lectura abierta hace esperar a un `ALTER` (A16) y `info()` no avisa de un cambio incompatible, las funciones sí al llamarlas (A17) |
 | `test_reportes_reglas.py` | Reglas del contrato: negativos, redondeo, cada tipo de `para_revisar`, D1 y D3 |
 | `test_reportes_paridad_audit_app.py` | Ensayo local de CA-3 y CA-4 contra las fórmulas de Audit App transcritas |
 | `test_reportes_compras.py` | Contrato 1.2.0 (006): `reportes.compras(desde)` con lotes de base y de derivado, empates y salidas antes y después; `existencias_despues` contra `existencias()` reconstruida a la hora de cada lote y contra la regla escrita en Python con movimientos al azar; el lector la ejecuta y no lee tablas; `compras_desde.sql` y su cursor; y `db/verificacion/compras_contra_existencias.sql` |

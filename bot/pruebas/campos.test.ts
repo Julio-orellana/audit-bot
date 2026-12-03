@@ -100,6 +100,24 @@ describe("toda columna del contrato tiene tipo (CONTRATO §2 y §3)", () => {
     expect(malas).toEqual([]);
   });
 
+  test("las columnas que el contrato describe en lista (§2.9, §3.16 y §3.17) también tienen tipo", () => {
+    const tipos = (columnas: string[]) => Object.fromEntries(columnas.map((c) => [c, tipoDeCampo(c)]));
+    // ventas_por_dia.sql
+    expect(tipos(["fecha", "cantidad", "unidades_base", "importe", "total_cantidad", "total_unidades_base", "total_importe"])).toEqual({
+      fecha: "fecha", cantidad: "cantidad", unidades_base: "cantidad", importe: "dinero",
+      total_cantidad: "cantidad", total_unidades_base: "cantidad", total_importe: "dinero",
+    });
+    // compras_desde.sql
+    expect(tipos([
+      "lote_id", "producto_id", "producto_base_id", "producto_base", "cantidad_base", "ocurrido_en", "creado_en",
+      "existencias_despues", "siguiente_desde",
+    ])).toEqual({
+      lote_id: "interno", producto_id: "interno", producto_base_id: "interno", producto_base: "texto",
+      cantidad_base: "cantidad", ocurrido_en: "fecha", creado_en: "fecha",
+      existencias_despues: "cantidad", siguiente_desde: "interno",
+    });
+  });
+
   test("y al revés: ningún campo de dinero o de fecha es de otro tipo SQL", () => {
     const porNombre = new Map<string, Set<string>>();
     for (const { nombre, sql } of COLUMNAS) {

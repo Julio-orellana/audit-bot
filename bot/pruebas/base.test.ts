@@ -145,6 +145,32 @@ describe.skipIf(!CON_BASE)("contra Postgres", () => {
       }
     });
 
+    test.each([
+      ["1.1.0", "la base está en reportes 1.1.0; este código necesita 1.2.0"],
+      ["1.0.9", "la base está en reportes 1.0.9; este código necesita 1.2.0"],
+      ["1.2.0", null],
+      ["1.10.0", null], // más nueva, aunque como texto sea «menor»
+    ])("versión menor %s: rechaza solo la más vieja, y dice cuál es", async (version, mensaje) => {
+      const original = Client.prototype.query;
+      const espia = vi.spyOn(Client.prototype, "query").mockImplementation(async function (this: Client, ...args: unknown[]) {
+        const resultado = await (original as (...a: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>).apply(this, args);
+        if (String(args[0]).includes("§3.1 ")) return { ...resultado, rows: [{ ...resultado.rows[0], version }] };
+        return resultado;
+      } as never);
+      const consola = vi.spyOn(console, "error").mockImplementation(() => {});
+      const otro = await abrirLector(base.HYPERDRIVE.connectionString);
+      try {
+        const error = await otro.consulta("categorias").then(() => null, (e: unknown) => e as ErrorBase);
+        expect(error?.message ?? null).toBe(mensaje);
+        if (mensaje !== null) expect(error!.codigo).toBe("base_version_incompatible");
+        expect(consola.mock.calls.map(([l]) => JSON.parse(String(l)).mensaje)).toEqual(mensaje === null ? [] : [mensaje]);
+      } finally {
+        espia.mockRestore();
+        consola.mockRestore();
+        await otro.cerrar();
+      }
+    });
+
     test.skipIf(!base.PRUEBAS_BASE_ADMIN)("rechaza una conexión que no es reportes_lector", async () => {
       const otro = await abrirLector(base.PRUEBAS_BASE_ADMIN);
       try {

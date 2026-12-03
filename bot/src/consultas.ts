@@ -5,13 +5,15 @@
  * lee archivos en tiempo de ejecución. Cada uno se traduce de `:nombre` a `$n` con las
  * reglas de `db/consultas/CONTRATO.md` §1.1, igual que `reporte/consultas.py`.
  *
- * Toda consulta corre en una transacción READ ONLY. Antes de la primera, cada conexión comprueba que es `reportes_lector` y que la versión mayor del contrato es 1.
+ * Toda consulta corre en una transacción READ ONLY. Antes de la primera, cada conexión comprueba que es `reportes_lector` y que el contrato de la base es de la versión mayor 1
+ * y no es más viejo que `VERSION_NECESARIA`.
  * Los errores salen con un código cerrado; el mensaje de la base nunca sale de aquí.
  */
 import { Client, types as tiposPg, type CustomTypesConfig } from "pg";
 
 import buscar_productos from "../../db/consultas/buscar_productos.sql";
 import categorias from "../../db/consultas/categorias.sql";
+import compras_desde from "../../db/consultas/compras_desde.sql";
 import confirmadas_despues from "../../db/consultas/confirmadas_despues.sql";
 import corte from "../../db/consultas/corte.sql";
 import existencias from "../../db/consultas/existencias.sql";
@@ -28,7 +30,7 @@ import ventas_unidades_base from "../../db/consultas/ventas_unidades_base.sql";
 
 /** El texto de cada .sql, tal como está en el repositorio. */
 export const TEXTOS_SQL = {
-  buscar_productos, categorias, confirmadas_despues, corte, existencias, info, para_revisar,
+  buscar_productos, categorias, compras_desde, confirmadas_despues, corte, existencias, info, para_revisar,
   perdidas, registros_tardios, resumen, resumen_comparado, resumen_por_dia,
   ventas_por_categoria, ventas_por_producto, ventas_unidades_base,
 } as const;
@@ -46,6 +48,8 @@ const NOMBRE_CONSULTA = /^[a-z_][a-z0-9_]*$/;
 
 export const ROL_LECTOR = "reportes_lector";
 export const VERSION_MAYOR = 1;
+/** El contrato más viejo con que funcionan las consultas de arriba: `compras_desde.sql` es de la 1.2.0. */
+export const VERSION_NECESARIA = "1.2.0";
 
 /** Un archivo de `db/consultas/` no cumple el contrato (§1.1). */
 export class ErrorConsulta extends Error {
@@ -61,7 +65,7 @@ export class ErrorParametros extends Error {
 export type CodigoBase =
   | "base_no_disponible"     // no se pudo conectar (o se cayó la conexión)
   | "base_rol_incorrecto"    // la conexión no es reportes_lector
-  | "base_version_incompatible" // reportes.info() no es de la versión mayor 1
+  | "base_version_incompatible" // reportes.info() no es de la versión mayor 1, o es más vieja que VERSION_NECESARIA
   | "base_tiempo_agotado"    // statement_timeout (15 s) o consulta cancelada
   | "base_error";            // cualquier otra falla de la consulta
 
@@ -72,8 +76,8 @@ export class ErrorBase extends Error {
   readonly sqlstate: string | undefined;
 
   // Sin propiedades de parámetro: el banco carga este archivo con Node solo (`banco/cargador.ts`).
-  constructor(codigo: CodigoBase, sqlstate?: string) {
-    super(codigo);
+  constructor(codigo: CodigoBase, sqlstate?: string, mensaje: string = codigo) {
+    super(mensaje);
     this.codigo = codigo;
     this.sqlstate = sqlstate;
   }
@@ -278,8 +282,15 @@ export async function abrirLector(cadena: string, opciones: OpcionesLector = {})
     if (quien.rows[0]?.usuario !== ROL_LECTOR) throw new ErrorBase("base_rol_incorrecto");
     const consulta = cargar("info");
     const info = await cliente.query(consulta.sql, argumentos(consulta, {}));
-    const mayor = Number(String(info.rows[0]?.version ?? "").split(".", 1)[0]);
-    if (mayor !== VERSION_MAYOR) throw new ErrorBase("base_version_incompatible");
+    const version = String(info.rows[0]?.version ?? "");
+    const [mayor, menor = NaN] = version.split(".").map(Number);
+    if (mayor !== VERSION_MAYOR || Number.isNaN(menor)) throw new ErrorBase("base_version_incompatible");
+    // Una base más nueva que el código sí sirve (CONTRATO §5); una más vieja, no.
+    if (menor < Number(VERSION_NECESARIA.split(".")[1])) {
+      const mensaje = `la base está en reportes ${version}; este código necesita ${VERSION_NECESARIA}`;
+      console.error(JSON.stringify({ evento: "base_version_vieja", mensaje }));
+      throw new ErrorBase("base_version_incompatible", undefined, mensaje);
+    }
     verificada = true;
   }
 

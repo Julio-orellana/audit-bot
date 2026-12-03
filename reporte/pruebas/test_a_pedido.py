@@ -39,6 +39,8 @@ AVISOS = [("sendMessage", ADMIN, aviso_pedido.PARA_JULIO),
           ("sendMessage", DUENOS[0], "No pude generar el PDF. Ya le avisé a Julio.")]
 COMPLETOS = "aviso_julio=enviado\naviso_chat=enviado\navisos=completos\n"  # lo que se le anota al flujo
 NO, RARO = (403, {"ok": False}), (200, {"ok": False})
+FUERA_DE_TIEMPO = ("sendMessage", ADMIN, "Un PDF a pedido no se generó: el pedido llegó vencido o con la hora "
+                   "adelantada. El detalle está en el registro del flujo PDF a pedido, en GitHub.")
 HACE_UN_MINUTO = firma.escribir_emitido(JUEVES - timedelta(minutes=1))  # la hora del pedido: el flujo corre a JUEVES
 
 
@@ -165,11 +167,43 @@ def test_ca4_termina_sin_leer_ni_enviar_nada(corrida, chat, entorno, causa):
     (-timedelta(minutes=4), "Pedido con la hora adelantada"),
 ], ids=["16 minutos después", "30 días después", "con la hora adelantada"])
 def test_a4a_01_el_mismo_pedido_no_sirve_mas_tarde(corrida, despues, causa):
-    """Las mismas entradas y la misma firma: a su hora llega el PDF; después, nada."""
+    """Las mismas entradas y la misma firma: a su hora llega el PDF; después, solo se entera Julio."""
     afirmar(corrida(emitido=HACE_UN_MINUTO) == 0 and len(corrida.enviados) == 1, "a su hora, llega")
     afirmar(corrida(emitido=HACE_UN_MINUTO, ahora=JUEVES + despues) == 0, "termina con código 0")
-    afirmar(len(corrida.enviados) == 1 and corrida.abierta == 1, "ni otro envío ni otra lectura de la base")
-    afirmar_igual(corrida.salida.getvalue().splitlines()[-1], f"[reporte] {causa}. No se envió nada.", "el registro")
+    afirmar(corrida.abierta == 1, "ni otra lectura de la base")
+    afirmar_igual(corrida.enviados[1:], [FUERA_DE_TIEMPO], "ningún otro documento: solo el aviso a Julio, no al chat")
+    afirmar_igual(corrida.salida.getvalue().splitlines()[-2:],
+                  [f"[reporte] {causa}. No se leyó la base ni se le escribió al chat.",
+                   "[reporte] Aviso a Julio: enviado."], "el registro")
+
+
+def test_el_aviso_de_pedido_vencido_es_un_texto_fijo_sin_datos_del_pedido(corrida):
+    vencido = firma.escribir_emitido(JUEVES - timedelta(hours=2))
+    corrida(emitido=vencido, productos="987654", desde="2026-03-04", hasta="2026-03-05")
+    corrida(emitido=vencido, productos="", categorias="321")
+    afirmar_igual(corrida.enviados, [FUERA_DE_TIEMPO] * 2, "el mismo texto, sea cual sea el pedido")
+    for dato in ("987654", "321", "2026", DUENOS[0], vencido):
+        afirmar(dato not in aviso_pedido.FUERA_DE_TIEMPO and dato not in corrida.salida.getvalue(), "sin datos")
+    afirmar(not corrida.abierta and not corrida.resultado.exists(), "sin leer la base ni dejarle nada al respaldo")
+
+
+@pytest.mark.parametrize("respuestas", [(NO, NO), (RARO,) * 8], ids=["Telegram lo rechaza", "200 sin ok: true"])
+def test_si_el_aviso_de_pedido_vencido_no_sale_no_se_da_por_hecho(tmp_path, respuestas):
+    corrida = Corrida(tmp_path, telegram=Simulado(*respuestas))
+    afirmar(corrida(emitido=firma.escribir_emitido(JUEVES - timedelta(hours=2))) == 0, "termina con código 0")
+    afirmar(all(c == ADMIN for _m, c, _t in corrida.enviados) and len(corrida.enviados) >= 2,
+            "se reintenta, siempre solo a Julio")
+    afirmar_igual(corrida.salida.getvalue().splitlines()[-1], "[reporte] Aviso a Julio: no se pudo confirmar.",
+                  "el registro lo dice")
+
+
+@pytest.mark.parametrize(("entorno", "entradas"), [
+    ({"ENTRADA_FIRMA": "x" * 43}, {}), ({}, {"emitido": "2026-11-19T06:00:00+00:00"}),
+], ids=["vencido y con la firma mal", "hora con otro formato"])
+def test_solo_un_pedido_bien_firmado_y_con_hora_valida_avisa(corrida, entorno, entradas):
+    entradas = {"emitido": firma.escribir_emitido(JUEVES - timedelta(hours=2)), **entradas}
+    afirmar(corrida(entorno=entorno, **entradas) == 0, "termina con código 0")
+    afirmar(not corrida.telegram.llamadas and not corrida.abierta, "ni Telegram ni la base")
 
 
 # ------------------------------------------------------------------ entradas (aunque vengan firmadas)

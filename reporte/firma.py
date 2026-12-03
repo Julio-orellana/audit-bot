@@ -47,6 +47,10 @@ class PedidoAjeno(RuntimeError):
     """No lo firmó el bot, o va a un chat que no está autorizado: no se envía nada (CA-4)."""
 
 
+class PedidoFueraDeTiempo(PedidoAjeno):
+    """Bien firmado, pero vencido o con la hora adelantada: no se atiende y se le avisa a Julio."""
+
+
 def _bytes(texto: str) -> bytes:
     # `surrogatepass`: en Linux, un byte que no es UTF-8 llega del entorno como
     # sustituto. Tiene que dar una firma distinta, no una excepción.
@@ -117,9 +121,9 @@ def chat_del_pedido(entorno: Mapping[str, str], chats: Iterable[str], ahora: dat
     if emitido is None:
         raise PedidoAjeno("hora del pedido inválida")
     if ahora - emitido > MAX_ANTIGUEDAD + gracia:
-        raise PedidoAjeno("pedido vencido")
+        raise PedidoFueraDeTiempo("pedido vencido")
     if emitido - ahora > MAX_ADELANTO:
-        raise PedidoAjeno("pedido con la hora adelantada")
+        raise PedidoFueraDeTiempo("pedido con la hora adelantada")
     recibida = _bytes(entradas["destino_ref"])
     encontrado = None
     for chat in chats:  # sin salir antes: tarda igual esté donde esté

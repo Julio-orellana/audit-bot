@@ -51,6 +51,11 @@ GRANDE = Textos("Un PDF a pedido salió demasiado grande para Telegram y no se e
                 "El detalle está en el registro del flujo PDF a pedido, en GitHub.",
                 f"{_GRANDE} Ya le avisé a Julio.", _GRANDE)
 
+# El pedido llegó vencido o con la hora adelantada (decisión de la auditoría A4a-01): solo a
+# Julio, desde `a_pedido.py`. Sin nada del pedido: ni quién, ni qué, ni cuándo.
+FUERA_DE_TIEMPO = ("Un PDF a pedido no se generó: el pedido llegó vencido o con la hora adelantada. "
+                   "El detalle está en el registro del flujo PDF a pedido, en GitHub.")
+
 # El respaldo corre al final del flujo, que ya aceptó el pedido cuando era
 # reciente: se le suma lo que puede durar el flujo (su `timeout-minutes`).
 GRACIA = timedelta(minutes=12)
@@ -99,6 +104,17 @@ def chats_autorizados(entorno: Mapping[str, str]) -> tuple[str, list[str]]:
     return admin, [c for c in dict.fromkeys([*chats, admin]) if c]
 
 
+def intentar(enviar: Callable[[str, str], object], destino: str, texto: str) -> bool:
+    """Un mensaje con un reintento. `True` solo si Telegram lo confirmó. Nunca lanza una excepción."""
+    for _intento in range(INTENTOS):
+        try:
+            if enviar(destino, texto) is True:
+                return True
+        except Exception:  # noqa: BLE001, S112 — el texto del error puede llevar la URL y, en ella, el token
+            continue
+    return False
+
+
 def avisar(enviar: Callable[[str, str], object], admin: str, chat: str | None, *,
            antes: Mapping[str, str] | None = None, textos: Textos = FALLA) -> Avisos:
     """Primero a Julio y después al chat, cada uno con un reintento. Nunca lanza una excepción.
@@ -107,20 +123,10 @@ def avisar(enviar: Callable[[str, str], object], admin: str, chat: str | None, *
     que ya consta de un intento anterior (`aviso_julio`, `aviso_chat`): eso no se repite.
     """
     antes = antes or {}
-
-    def intentar(destino: str, texto: str) -> bool:
-        for _intento in range(INTENTOS):
-            try:
-                if enviar(destino, texto) is True:
-                    return True
-            except Exception:  # noqa: BLE001, S112 — el texto del error puede llevar la URL y, en ella, el token
-                continue
-        return False
-
-    julio = antes.get("aviso_julio") == ENVIADO or (bool(admin) and intentar(admin, textos.julio))
+    julio = antes.get("aviso_julio") == ENVIADO or (bool(admin) and intentar(enviar, admin, textos.julio))
     if chat is None:
         estado_chat = SIN_CHAT
-    elif antes.get("aviso_chat") == ENVIADO or intentar(chat, textos.chat if julio else textos.chat_sin_julio):
+    elif antes.get("aviso_chat") == ENVIADO or intentar(enviar, chat, textos.chat if julio else textos.chat_sin_julio):
         estado_chat = ENVIADO
     else:
         estado_chat = PENDIENTE

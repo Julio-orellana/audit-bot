@@ -10,7 +10,9 @@ este paso, después de que el primer paso del flujo comprobó su forma:
 
 1. Se comprueba la firma, que el pedido sea reciente (`emitido`) y se busca el
    chat. Si algo no coincide, termina con código 0, sin leer la base ni
-   escribirle a nadie (CA-4).
+   escribirle a nadie (CA-4). La única excepción: a un pedido bien firmado
+   que llega vencido o con la hora adelantada le sigue un aviso a Julio, con
+   un texto fijo y sin nada del pedido; al chat no se le escribe.
 2. Se validan las entradas: ids numéricos, fechas ISO y hasta 92 días.
 3. Si el período tiene un día futuro (en la hora de Guatemala) o empieza antes
    del primer día con datos, no hay PDF: el chat recibe un texto fijo que lo
@@ -241,6 +243,13 @@ def main(
     try:
         try:
             chat = firma.chat_del_pedido(entorno, chats, ahora)
+        except firma.PedidoFueraDeTiempo as error:
+            registro(f"{str(error).capitalize()}. No se leyó la base ni se le escribió al chat.")
+            julio = bool(token and admin) and aviso_pedido.intentar(
+                lambda destino, texto: Telegram(token, cliente=cliente_http, esperar=esperar)
+                .enviar_mensaje(destino, texto).ok, admin, aviso_pedido.FUERA_DE_TIEMPO)
+            registro(f"Aviso a Julio: {'enviado' if julio else 'no se pudo confirmar'}.")
+            return SALIO_BIEN
         except firma.PedidoAjeno as error:
             registro(f"{str(error).capitalize()}. No se envió nada.")
             return SALIO_BIEN

@@ -64,10 +64,10 @@ Informe: `auditoria-a1.md`. Decisiones de Julio del 29/11/2026. Entre paréntesi
 
 ### En Neon (lo hace Claude en el chat; Julio repite la comparación)
 
-- [ ] T21. Rama de prueba: huella → `db/migraciones/1.1.0.sql` → huella → `db/rol-solo-lectura.sql` (`plan.md` §7.1, pasos 1 a 6 y 8).
-- [ ] T22. Julio: comparación con Audit App sobre la rama, 0 diferencias (CA-3, CA-4; §7.1, paso 7).
-- [ ] T23. Producción: lo mismo, con el OK de Julio (§7.1, paso 9). **Antes de fusionar el PR.**
-- [ ] T24. Fusionar el PR, publicar el bot y borrar la rama de prueba (§7.1, pasos 10 y 11).
+- [x] T21. Rama de prueba: huella → `db/migraciones/1.1.0.sql` → huella → `db/rol-solo-lectura.sql` (`plan.md` §7.1, pasos 1 a 6 y 8). **Hecho: 1.1.0 en producción el 1/12/2026.**
+- [x] T22. Julio: comparación con Audit App sobre la rama, 0 diferencias (CA-3, CA-4; §7.1, paso 7). **Hecho: 1.1.0 en producción el 1/12/2026.**
+- [x] T23. Producción: lo mismo, con el OK de Julio (§7.1, paso 9). **Antes de fusionar el PR.** **Hecho: 1.1.0 en producción el 1/12/2026.**
+- [ ] T24. Fusionar el PR, publicar el bot y borrar la rama de prueba (§7.1, pasos 10 y 11). **Abierta solo por el borrado de la rama de prueba, que hace Claude en el chat (1.1.0 en producción el 1/12/2026).**
 - [ ] T25. Julio decide sobre `db/endurecer-public.sql` (parte A, parte B o ninguna).
 
 ## Reportes 1.2.0 (3/12/2026) · función `compras` para el aviso de inventario bajo (006)
@@ -99,10 +99,10 @@ Sesión J1. Lo pide el plan de 006 §1. Orden de aplicación en `plan.md` §7.2.
 
 ### En Neon (lo hace Claude en el chat; Julio repite la comparación)
 
-- [ ] T32. Rama de prueba: huella → `db/migraciones/1.2.0.sql` → huella → comprobaciones → `db/rol-solo-lectura.sql` (`plan.md` §7.2, pasos 1 a 6 y 8).
-- [ ] T33. Julio: comparación con Audit App sobre la rama, 0 diferencias (§7.2, paso 7).
-- [ ] T34. Producción: lo mismo, con el OK de Julio (§7.2, paso 9).
-- [ ] T35. Fusionar el PR y borrar la rama de prueba (§7.2, pasos 10 y 11).
+- [x] T32. Rama de prueba: huella → `db/migraciones/1.2.0.sql` → huella → comprobaciones → `db/rol-solo-lectura.sql` (`plan.md` §7.2, pasos 1 a 6 y 8). **Hecho: 1.2.0 en producción el 3/12/2026.**
+- [x] T33. Julio: comparación con Audit App sobre la rama, 0 diferencias (§7.2, paso 7). **Hecho: 1.2.0 en producción el 3/12/2026.**
+- [x] T34. Producción: lo mismo, con el OK de Julio (§7.2, paso 9). **Hecho: 1.2.0 en producción el 3/12/2026.**
+- [ ] T35. Fusionar el PR y borrar la rama de prueba (§7.2, pasos 10 y 11). **Abierta solo por el borrado de la rama de prueba, que hace Claude en el chat (1.2.0 en producción el 3/12/2026).**
 
 ## Reportes 1.3.0 (3/12/2026) · A10, A11, A14, A15 y A18 de la auditoría A1
 
@@ -135,6 +135,7 @@ Sesión de `cc/001-sql-130`. Decisiones de Julio del 3/12/2026 sobre cada hallaz
 
 ### En Neon (lo hace Claude en el chat; Julio repite la comparación)
 
+- [x] **1.3.0 en producción, 3/12/2026, 12:31 de Guatemala** (aplicada por Claude en el chat): huella idéntica, el lector ejecuta 10 de 10 y los resultados son iguales a los de la 1.2.0.
 - [ ] T44. Rama de prueba: huella → `db/migraciones/1.3.0.sql` → huella → comprobaciones M1 a M4 → `db/rol-solo-lectura.sql` (`plan.md` §7.3, pasos 1 a 6 y 8).
 - [ ] T45. Julio: comparación con Audit App sobre la rama, 0 diferencias (§7.3, paso 7).
 - [ ] T46. Producción: lo mismo, con el OK de Julio (§7.3, paso 9). **Antes de fusionar el PR:** el PDF diario de este PR no funciona con la 1.2.0.

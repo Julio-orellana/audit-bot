@@ -16,8 +16,12 @@
  *
  * Los comandos y los mensajes que no son texto reciben un texto fijo, sin modelo.
  * Todo lo de una pregunta está en pregunta.ts.
+ *
+ * Cron Trigger (002, solo en [env.produccion]): `scheduled` pide a GitHub el reporte diario
+ * en PDF (despachar.ts).
  */
 import { guardarAclaracion, type Opcion } from "./aclaracion";
+import { despacharReporte } from "./despachar";
 import type { Env } from "./env";
 import { LIMITES } from "./modelo";
 import { responderPregunta, type OpcionesPregunta } from "./pregunta";
@@ -269,5 +273,10 @@ export default {
 
     ctx.waitUntil(procesar(env, cuerpo.update_id, mensaje));
     return vacia(200);
+  },
+
+  /** 6:47 a. m. en Guatemala: pide a GitHub el reporte diario (despachar.ts). Nunca lanza. */
+  async scheduled(_controlador, env, ctx): Promise<void> {
+    ctx.waitUntil(despacharReporte(env));
   },
 } satisfies ExportedHandler<Env>;

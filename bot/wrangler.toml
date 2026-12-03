@@ -9,6 +9,7 @@
 # Secretos (wrangler secret put [--env produccion], nunca aquí ni en .dev.vars del repositorio):
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_CHAT_IDS, TELEGRAM_CHAT_ID_ADMIN,
 #   OPENAI_API_KEY o ANTHROPIC_API_KEY (según MODELO_PROVEEDOR), INTERNO_SECRETO (004).
+#   Solo en produccion: GITHUB_DISPATCH_TOKEN (002, el Cron Trigger del reporte diario).
 name = "aylupita-reportes-bot"
 main = "src/index.ts"
 compatibility_date = "2026-11-20"
@@ -62,6 +63,12 @@ PRECIO_ENTRADA_USD_MTOK = "0.10"
 PRECIO_SALIDA_USD_MTOK = "0.50"
 LIMITE_MENSAJES_DIA = "40"
 LIMITE_MENSAJES_MINUTO = "6"
+
+# Reporte diario en PDF (002): a las 6:47 a. m. de Guatemala (12:47 UTC) el Worker lanza
+# `reporte-diario.yml` con workflow_dispatch (src/despachar.ts). Solo en producción: el
+# entorno de desarrollo no tiene Cron Triggers, para no pedir el reporte dos veces.
+[env.produccion.triggers]
+crons = ["47 12 * * *"]
 
 # ------------------------------------------------------------------ build (los dos entornos)
 

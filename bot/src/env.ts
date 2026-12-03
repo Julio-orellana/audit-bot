@@ -3,7 +3,8 @@
  *
  * Secretos (`wrangler secret put`, nunca en el repositorio): TELEGRAM_BOT_TOKEN,
  * TELEGRAM_WEBHOOK_SECRET, TELEGRAM_CHAT_IDS, TELEGRAM_CHAT_ID_ADMIN,
- * OPENAI_API_KEY, ANTHROPIC_API_KEY e INTERNO_SECRETO.
+ * OPENAI_API_KEY, ANTHROPIC_API_KEY, INTERNO_SECRETO y, solo en producción,
+ * GITHUB_DISPATCH_TOKEN.
  * Variables (`[vars]` de wrangler.toml): el resto de los textos.
  */
 export interface Env {
@@ -37,4 +38,10 @@ export interface Env {
 
   /** Encabezado X-Interno-Secreto de /interno/proponer (004, Sprint 2). */
   INTERNO_SECRETO: string;
+
+  /**
+   * Token fine-grained de GitHub, solo de este repositorio y con permiso Actions: write, para
+   * que el Cron Trigger lance `reporte-diario.yml` (002, despachar.ts). Solo en producción.
+   */
+  GITHUB_DISPATCH_TOKEN?: string;
 }

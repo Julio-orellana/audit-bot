@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from reporte import catalogo
+from reporte import catalogo, idempotencia
 from reporte.pruebas.ayudas_texto import afirmar, afirmar_igual
 
 RAIZ = Path(__file__).resolve().parents[2]
@@ -71,7 +71,7 @@ def test_permisos_minimos(flujo):
 
 def test_tiempo_maximo_y_concurrencia(flujo):
     trabajo = flujo["jobs"]["reporte"]
-    afirmar(0 < trabajo["timeout-minutes"] <= 10, "timeout-minutes de 10 como máximo")
+    afirmar(0 < trabajo["timeout-minutes"] <= 15, "timeout-minutes de 15 como máximo (hasta 3 días atrasados)")
     afirmar_igual(flujo["concurrency"], {"group": "reporte-diario", "cancel-in-progress": False},
                   "una ejecución a la vez, sin cancelar la que corre")
 
@@ -101,43 +101,44 @@ def test_las_entradas_no_se_interpolan_en_el_shell(pasos):
         afirmar(not re.search(r"\$\{\{", str(paso.get("run", ""))), "ningún `${{ }}` dentro de `run`")
 
 
-TIPOS = ("diario", "semanal", "mensual")
-SUBIDAS = {t: f"Guardar la marca del {t}" for t in TIPOS}
+SUBIDAS = {n: f"Guardar la marca {n}" for n in range(1, idempotencia.MARCAS + 1)}
 
 
-def test_envia_solo_si_hace_falta_y_solo_los_tipos_que_faltan(pasos):
+def test_envia_solo_si_hace_falta_y_solo_lo_que_falta(pasos):
     generar = _paso(pasos, "Generar y enviar")
     afirmar_igual(generar.get("if"), "steps.preparar.outputs.enviar == 'true'",
                   "solo si falta algún reporte o se pidió forzar")
-    afirmar_igual(generar["env"]["TIPO"], "${{ steps.preparar.outputs.tipos }}",
-                  "genera solo los tipos que dice idempotencia.py")
+    afirmar_igual(generar["env"]["ENVIOS"], "${{ steps.preparar.outputs.envios }}",
+                  "envía los días y tipos que dice idempotencia.py")
+    afirmar_igual(generar["run"].strip(), "python -m reporte.pendientes", "día por día, del más viejo al más nuevo")
     afirmar(_paso(pasos, "Ver si ya se envió")["env"]["GITHUB_TOKEN"] == "${{ github.token }}",
             "el token de Actions, no un secreto propio")
 
 
-def test_una_marca_por_tipo_aunque_otro_haya_fallado(pasos):
+def test_una_marca_por_reporte_aunque_otro_haya_fallado(pasos):
     """CA-7 y R4: si el diario salió y el semanal falló, la marca del diario se guarda igual."""
-    for tipo, nombre in SUBIDAS.items():
+    for n, nombre in SUBIDAS.items():
         condicion = _paso(pasos, nombre).get("if", "")
-        afirmar("!cancelled()" in condicion, f"{tipo}: se guarda aunque falle otro tipo")
-        afirmar(f"steps.preparar.outputs.artefacto_{tipo} != ''" in condicion, f"{tipo}: solo si tocaba")
-        afirmar(f"hashFiles(steps.preparar.outputs.marca_{tipo})" in condicion,
-                f"{tipo}: solo si generar.py dejó la marca (es decir, si se envió)")
+        afirmar("!cancelled()" in condicion, f"{n}: se guarda aunque falle otro reporte")
+        afirmar(f"steps.preparar.outputs.artefacto_{n} != ''" in condicion, f"{n}: solo si tocaba")
+        afirmar(f"hashFiles(steps.preparar.outputs.marca_{n})" in condicion,
+                f"{n}: solo si generar.py dejó la marca (es decir, si se envió)")
 
 
 def test_el_artefacto_es_solo_la_marca(pasos):
     """R7 y CA-12: cada artefacto es un solo .txt, nunca el PDF."""
-    for tipo, nombre in SUBIDAS.items():
+    for n, nombre in SUBIDAS.items():
         subir = _paso(pasos, nombre)
         afirmar(subir["uses"].startswith("actions/upload-artifact@"), "upload-artifact")
         afirmar_igual(subir["with"], {
-            "name": f"${{{{ steps.preparar.outputs.artefacto_{tipo} }}}}",
-            "path": f"${{{{ steps.preparar.outputs.marca_{tipo} }}}}",
+            "name": f"${{{{ steps.preparar.outputs.artefacto_{n} }}}}",
+            "path": f"${{{{ steps.preparar.outputs.marca_{n} }}}}",
             "if-no-files-found": "error",
             "retention-days": 7,
-        }, f"{tipo}: un solo archivo, 7 días")
+        }, f"{n}: un solo archivo, 7 días")
     usos = [p.get("uses", "") for p in pasos]
-    afirmar(sum(u.startswith("actions/upload-artifact@") for u in usos) == 3, "un artefacto por tipo")
+    afirmar(sum(u.startswith("actions/upload-artifact@") for u in usos) == idempotencia.MARCAS,
+            "un paso por cada marca que puede dejar idempotencia.py")
 
 
 def test_acciones_fijadas_a_una_version(pasos):
@@ -163,7 +164,8 @@ DEL_CATALOGO = [RECUPERAR, REVISAR, GUARDAR]
 def test_el_catalogo_va_despues_del_reporte_y_de_sus_marcas(pasos):
     nombres = [p.get("name") for p in pasos]
     afirmar_igual(nombres[-3:], DEL_CATALOGO, "los tres últimos pasos, en orden")
-    afirmar(nombres.index("Generar y enviar") < nombres.index(SUBIDAS["mensual"]) < nombres.index(RECUPERAR),
+    ultima_marca = SUBIDAS[idempotencia.MARCAS]
+    afirmar(nombres.index("Generar y enviar") < nombres.index(ultima_marca) < nombres.index(RECUPERAR),
             "después de enviar y de guardar las marcas")
 
 
@@ -216,3 +218,30 @@ def test_el_flujo_no_hace_commits(flujo, pasos):
     afirmar("write" not in flujo["permissions"].values(), "sin permisos de escritura")
     checkout = next(p for p in pasos if p.get("uses", "").startswith("actions/checkout@"))
     afirmar(checkout["with"]["persist-credentials"] is False, "sin credenciales de git en el runner")
+
+
+# ------------------------------------------------------------------ 002: disparo puntual desde el Worker
+
+WRANGLER = RAIZ / "bot" / "wrangler.toml"
+DESPACHAR = RAIZ / "bot" / "src" / "despachar.ts"
+
+
+def test_el_cron_del_worker_solo_esta_en_produccion_y_a_la_hora_del_flujo(flujo):
+    import tomllib
+
+    config = tomllib.loads(WRANGLER.read_text(encoding="utf-8"))
+    afirmar("triggers" not in config, "desarrollo no tiene Cron Triggers (no pide el reporte dos veces)")
+    crons = config["env"]["produccion"]["triggers"]["crons"]
+    afirmar_igual(crons, ["47 12 * * *"], "6:47 a. m. en Guatemala, en producción")
+    afirmar(crons[0] in [h["cron"] for h in flujo["on"]["schedule"]], "la misma hora que el primer horario de GitHub")
+
+
+def test_el_worker_pide_este_flujo_con_entradas_que_existen(flujo):
+    codigo = DESPACHAR.read_text(encoding="utf-8")
+    afirmar(f"/actions/workflows/{FLUJO.name}/dispatches" in codigo, "el nombre del archivo del flujo")
+    afirmar('{ ref: "main", inputs: { tipo: "auto", destino: "duenos" } }' in codigo, "main, auto y duenos")
+    entradas = flujo["on"]["workflow_dispatch"]["inputs"]
+    afirmar("auto" in entradas["tipo"]["options"] and "duenos" in entradas["destino"]["options"],
+            "valores que el flujo acepta")
+    afirmar(not entradas["fecha"]["required"] and entradas["fecha"]["default"] == "",
+            "sin fecha: el flujo revisa de ayer − 2 a ayer")

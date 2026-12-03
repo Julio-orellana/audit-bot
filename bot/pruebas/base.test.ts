@@ -62,23 +62,40 @@ describe.skipIf(!CON_BASE)("contra Postgres", () => {
       expect(filas.map((f) => f.producto_id).sort()).toEqual([1, 3]);
     });
 
-    test("cada consulta va en su transacción READ ONLY; la verificación, una vez por conexión", async () => {
+    test("las consultas van en transacciones READ ONLY; las que esperan a la vez comparten una", async () => {
       const espia = vi.spyOn(Client.prototype, "query");
       const otro = await abrirLector(base.HYPERDRIVE.connectionString);
       try {
-        await otro.consulta("info");
         await Promise.all([otro.consulta("corte"), otro.consulta("categorias")]);
+        await otro.consulta("info");
+        await otro.cerrar();
         const sql = espia.mock.calls.map(([texto]) => String(texto).trim().split(/\s+/).slice(0, 4).join(" "));
-        const bloque = (inicio: string) => ["BEGIN TRANSACTION READ ONLY", inicio, "COMMIT"];
         expect(sql).toEqual([
-          // verificación: rol y versión mayor
-          ...bloque("SELECT current_user::text AS usuario"),
-          ...bloque("-- CONTRATO.md §3.1 ·"),
-          // info, corte y categorías, cada una en su transacción aunque se pidan a la vez
-          ...bloque("-- CONTRATO.md §3.1 ·"),
-          ...bloque("-- CONTRATO.md §3.2 ·"),
-          ...bloque("-- CONTRATO.md §3.14 ·"),
+          "BEGIN TRANSACTION READ ONLY",
+          // verificación: rol y versión mayor, una vez por conexión y antes que cualquier dato
+          "SELECT current_user::text AS usuario", "-- CONTRATO.md §3.1 ·",
+          // corte y categorías
+          "-- CONTRATO.md §3.2 ·", "-- CONTRATO.md §3.14 ·",
+          "COMMIT",
+          "BEGIN TRANSACTION READ ONLY", "-- CONTRATO.md §3.1 ·", "COMMIT",
         ]);
+      } finally {
+        espia.mockRestore();
+        await otro.cerrar();
+      }
+    });
+
+    test("una consulta que falla no arrastra a las que esperaban con ella", async () => {
+      const original = Client.prototype.query;
+      const espia = vi.spyOn(Client.prototype, "query").mockImplementation(async function (this: Client, ...args: unknown[]) {
+        const texto = String(args[0]).includes("§3.2 ") ? "SELECT 1/0" : args[0];
+        return (original as (...a: unknown[]) => Promise<unknown>).call(this, texto, ...args.slice(1));
+      } as never);
+      const otro = await abrirLector(base.HYPERDRIVE.connectionString);
+      try {
+        const [corte, categorias, info] = await Promise.allSettled([otro.consulta("corte"), otro.consulta("categorias"), otro.consulta("info")]);
+        expect(corte).toEqual({ status: "rejected", reason: new ErrorBase("base_error", "22012") });
+        expect([categorias.status, info.status]).toEqual(["fulfilled", "fulfilled"]);
       } finally {
         espia.mockRestore();
         await otro.cerrar();

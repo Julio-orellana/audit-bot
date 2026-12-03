@@ -45,6 +45,9 @@ LIMITE_MENSAJES_MINUTO = "20"
 # El Worker se llama aylupita-reportes-bot-produccion y tiene su propio KV y su propio
 # Hyperdrive: el estado de las pruebas (topes, gasto, última consulta) no se mezcla con el real.
 [env.produccion]
+# Solo la dirección de producción: sin vistas previas públicas por versión.
+workers_dev = true
+preview_urls = false
 
 [[env.produccion.kv_namespaces]]
 binding = "ESTADO"

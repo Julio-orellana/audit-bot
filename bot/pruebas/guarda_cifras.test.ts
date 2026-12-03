@@ -8,6 +8,7 @@ import { resolverPeriodo, type Periodo } from "../src/fechas";
 import { camposSinTipo, cifrasConRespaldo, extraerCifras, numeroCanonico, numerosEnPalabras, revisarCifras } from "../src/guarda_cifras";
 import { armarPlantilla } from "../src/plantilla";
 import { PALABRAS_PROHIBIDAS } from "../src/textos";
+import { TUTEO } from "./utiles";
 
 // Resultados con la forma real de las herramientas (los valores del día D de 001 §6).
 const PERIODO = { desde: "2026-11-18", hasta: "2026-11-18", etiqueta: "miércoles 18 de noviembre de 2026" };
@@ -358,10 +359,10 @@ describe("las cifras se comparan por valor, no por cómo están escritas", () =>
   });
 
   test("la hora del reporte es la única cifra fija, y solo con esa frase", () => {
-    for (const frase of ["El PDF llega cada mañana a las 7:00.", "llega a las 7 a. m.", "Llega a las 7 de la mañana", "a las 7."]) {
+    for (const frase of ["El PDF llega cada mañana a las 6:47.", "llega a las 6:47 a. m.", "Llega a las 6:47 de la mañana"]) {
       expect(revisar(frase, []).ok, frase).toBe(true);
     }
-    for (const frase of ["Se vendieron 7 cervezas.", "llega a las 7:30", "llega a las 8:00", "a las 70", "Q7"]) {
+    for (const frase of ["Se vendieron 6 cervezas.", "Se vendieron 47.", "llega a las 7:00", "llega a las 6:48", "a las 6", "Q6.47"]) {
       expect(revisar(frase, []).ok, frase).toBe(false);
     }
   });
@@ -511,54 +512,83 @@ describe("plantilla de respaldo", () => {
     expect(texto.replace("merma: se cayó", "")).not.toMatch(PALABRAS_PROHIBIDAS);
   });
 
-  test("resumen: los términos acordados, el período y hasta qué hora hay datos", () => {
-    expect(armarPlantilla([{ nombre: "resumen", resultado: RESUMEN }], HOY)).toBe([
-      "Resumen, miércoles 18 de noviembre de 2026:",
-      "Vendió: Q575 (17 productos)",
-      "Le costó ese producto: Q309",
-      "Se perdió: Q120",
-      "Ganancia: Q146. No incluye sueldos, alquiler, luz ni otros gastos.",
-      "Período anterior (miércoles 11 de noviembre de 2026): vendió Q500; ganancia Q219.50.",
-      "Diferencia en lo vendido: +Q75 (+15%).",
-      "",
-      "Datos hasta las 11:48 p. m. del miércoles 18 de noviembre.",
-    ].join("\n"));
+  const con = (nombre: string, resultado: Record<string, unknown>, hoy = HOY, detalle = {}) => armarPlantilla([{ nombre, resultado }], hoy, detalle)!;
+  /** Las ventas de un producto, con las formas en que se vendió: [nombre, unidades, cantidad]. */
+  const deProducto = (base: string, formas: [string, number, number?][], extra = {}) => ({
+    ...VENTAS, periodo_resuelto: PERIODO,
+    productos_base: [{
+      producto_base_id: 41, producto_base: base, base_unidades: formas.reduce((t, [, u]) => t + u, 0), base_importe: "2010.00",
+      presentaciones: formas.map(([producto, unidades_base, cantidad = unidades_base], i) => (
+        { producto_id: 41 + i, producto, es_derivado: i > 0, factor: 1, cantidad, unidades_base, importe: "10.00" })),
+    }],
+    ...extra,
   });
 
-  test("ventas de un producto: unidades con el desglose por presentación", () => {
-    expect(armarPlantilla([{ nombre: "ventas", resultado: VENTAS }], "2026-11-23")).toBe([
-      "Ventas, del lunes 16 al domingo 22 de noviembre de 2026:",
-      "- Gallo: 1,234 unidades, Q30,850.50",
-      "   · Gallo: 1,010, Q25,250.50",
-      "   · Cubetazo gallo: 28 (×8 = 224 unidades), Q5,600",
-      "",
-      "Datos hasta las 11:48 p. m. del miércoles 18 de noviembre.",
-    ].join("\n"));
+  test("los tres ejemplos de Julio, letra por letra (2/12)", () => {
+    // Sin las líneas en cero, y sin desglose si solo queda una.
+    expect(con("ventas", deProducto("Gallo", [["Gallo", 115], ["Michelada Gallo", 0], ["cubetazo Gallo", 0], ["picosita Gallo", 0]])))
+      .toBe("Ayer se vendieron 115 Gallo.");
+    expect(con("ventas", deProducto("Gallo", [["Gallo", 115], ["Michelada Gallo", 5], ["cubetazo Gallo", 0]])))
+      .toBe("Ayer se vendieron 120 Gallo:\n• 115 normales\n• 5 en michelada");
+    const r = { ...RESUMEN, vendio: { actual: "2010.00" }, costo: { actual: "1140.31" }, perdida: { actual: "0.00" }, ganancia: { actual: "869.69" } };
+    expect(con("resumen", r)).toBe("Ayer vendió Q2,010 y ganó Q869.69 (antes de gastos fijos).\nCosto: Q1,140.31 | Pérdidas: Q0");
+    expect(con("existencias", { ...EXISTENCIAS, productos: [{ ...EXISTENCIAS.productos[0], existencias: 48 }] })).toBe("Quedan 48 Gallo.");
   });
 
-  test("existencias: lo del sistema, el último conteo aparte, y las presentaciones sin existencias propias", () => {
-    expect(armarPlantilla([{ nombre: "existencias", resultado: EXISTENCIAS }], HOY)).toBe([
-      "Existencias según el sistema:",
-      "- Gallo: 70 (último conteo: 68, el martes 17 de noviembre)",
-      "- Cubetazo gallo: usa las de Gallo; alcanza para 8",
-      "",
-      "Datos hasta las 11:48 p. m. del miércoles 18 de noviembre.",
+  test("ventas: nada, una, en otra forma, con dinero y sin pasar de 4 renglones", () => {
+    expect(con("ventas", deProducto("Gallo", [["Gallo", 0], ["Michelada Gallo", 0]]))).toBe("Ayer no se vendió Gallo.");
+    expect(con("ventas", deProducto("Gallo", [["Gallo", 1]]))).toBe("Ayer se vendió 1 Gallo.");
+    expect(con("ventas", deProducto("Gallo", [["Gallo", 115]]), HOY, { dinero: true })).toBe("Ayer se vendieron 115 Gallo por Q2,010.");
+    const muchas = deProducto("Gallo", [["Gallo", 10], ["picosita Gallo", 2], ["cubetazo Gallo", 16, 2], ["Michelada Gallo", 5]]);
+    expect(con("ventas", muchas)).toBe([
+      "Ayer se vendieron 33 Gallo:", "• 10 normales", "• 16 en cubetazo (2 vendidos)", "• 5 en michelada | 2 en picosita",
     ].join("\n"));
+    // Si preguntó por el cubetazo, la cifra del cubetazo.
+    const pedida = structuredClone(muchas);
+    Object.assign(pedida.productos_base[0]!.presentaciones[2]!, { pedida: true });
+    expect(con("ventas", pedida)).toBe("Ayer se vendieron 2 cubetazo Gallo.");
+  });
+
+  test("ranking, categorías y precios", () => {
+    expect(con("ventas", RANKING)).toBe("Lo más vendido ayer:\n1. Gallo: 9 | Q225\n2. Cubetazo gallo: 1 | Q350");
+    expect(con("ventas", CATEGORIA)).toBe("Ayer se vendieron 17 de Cervezas y Cubetazos:\n• 9 de Cervezas\n• 8 de Cubetazos");
+    expect(con("ventas", CATEGORIA, HOY, { lista: true })).toContain(":\n• Gallo: 9");
+    expect(con("ventas", { ...CATEGORIA, categorias: [] })).toBe("Ayer no se vendió nada de Gaseosas.");
+    expect(con("buscar_productos", BUSQUEDA)).toBe("Encontré estos productos:\n• Michelada gallo: Q35");
+  });
+
+  test("existencias: con sus formas de venta es un solo producto; una forma dice para cuántas alcanza", () => {
+    expect(con("existencias", EXISTENCIAS)).toBe("Quedan 70 Gallo.");
+    const [gallo, cubetazo] = EXISTENCIAS.productos;
+    expect(con("existencias", { productos: [cubetazo] })).toBe("Alcanza para 8 Cubetazo gallo: quedan 70 Gallo.");
+    expect(con("existencias", { productos: [{ ...gallo, existencias: 0 }] })).toBe("Ya no queda Gallo.");
+    const lata = { ...gallo, producto: "Gallo lata", producto_base_id: 42, existencias: 0 };
+    expect(con("existencias", { productos: [gallo, lata] })).toBe("Quedan:\n• Gallo: 70\n• Gallo lata: 0");
+    const categoria = { productos: [gallo, lata], categorias: ["Cervezas"], total_existencias: 70 };
+    expect(con("existencias", categoria)).toBe("Quedan 70 en Cervezas.");
+    expect(con("existencias", categoria, HOY, { lista: true })).toBe("Quedan 70 en Cervezas:\n• Gallo: 70");
+  });
+
+  test("resumen: una pérdida se dice como ganancia negativa; comparando, el período anterior; con «el reporte», el PDF", () => {
+    expect(con("resumen", { ...RESUMEN, ganancia: { actual: "-50.00" } })).toMatch(/^Ayer vendió Q575 y la ganancia fue −Q50 \(antes de gastos fijos\)\.\n/);
+    expect(con("resumen", RESUMEN, HOY, { comparar: true })).toContain("\nEl miércoles 11 vendió Q500 | Diferencia: +Q75 (+15%)");
+    expect(con("resumen", RESUMEN, HOY, { reporte: true })).toMatch(/\nEl reporte en PDF llega cada mañana a las 6:47\.$/);
   });
 
   test("pérdidas y para revisar", () => {
-    const perdidas = armarPlantilla([{ nombre: "perdidas", resultado: PERDIDAS }], HOY)!;
-    expect(perdidas).toContain("Lo que se perdió, miércoles 18 de noviembre de 2026: Q120");
-    expect(perdidas).toContain("Producto quebrado o vencido: Q48. Faltantes confirmados en el conteo: Q72.");
     // El motivo de la base va en una sola línea.
-    expect(perdidas).toContain("- Gallo: 4, Q48 (quebrado o vencido; motivo: «merma: se cayó la caja»)");
-    expect(perdidas).toContain("- Gallo: 6, Q72 (faltó en el conteo)");
-
-    const pendientes = armarPlantilla([{ nombre: "pendientes_revision", resultado: PENDIENTES }], HOY)!;
-    expect(pendientes).toContain("Para revisar: 2");
-    expect(pendientes).toContain("- Se borró una venta: Gallo, 2, Q50 · Luis · miércoles 18 de noviembre · escribió: «se equivocó»");
-    expect(pendientes).toContain("- Faltó en el conteo y todavía no se ha revisado: Gallo lata, 3, Q36 · Ana · miércoles 18 de noviembre");
-    expect(pendientes).toContain("Datos hasta las 11:48 p. m.");
+    expect(con("perdidas", PERDIDAS)).toBe(
+      "Ayer se perdieron Q120:\n• 4 Gallo | Q48 | «merma: se cayó la caja»\n• 6 Gallo | Q72 | faltó en el conteo");
+    const muchas = { ...PERDIDAS, detalle: [...PERDIDAS.detalle, ...PERDIDAS.detalle] };
+    expect(con("perdidas", muchas)).toBe("Ayer se perdieron Q120.\nQuebrado o vencido: Q48 | Faltó en el conteo: Q72");
+    expect(con("perdidas", muchas, HOY, { lista: true }).split("\n")).toHaveLength(5);
+    expect(con("perdidas", { ...PERDIDAS, total_filas: 0 })).toBe("Ayer no se perdió nada.");
+    expect(con("pendientes_revision", PENDIENTES)).toBe([
+      "Hay 2 cosas para revisar:",
+      "• Se borró una venta: 2 Gallo | Q50 | Luis | ayer | «se equivocó»",
+      "• Faltó en el conteo y todavía no se ha revisado: 3 Gallo lata | Q36 | Ana | ayer",
+      "Datos hasta las 11:48 p. m. de ayer.",
+    ].join("\n"));
   });
 
   test("un faltante confirmado solo en parte no se atribuye a nadie (auditoría A1, A09)", () => {
@@ -571,50 +601,62 @@ describe("plantilla de respaldo", () => {
         referencia: "discrepancia:9",
       }],
     });
-    const texto = armarPlantilla([{ nombre: "pendientes_revision", resultado: reducido(2) }], HOY)!;
-    expect(texto).toContain("- En el conteo del lunes 16 de noviembre faltaban 6 Gallo; al cerrarlo se confirmaron 2.");
+    const texto = con("pendientes_revision", reducido(2));
+    expect(texto).toContain("• En el conteo del lunes 16 faltaban 6 Gallo; al cerrarlo se confirmaron 2.");
     expect(texto).not.toMatch(/Ana|se recalculó|Q48/);
-    expect(armarPlantilla([{ nombre: "pendientes_revision", resultado: reducido(1) }], HOY))
-      .toContain("al cerrarlo se confirmó 1.");
-    expect(armarPlantilla([{ nombre: "pendientes_revision", resultado: reducido(0) }], HOY))
-      .toContain("faltaban 6 Gallo; al cerrarlo no se confirmó ninguno.");
-  });
-
-  test("ranking, categorías y precios", () => {
-    expect(armarPlantilla([{ nombre: "ventas", resultado: RANKING }], HOY)).toContain("Lo más vendido, miércoles 18 de noviembre de 2026:\n1. Gallo: 9, Q225\n2. Cubetazo gallo: 1, Q350");
-    const categoria = armarPlantilla([{ nombre: "ventas", resultado: CATEGORIA }], HOY)!;
-    expect(categoria).toContain("Cervezas: 9 vendidos, Q225");
-    expect(categoria).toContain("Cubetazos: 1 vendidos (equivalen a 8 unidades), Q350");
-    expect(categoria).toContain("Total: 10 vendidos, Q575");
-    expect(categoria).toContain("Sin ventas: Gaseosas.");
-    expect(armarPlantilla([{ nombre: "buscar_productos", resultado: BUSQUEDA }], HOY))
-      .toBe("Encontré estos productos:\n- Michelada gallo (Cervezas): Q35; es una presentación de Gallo");
+    expect(con("pendientes_revision", reducido(1))).toContain("al cerrarlo se confirmó 1.");
+    expect(con("pendientes_revision", reducido(0))).toContain("faltaban 6 Gallo; al cerrarlo no se confirmó ninguno.");
   });
 
   test("la búsqueda es un paso intermedio: con ventas o existencias no se muestra", () => {
     const texto = armarPlantilla([{ nombre: "buscar_productos", resultado: BUSQUEDA }, { nombre: "ventas", resultado: VENTAS }], HOY)!;
     expect(texto).not.toContain("Encontré");
-    expect(texto).toContain("Ventas, del lunes 16");
+    expect(texto).toMatch(/^Del lunes 16 al domingo 22 se vendieron 1,234 Gallo:/);
   });
 
-  test("«datos hasta» solo si el período incluye hoy o ayer; en existencias, siempre", () => {
-    expect(armarPlantilla([{ nombre: "resumen", resultado: RESUMEN }], "2026-11-19")).toContain("Datos hasta");
-    expect(armarPlantilla([{ nombre: "resumen", resultado: RESUMEN }], "2026-11-25")).not.toContain("Datos hasta");
-    expect(armarPlantilla([{ nombre: "existencias", resultado: EXISTENCIAS }], "2026-11-25")).toContain("Datos hasta");
+  test("«datos hasta» solo si el período incluye hoy", () => {
+    expect(con("resumen", RESUMEN, "2026-11-18")).toMatch(/^Hoy vendió .*\nCosto: .*\nDatos hasta las 11:48 p\. m\.$/);
+    expect(con("resumen", RESUMEN, "2026-11-19")).not.toContain("Datos hasta");
+    expect(con("resumen", RESUMEN, "2026-11-25")).not.toContain("Datos hasta");
+    expect(con("existencias", EXISTENCIAS)).not.toContain("Datos hasta");
+    // El período sigue abierto, pero lo último que se registró es de ayer: se dice.
+    const abierto = { ...RESUMEN, periodo_resuelto: { desde: "2026-11-16", hasta: HOY } };
+    expect(con("resumen", abierto)).toMatch(/^Esta semana vendió .*\n.*\nDatos hasta las 11:48 p\. m\. de ayer\.$/);
+  });
+
+  test("ni jerga, ni el punto medio, ni el año, ni más de 4 renglones", () => {
+    for (const [nombre, resultado] of CASOS) {
+      const texto = con(nombre, resultado);
+      expect(texto, nombre).not.toMatch(/·|unidades base|presentaci|per[ií]odo|2026/i);
+      expect(texto.split("\n").length, nombre).toBeLessThanOrEqual(4);
+    }
+  });
+
+  test("ninguna plantilla tutea, con ningún detalle ni período", () => {
+    for (const frase of ["Ayer vendiste Q575.", "y ganaste Q146", "te quedan 5", "tu ganancia"]) expect(frase).toMatch(TUTEO);
+    const detalles = [{}, { lista: true }, { dinero: true }, { comparar: true }, { reporte: true }, { fueraDeTiempo: true }];
+    const perdida: [string, Record<string, unknown>] = ["resumen", { ...RESUMEN, ganancia: { actual: "-50.00" } }];
+    for (const [nombre, resultado] of [...CASOS, perdida]) {
+      for (const detalle of detalles) {
+        for (const hoy of ["2026-11-18", HOY, "2027-01-05"]) {
+          // Fuera de tiempo, una búsqueda sola no tiene plantilla (`null`).
+          expect(con(nombre, resultado, hoy, detalle) ?? "", nombre).not.toMatch(TUTEO);
+        }
+      }
+    }
   });
 
   const AVISO = "Esto es lo que alcancé a consultar; puede faltar información.";
-  const CORTE_ESCRITO = "Datos hasta las 11:48 p. m. del miércoles 18 de noviembre.";
   const tarde = (resultados: { nombre: string; resultado: Record<string, unknown> }[], hoy = HOY) =>
     armarPlantilla(resultados, hoy, { fueraDeTiempo: true });
 
-  test("fuera de tiempo: «datos hasta» con cualquier período y, al final, el aviso", () => {
-    const texto = tarde([{ nombre: "resumen", resultado: RESUMEN }], "2026-11-25")!;
-    expect(texto.endsWith(`\n\n${CORTE_ESCRITO}\n\n${AVISO}`)).toBe(true);
+  test("fuera de tiempo: al final, el aviso", () => {
+    const texto = tarde([{ nombre: "resumen", resultado: RESUMEN }], "2026-11-18")!;
+    expect(texto.endsWith(`\nDatos hasta las 11:48 p. m.\n${AVISO}`)).toBe(true);
     expect(revisarCifras(texto, { resultados: [RESUMEN], pregunta: "" }).ok).toBe(true);
     expect(texto).not.toMatch(PALABRAS_PROHIBIDAS);
     // Sin `datos_hasta` en los resultados no se inventa; el aviso sale igual.
-    const sinCorte = tarde([{ nombre: "resumen", resultado: { ...RESUMEN, datos_hasta: null } }])!;
+    const sinCorte = tarde([{ nombre: "resumen", resultado: { ...RESUMEN, datos_hasta: null } }], "2026-11-18")!;
     expect(sinCorte).not.toContain("Datos hasta");
     expect(sinCorte.endsWith(AVISO)).toBe(true);
     // La plantilla de la guarda de cifras no lleva el aviso: ahí no se acabó el tiempo.
@@ -623,7 +665,7 @@ describe("plantilla de respaldo", () => {
 
   test("fuera de tiempo: con otros resultados, la búsqueda no se muestra", () => {
     const texto = tarde([{ nombre: "buscar_productos", resultado: BUSQUEDA }, { nombre: "existencias", resultado: EXISTENCIAS }])!;
-    expect(texto).toMatch(/^Existencias según el sistema:/);
+    expect(texto).toMatch(/^Quedan 70 Gallo\./);
     expect(texto).not.toContain("Encontré estos productos");
     expect(texto.endsWith(AVISO)).toBe(true);
   });

@@ -136,21 +136,39 @@ export async function enviarMensaje(env: Env, chatId: number, texto: string, pla
 }
 
 const TIEMPO_ACCION_MS = 3_000;
+/** Telegram borra «escribiendo…» a los 5 s: se vuelve a mandar antes. */
+export const CADA_ESCRIBIENDO_MS = 4_000;
 
 /**
  * `sendChatAction: typing` (003 plan §2, paso 6): el dueño ve «escribiendo…» mientras
- * se consulta. Es solo cortesía: si falla no se reintenta ni se registra, y nunca lanza.
+ * se consulta. Es solo cortesía: si falla no se registra, y nunca lanza.
  */
-export async function enviarEscribiendo(env: Env, chatId: number): Promise<void> {
+async function enviarEscribiendo(env: Env, chatId: number, parar: AbortSignal): Promise<void> {
   try {
     const respuesta = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendChatAction`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ chat_id: chatId, action: "typing" }),
-      signal: AbortSignal.timeout(TIEMPO_ACCION_MS),
+      signal: AbortSignal.any([parar, AbortSignal.timeout(TIEMPO_ACCION_MS)]),
     });
     await respuesta.body?.cancel();
   } catch {
     // El mensaje del error puede traer la URL con el token: no se propaga.
   }
+}
+
+/**
+ * Muestra «escribiendo…» desde ya y lo repite cada 4 s hasta que se llame a la función que
+ * devuelve. Nadie espera estas peticiones: un fallo o una demora no frena la respuesta. Al
+ * parar se corta la que esté en camino, para que «escribiendo…» no aparezca tras la respuesta.
+ */
+export function mostrarEscribiendo(env: Env, chatId: number): () => void {
+  const control = new AbortController();
+  const enviar = () => void enviarEscribiendo(env, chatId, control.signal);
+  enviar();
+  const repeticion = setInterval(enviar, CADA_ESCRIBIENDO_MS);
+  return () => {
+    clearInterval(repeticion);
+    control.abort();
+  };
 }

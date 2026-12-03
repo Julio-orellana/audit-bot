@@ -88,6 +88,8 @@ export interface Conversacion {
   /** Peticiones hechas al proveedor (incluida la que falló). */
   peticiones: number;
   uso: Uso;
+  /** Lo que tardó cada petición al proveedor, en orden (también la que falló). */
+  peticionesMs: number[];
   error?: CodigoConversacion;
   /** Código HTTP del proveedor, con `modelo_http`. */
   http?: number;
@@ -115,6 +117,11 @@ export interface EntradaConversacion {
   iniciales?: Iniciales;
   /** Lo que el servidor ya ejecutó antes de la primera petición (ronda 0); su resultado ya va en `mensaje`. */
   previas?: readonly Ejecucion[];
+  /**
+   * Después de cada ronda: si el servidor puede redactar la respuesta con lo ejecutado, su
+   * texto. La conversación termina ahí, sin otra petición al modelo. `null`: sigue el modelo.
+   */
+  redactar?(ejecuciones: readonly Ejecucion[]): string | null;
   herramientas: readonly Definicion[];
   /** Ejecuta una herramienta. No debe lanzar (como `ejecutarHerramienta`). */
   ejecutar(nombre: string, argumentos: unknown): Promise<Resultado>;
@@ -164,7 +171,7 @@ export async function conversar(entrada: EntradaConversacion): Promise<Conversac
   const reloj = entrada.reloj ?? Date.now;
   const fatales = entrada.fatales ?? new Set<string>();
   const conversacion: Conversacion = {
-    texto: "", ejecuciones: [...(entrada.previas ?? [])], rondas: 0, peticiones: 0, uso: SIN_USO,
+    texto: "", ejecuciones: [...(entrada.previas ?? [])], rondas: 0, peticiones: 0, uso: SIN_USO, peticionesMs: [],
   };
   const fallar = (error: CodigoConversacion, extra: Partial<Conversacion> = {}): Conversacion =>
     Object.assign(conversacion, { texto: "", error }, extra);
@@ -205,10 +212,18 @@ export async function conversar(entrada: EntradaConversacion): Promise<Conversac
     return fatal === undefined ? ejecuciones : fallar("herramienta", { errorHerramienta: fatal });
   };
 
+  /** ¿Puede contestar ya el servidor, con lo ejecutado hasta aquí? */
+  const redactada = (): boolean => {
+    const texto = entrada.redactar?.(conversacion.ejecuciones) ?? null;
+    if (texto !== null) conversacion.texto = texto;
+    return texto !== null;
+  };
+
   let mensaje = entrada.mensaje;
   if (entrada.iniciales) {
     const ejecuciones = await ejecutarRonda(entrada.iniciales.llamadas);
     if (!Array.isArray(ejecuciones)) return ejecuciones;
+    if (redactada()) return conversacion;
     mensaje = entrada.iniciales.mensaje(ejecuciones);
   }
   const mensajes: Mensaje[] = [{ rol: "usuario", texto: mensaje }];
@@ -245,6 +260,7 @@ export async function conversar(entrada: EntradaConversacion): Promise<Conversac
     const cota: Uso = { entrada: cotaEntrada, salida: solicitud.maxTokensSalida };
     let turno;
     conversacion.peticiones++;
+    const pedida = reloj();
     try {
       turno = await entrada.adaptador.pedir(solicitud, control.signal);
     } catch (error) {
@@ -258,6 +274,7 @@ export async function conversar(entrada: EntradaConversacion): Promise<Conversac
       return fallar(error.codigo, error.http === undefined ? {} : { http: error.http });
     } finally {
       clearTimeout(temporizador);
+      conversacion.peticionesMs.push(reloj() - pedida);
     }
     conversacion.uso = sumar(conversacion.uso, turno.uso);
 
@@ -275,6 +292,7 @@ export async function conversar(entrada: EntradaConversacion): Promise<Conversac
     // ---- una ronda de herramientas, en paralelo
     const ejecuciones = await ejecutarRonda(turno.llamadas);
     if (!Array.isArray(ejecuciones)) return ejecuciones;
+    if (redactada()) return conversacion;
 
     const resultados: ResultadoLlamada[] = ejecuciones.map((e, i) => ({
       id: turno.llamadas[i]!.id,

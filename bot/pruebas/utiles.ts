@@ -188,3 +188,10 @@ export const periodo = (tipo: string, resto: Record<string, unknown> = {}) => ({
 export async function clavesKv(entorno: Env = env): Promise<string[]> {
   return (await entorno.ESTADO.list()).keys.map((k) => k.name);
 }
+
+/**
+ * El bot trata de usted (decisión de Julio, 2/12/2026): ni «te», «tu», «vendiste» o «ganaste».
+ * Con límites de palabra que entienden las tildes: «teórico» no es «te», y «existe» no es un «-iste».
+ */
+export const TUTEO =
+  /(?<!\p{L})(?:tus?|tú|te|ti|vos|puedes|podés|quieres|querés|tienes|tenés|escribe|escríbeme|pregúntame|dime|(?!exist|consist|trist)\p{L}+(?:aste|iste))(?!\p{L})/iu;

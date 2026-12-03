@@ -41,7 +41,9 @@ export interface EntradaIntencion {
   /** La herramienta que contesta; `null` si ninguna: se contesta con `clave`. */
   readonly funcion: FuncionBot | null;
   /** Sin herramienta, la clave de las instrucciones que corresponde (`textos.ts`). */
-  readonly clave?: "SIN_DATO";
+  readonly clave?: "SIN_DATO" | "NO_DISPONIBLE";
+  /** Con `NO_DISPONIBLE`: lo que piden que se genere o se envíe, como sale en la respuesta fija. */
+  readonly formato?: string;
   readonly orden?: "mas" | "menos";
   /** La pista se quita si la frase además habla de pérdida («pisto en pérdidas»). */
   readonly cedeAntePerdidas?: boolean;
@@ -231,7 +233,21 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
 // §3 · Intenciones
 // ---------------------------------------------------------------------------
 
+/** Pedir un archivo («mandame el pdf»): no está en el plan y se contesta sin consultar nada. */
+const archivo = (formato: string, ...frases: string[]): EntradaIntencion => ({
+  frases: normalizadas(...frases),
+  significado: `Piden generar o enviar ${formato}: no está en el plan`,
+  funcion: null,
+  clave: "NO_DISPONIBLE",
+  formato,
+});
+
 export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
+  archivo("PDF", "pdf", "pdfs"),
+  archivo("Excel", "excel", "exel", "xls", "xlsx", "hoja de cálculo"),
+  archivo("gráficas", "gráfica", "gráfico", "graficame", "grafique", "graficar"),
+  archivo("imágenes", "imagen", "imágenes", "foto", "captura"),
+  archivo("archivos", "archivo", "documento", "csv"),
   {
     frases: normalizadas("pisto", "cuánto se hizo", "cuánto entró", "cuánto cayó", "la venta", "la caja", "cuánto se vendió"),
     significado: "Lo que vendió y también la ganancia (la palabra es ambigua; se dan las dos)",
@@ -431,6 +447,8 @@ const FRASES_COMO_VAMOS: ReadonlySet<string> = new Set(normalizadas("cómo vamos
 /** «¿cómo va la X?»: con cualquier X que no sea la venta del día, es este mes (decisión de Julio, 30/11). */
 const FRASES_COMO_VA: ReadonlySet<string> = new Set(normalizadas("cómo va", "cómo van"));
 const ARTICULOS = new Set(["el", "la", "los", "las"]);
+const PREGUNTA_POR_EL_ENVIO =
+  /\b(?:a que hora (?:sale|llega|viene|mandan|envian)|llega|llegan|llego|llegaron|llegado|viene|vino|recib\w*|trae|dice|que es)\b/;
 /** Si algo de esto separa «cubetazos» de un producto, son dos cosas y no una. */
 const SEPARADORES = new Set(["y", "e", "o", "u", "ni", "que", "contra", "versus", "vs"]);
 /** «puro pisto», «puro clavo»: ahí «puro» tampoco es un cigarro. */
@@ -631,8 +649,12 @@ function sinContradicciones(
   const nombraAlgoQueVa = (c: Coincidencia) =>
     FRASES_COMO_VA.has(c.frase) && ARTICULOS.has(texto[c.fin] ?? "") && nombreDesconocido(texto, c.fin + 1, cubiertas);
 
+  // «¿a qué hora llega el PDF?» pregunta por el reporte de cada mañana: no pide que se genere uno.
+  const hablaDelEnvio = PREGUNTA_POR_EL_ENVIO.test(texto.join(" "));
+
   return encontradas.flatMap((c): Coincidencia[] => {
     if (c.clase === "intencion") {
+      if (c.entrada.clave === "NO_DISPONIBLE" && hablaDelEnvio) return [];
       if (c.entrada.cedeAntePerdidas && hablaDePerdidas) return [];
       if (preguntaLoQueSobra(c)) return [{ ...c, entrada: { frases: c.entrada.frases, ...CUANTO_QUEDO_DE } }];
       if (c.entrada.funcion !== "resumen" || productos.length === 0) return [c];
@@ -691,6 +713,17 @@ export function buscarProductoOCategoria(texto: string): Extract<Coincidencia, {
   return buscarSinonimos(texto, ["producto"]) as Extract<Coincidencia, { clase: "producto" }>[];
 }
 
+/**
+ * Lo que el dueño pide generar o enviar («PDF», «Excel», «gráficas»…), o `null` si no pide
+ * ningún archivo. Se contesta con una respuesta fija, sin modelo (`textos.ts`).
+ */
+export function formatoPedido(texto: string): string | null {
+  for (const c of buscarSinonimos(texto, ["intencion"])) {
+    if (c.clase === "intencion" && c.entrada.formato !== undefined) return c.entrada.formato;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Lo que la pregunta no dice: el servidor se lo señala al modelo (`textos.ts`)
 // ---------------------------------------------------------------------------
@@ -735,4 +768,34 @@ export function cuantoSinVerbo(texto: string): boolean {
   if (lista.some((p) => VERBOS.has(p) || VERBOS.has(sinPlural(p)) || TERMINACION_VERBAL.test(p))) return false;
   if (diceCuando(texto)) return false;
   return buscarSinonimos(texto, ["intencion"]).length === 0;
+}
+
+/** Cortesías y pedidos («hola, ¿me podés decir…?»): no cambian lo que se pregunta. */
+const CORTESIAS: ReadonlySet<string> = new Set([
+  "hola", "buena", "buenas", "bueno", "buenos", "favor", "porfa", "porfavor", "gracia", "gracias", "oiga", "disculpe", "fijate", "vo", "vos",
+  "puede", "pode", "podes", "podria", "decir", "dar", "ver", "saber", "quiero", "quisiera", "necesito",
+  "dame", "deme", "decime", "digame", "dime", "mandame", "mande", "pasame", "reporte", "resumen", "negocio", "bar",
+  "unidad", "unidade", "unidades", "producto", "cosa", "cosas",
+]);
+
+/**
+ * Las palabras de la pregunta que el servidor no entiende por sí solo: ni están en el
+ * diccionario, ni son de las de siempre («cuántos», «se vendieron», «ayer»), ni un número.
+ * Con alguna («promedio», «negra», «conteo»), puede estar preguntando otra cosa.
+ */
+export function palabrasSinEntender(texto: string): string[] {
+  const lista = palabras(texto);
+  const cubiertas = posicionesCubiertas(buscarSinonimos(texto));
+  const conocida = (p: string) => /^[0-9]+$/.test(p) || PALABRAS_COMUNES.has(p) || VERBOS.has(p) || CORTESIAS.has(p)
+    || PALABRAS_DE_FECHA.has(p) || OTRAS_DE_FECHA.has(p);
+  return lista.filter((p, i) => !cubiertas.has(i) && !conocida(p) && !conocida(sinPlural(p)));
+}
+
+/** Las palabras de la pregunta, normalizadas. */
+export const palabrasDe = palabras;
+
+/** Las que no forman parte de ninguna frase del diccionario («no» en «lo que no sale» sí la forma). */
+export function palabrasSueltas(texto: string): string[] {
+  const cubiertas = posicionesCubiertas(buscarSinonimos(texto));
+  return palabras(texto).filter((_, i) => !cubiertas.has(i));
 }

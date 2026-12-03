@@ -39,6 +39,8 @@ export interface ModeloReal extends Modelo {
    * sirve para revisar la forma de lo que se reenvía.
    */
   elementos(): Record<string, number>;
+  /** Milisegundos de cada petición contestada, en orden. */
+  tiempos(): number[];
 }
 
 const PASAJEROS = new Set(["modelo_red", "modelo_tiempo"]);
@@ -83,6 +85,7 @@ export function modeloReal(opciones: OpcionesModeloReal): ModeloReal {
   const esperaMs = opciones.esperaMs ?? 2_000;
   const acumulado: UsoDelBanco = { entrada: 0, salida: 0, peticiones: 0, reintentos: 0 };
   const elementos: Record<string, number> = {};
+  const tiempos: number[] = [];
   const contarElementos = (crudo: unknown) => {
     if (!Array.isArray(crudo)) return;
     for (const e of crudo) {
@@ -102,8 +105,9 @@ export function modeloReal(opciones: OpcionesModeloReal): ModeloReal {
       const control = new AbortController();
       const temporizador = setTimeout(() => control.abort(), porLlamadaMs);
       acumulado.peticiones++;
+      const inicio = performance.now();
       try {
-        return await adaptador.pedir({
+        const turno = await adaptador.pedir({
           instrucciones: instrucciones(entrada.ahora),
           mensajes,
           herramientas,
@@ -111,6 +115,8 @@ export function modeloReal(opciones: OpcionesModeloReal): ModeloReal {
           paralelas: false,
           maxTokensSalida: LIMITES.maxTokensSalida,
         }, control.signal);
+        tiempos.push(performance.now() - inicio);
+        return turno;
       } catch (error) {
         if (!(error instanceof ErrorModelo)) throw error;
         acumulado.entrada += error.uso.entrada;
@@ -132,6 +138,7 @@ export function modeloReal(opciones: OpcionesModeloReal): ModeloReal {
     nombre: adaptador.modelo,
     uso: () => ({ ...acumulado }),
     elementos: () => ({ ...elementos }),
+    tiempos: () => [...tiempos],
     async responder(entrada): Promise<RespuestaModelo> {
       const anteriores: ConsultaAnterior[] = [];
       const previas: ConsultaHecha[] = [];

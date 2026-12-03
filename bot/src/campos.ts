@@ -74,7 +74,7 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   categoria: "texto", categoria_busqueda: "texto", categorias_sin_ventas: "texto",
   motivo: "texto", quien: "texto", registrado_por: "texto", registrado_por_username: "texto",
   // Los escribe el servidor con las fechas que él mismo resolvió.
-  etiqueta: "texto", datos_hasta_texto: "texto",
+  etiqueta: "texto", periodo_corto: "texto", datos_hasta_texto: "texto",
   // `sinonimos` (§4.6) se lee entero como texto: sus claves de adentro no necesitan tipo.
   sinonimos: "texto",
 

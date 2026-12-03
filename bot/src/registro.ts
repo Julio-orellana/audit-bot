@@ -67,6 +67,17 @@ export interface Registro {
   rondas?: number;
   /** Peticiones al proveedor del modelo en la pregunta. */
   peticiones?: number;
+  /**
+   * Milisegundos por fase de una pregunta, en la línea final. `ms_modelo` trae uno por
+   * petición y `ms_herramientas` uno por herramienta, en el orden de sus líneas. En Workers
+   * el reloj solo avanza con la red: lo que es puro cálculo (la guarda) marca 0 o casi.
+   */
+  ms_admision?: number;
+  ms_busqueda_previa?: number;
+  ms_modelo?: readonly number[];
+  ms_herramientas?: readonly number[];
+  ms_guarda?: number;
+  ms_envio?: number;
   /** Código cerrado del error que devolvió una herramienta (`CODIGOS_ERROR`). */
   error_herramienta?: string;
 }
@@ -93,7 +104,7 @@ const FUNCION = /^[a-z_]{1,40}$/;
 export const FUNCIONES_INTERNAS = [
   "solo_texto", "start", "ayuda", "muy_largo", "tope", "modelo", "solo_consulta", "sin_herramienta", "las_dos", "todas",
   // Intenciones cerradas del modelo cuando no consultó nada, y la aclaración que escribe el servidor (A2-16).
-  "saludo", "cortesia", "no_registrado", "sin_dato", "solo_datos", "aclarar",
+  "saludo", "cortesia", "no_registrado", "sin_dato", "solo_datos", "aclarar", "no_disponible",
 ] as const;
 
 /**
@@ -112,17 +123,24 @@ function numero(valor: unknown): number | undefined {
  * Arma el registro campo por campo. Aunque alguien pase un objeto con más
  * propiedades (o con texto donde no debe), solo sale lo que cumple el formato.
  */
-export function depurar(entrada: Registro): Record<string, string | number> {
-  const salida: Record<string, string | number> = {
+export function depurar(entrada: Registro): Record<string, string | number | number[]> {
+  const salida: Record<string, string | number | number[]> = {
     evento: EVENTOS.has(entrada.evento) ? entrada.evento : "error",
   };
   if (typeof entrada.chat === "string" && HASH.test(entrada.chat)) salida.chat = entrada.chat;
   if (typeof entrada.funcion === "string" && FUNCION.test(entrada.funcion)) {
     salida.funcion = FUNCIONES.has(entrada.funcion) ? entrada.funcion : FUNCION_DESCONOCIDA;
   }
-  for (const campo of ["duracion_ms", "tokens_entrada", "tokens_salida", "costo_usd", "http", "rondas", "peticiones"] as const) {
+  for (const campo of [
+    "duracion_ms", "tokens_entrada", "tokens_salida", "costo_usd", "http", "rondas", "peticiones",
+    "ms_admision", "ms_busqueda_previa", "ms_guarda", "ms_envio",
+  ] as const) {
     const valor = numero(entrada[campo]);
     if (valor !== undefined) salida[campo] = valor;
+  }
+  for (const campo of ["ms_modelo", "ms_herramientas"] as const) {
+    const valores = entrada[campo];
+    if (Array.isArray(valores)) salida[campo] = valores.filter((v) => numero(v) !== undefined);
   }
   if (typeof entrada.codigo_error === "string" && CODIGOS.has(entrada.codigo_error)) {
     salida.codigo_error = entrada.codigo_error;

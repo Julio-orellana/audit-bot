@@ -107,3 +107,74 @@ export function diaAnterior(iso: string): string {
   const [anio, mes, dia] = iso.split("-").map(Number) as [number, number, number];
   return new Date(Date.UTC(anio, mes - 1, dia - 1)).toISOString().slice(0, 10);
 }
+
+// ------------------------------------------------------------------ fechas como se dicen
+
+const DIA_MS = 86_400_000;
+const instante = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
+const sumarDias = (iso: string, dias: number) => new Date(instante(iso) + dias * DIA_MS).toISOString().slice(0, 10);
+const diasEntre = (desde: string, hasta: string) => Math.round((instante(hasta) - instante(desde)) / DIA_MS);
+
+/** «lunes 30», y con el mes si no es el de hoy ni de la última semana. */
+function diaYMes(iso: string, hoy: string, conMes: boolean): string {
+  const completa = fechaCorta(iso)!;
+  return conMes && iso.slice(0, 7) !== hoy.slice(0, 7) ? completa : completa.split(" de ")[0]!;
+}
+const conAnio = (iso: string, hoy: string) => (iso.slice(0, 4) === hoy.slice(0, 4) ? "" : ` de ${iso.slice(0, 4)}`);
+
+/** Un día como se dice en el bar: «hoy», «ayer», «el lunes 30», «el lunes 26 de octubre». */
+export function diaCorto(dia: unknown, hoy: string): string | null {
+  if (fechaCorta(dia) === null) return null;
+  const iso = (dia as string).slice(0, 10);
+  if (iso === hoy) return "hoy";
+  if (iso === diaAnterior(hoy)) return "ayer";
+  const anio = conAnio(iso, hoy);
+  return `el ${anio ? fechaCorta(iso) : diaYMes(iso, hoy, Math.abs(diasEntre(iso, hoy)) > 7)}${anio}`;
+}
+
+/**
+ * Un período resuelto como se dice en el bar: «hoy», «ayer», «el lunes 30», «esta semana»,
+ * «en octubre», «del lunes 16 al viernes 20». Sin el año, salvo que sea de otro. Las fechas
+ * son las que resolvió el servidor; aquí solo se les pone nombre. `null` si no son fechas.
+ */
+export function periodoCorto(periodo: unknown, hoy: string): string | null {
+  const { desde, hasta } = (typeof periodo === "object" && periodo !== null ? periodo : {}) as { desde?: unknown; hasta?: unknown };
+  if (typeof desde !== "string" || typeof hasta !== "string" || fechaCorta(desde) === null || fechaCorta(hasta) === null) return null;
+  if (desde === hasta) return diaCorto(desde, hoy);
+  const es = (inicio: string, fin: string) => desde === inicio && hasta === fin;
+
+  const lunes = sumarDias(hoy, -((new Date(instante(hoy)).getUTCDay() + 6) % 7));
+  const primero = `${hoy.slice(0, 7)}-01`;
+  // Un lunes 1, «esta semana» y «este mes» son los mismos días: se dicen con sus fechas.
+  if (lunes !== primero) {
+    if (es(lunes, hoy)) return "esta semana";
+    if (es(primero, hoy)) return "este mes";
+  }
+  if (es(sumarDias(lunes, -7), sumarDias(lunes, -1))) return "la semana pasada";
+  const domingo = new Date(instante(hoy)).getUTCDay() === 0 ? hoy : sumarDias(lunes, -1);
+  if (es(sumarDias(domingo, -1), domingo)) return "el fin de semana";
+  // Un mes entero que ya pasó.
+  if (desde.endsWith("-01") && hasta < hoy && desde.slice(0, 7) === hasta.slice(0, 7) && sumarDias(hasta, 1).endsWith("-01")) {
+    return `en ${MESES[Number(desde.slice(5, 7)) - 1]}${conAnio(desde, hoy)}`;
+  }
+  const anio = conAnio(desde, hoy) || conAnio(hasta, hoy);
+  const lejos = anio !== "" || diasEntre(desde, hoy) > 14;
+  const [a, b] = [diaYMes(desde, hoy, lejos), diaYMes(hasta, hoy, lejos)];
+  const mismoMes = desde.slice(0, 7) === hasta.slice(0, 7);
+  return `del ${mismoMes ? a.split(" de ")[0] : a}${desde.slice(0, 4) === hasta.slice(0, 4) ? "" : ` de ${desde.slice(0, 4)}`} al ${b}${anio && ` de ${hasta.slice(0, 4)}`}`;
+}
+
+/**
+ * Hasta qué hora hay datos, solo si el período incluye hoy: «7:30 p. m.»; si lo último es de
+ * otro día, se dice cuál. `null` si el período ya cerró o no hay dato.
+ */
+export function datosHasta(resultado: { periodo_resuelto?: unknown; datos_hasta?: unknown }, hoy: string): string | null {
+  const hasta = (resultado.periodo_resuelto as { hasta?: unknown } | null | undefined)?.hasta;
+  if (typeof hasta !== "string" || hasta < hoy) return null;
+  const cuando = horaYDia(resultado.datos_hasta);
+  if (cuando === null) return null;
+  const hora = cuando.split(" del ")[0]!;
+  const dia = (resultado.datos_hasta as string).slice(0, 10);
+  if (dia === hoy) return hora;
+  return dia === diaAnterior(hoy) ? `${hora} de ayer` : cuando;
+}

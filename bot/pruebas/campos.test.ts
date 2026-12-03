@@ -11,7 +11,7 @@ import { TIPOS_DE_CAMPO, tipoDeCampo, type TipoCampo } from "../src/campos";
 import type { Consultor, Fila, NombreConsulta } from "../src/consultas";
 import { camposSinTipo } from "../src/guarda_cifras";
 import { crearContexto, ejecutarHerramienta, HERRAMIENTAS } from "../src/herramientas";
-import { conTextoDeCorte } from "../src/pregunta";
+import { conFechasEscritas } from "../src/pregunta";
 import { periodo } from "./utiles";
 
 const AHORA = new Date("2026-11-19T12:00:00-06:00");
@@ -224,7 +224,7 @@ describe("toda clave de los resultados de las herramientas tiene tipo (CONTRATO 
   });
 
   test.each(LLAMADAS)("%s · %s", async (nombre, _caso, argumentos) => {
-    const resultado = conTextoDeCorte(await ejecutarHerramienta(nombre, argumentos, contextoFalso()) as Record<string, unknown>);
+    const resultado = conFechasEscritas(await ejecutarHerramienta(nombre, argumentos, contextoFalso()) as Record<string, unknown>, "2026-11-19");
     // Lo que ve la guarda: un campo sin tipo no respalda nada.
     expect(camposSinTipo(resultado), "claves sin tipo en src/campos.ts").toEqual([]);
     expect(Object.keys(resultado).length).toBeGreaterThan(0);

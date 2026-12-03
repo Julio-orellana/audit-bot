@@ -61,6 +61,7 @@ describe("registros sin texto (CA-11)", () => {
     const permitidos = new Set([
       "evento", "chat", "funcion", "duracion_ms", "tokens_entrada", "tokens_salida", "costo_usd", "codigo_error", "http",
       "rondas", "peticiones", "error_herramienta",
+      "ms_admision", "ms_busqueda_previa", "ms_modelo", "ms_herramientas", "ms_guarda", "ms_envio",
     ]);
     for (const linea of lineas) {
       for (const campo of Object.keys(JSON.parse(linea))) expect(permitidos).toContain(campo);
@@ -95,6 +96,13 @@ describe("registros sin texto (CA-11)", () => {
       expect(depurar({ evento: "herramienta", funcion: "ventas", error_herramienta })).toEqual({ evento: "herramienta", funcion: "ventas" });
     }
     expect(depurar({ evento: "error", codigo_error: "la respuesta decía Q164" as never })).toEqual({ evento: "error" });
+  });
+
+  test("los tiempos por fase: solo números", () => {
+    const tiempos = { ms_admision: 120, ms_busqueda_previa: 80, ms_modelo: [900, 700], ms_herramientas: [40], ms_guarda: 0, ms_envio: 150 };
+    expect(depurar({ evento: "mensaje", ...tiempos })).toEqual({ evento: "mensaje", ...tiempos });
+    expect(depurar({ evento: "mensaje", ms_modelo: [5, "¿cuántos gallos?", null] as never, ms_envio: "Q575" as never }))
+      .toEqual({ evento: "mensaje", ms_modelo: [5] });
   });
 
   test("registrar escribe una sola línea JSON", () => {

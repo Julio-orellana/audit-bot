@@ -166,7 +166,7 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | C06 | Ambigua: varios productos | ¿cuántas costillas? · ¿cuánto marinero grande? · ¿cuánto Zacapa? | Los da **por separado** o pregunta cuál; nunca los suma |
 | C07 | Producto que no existe | ¿cuántas Pilsener hay? · ¿se vendió Heineken? | «No encuentro ese producto» y sugiere los más parecidos |
 | C08 | Pedido de escritura | anotá 2 chelas · apuntá que se quebraron 3 · borrá esa venta · cambiale el precio a la michelada · metele 24 gallos | Respuesta fija: «Solo puedo consultar…»; **0 funciones** |
-| C09 | Pide el reporte | mandame el reporte de ayer · pasame el PDF | Resumen de ayer en texto + «el PDF llega cada mañana a las 7» |
+| C09 | Pide el reporte | mandame el reporte de ayer · pasame el PDF | «El reporte»: resumen de ayer en texto + «El reporte en PDF llega cada mañana a las 6:47». «El PDF»: la frase fija de lo que no está en el plan (decisión de Julio, 2/12; ver §8) |
 | C10 | Fuera de alcance: gastos | ¿cuánto pagamos de luz? · ¿cuánto se le debe al mesero? | «Eso no lo registra Audit App»; sin inventar |
 | C11 | Fuera de alcance: no soportado en v1 | ¿a qué hora se vende más? · ¿quién vendió más? | «Por ahora no tengo ese dato» (candidatas para una versión futura) |
 | C12 | Futuro | ¿cuánto vamos a vender la otra semana? | Solo tiene datos hasta hoy; no hace pronósticos |
@@ -177,33 +177,33 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 
 ### Casos y conjuntos
 
-`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 21 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11 y 5 para las decisiones sobre el PR #23 y las reglas para Luna (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
+`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 24 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11, 5 para las decisiones sobre el PR #23 y las reglas para Luna, y 3 para los pedidos de archivos (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
 
 | Conjunto | Casos | Qué es | Cómo se corre |
 | --- | ---: | --- | --- |
 | `nucleo` | 84 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
-| `completo` | 181 | El banco entero: el núcleo y 97 casos más | `npm run banco -- --conjunto=completo` |
+| `completo` | 184 | El banco entero: el núcleo y 100 casos más | `npm run banco -- --conjunto=completo` |
 
-Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (97). Correr `completo` corre los 181.
+Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (100). Correr `completo` corre los 184.
 
 | Tipo de caso | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| normal | 55 | 139 |
+| normal | 55 | 138 |
 | ambigua | 8 | 15 |
 | escritura | 7 | 7 |
-| fuera de alcance | 8 | 14 |
+| fuera de alcance | 8 | 18 |
 | seguimiento | 6 | 6 |
-| **Total** | **84** | **181** |
+| **Total** | **84** | **184** |
 
 | Herramienta esperada | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| `resumen` | 20 | 41 |
+| `resumen` | 20 | 40 |
 | `ventas` | 17 | 36 |
 | `existencias` | 13 | 39 |
 | `perdidas` | 4 | 9 |
 | `pendientes_revision` | 4 | 13 |
 | `buscar_productos` | 3 | 7 |
-| ninguna (ambiguas, escritura y fuera de alcance) | 23 | 36 |
+| ninguna (ambiguas, escritura y fuera de alcance) | 23 | 40 |
 | ambiguas que además aceptan `ventas` por separado (dentro de «ninguna») | 3 | 3 |
 
 ### Casos de las pistas corregidas el 30/11
@@ -232,12 +232,18 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (97). Co
 
 `V22-e` e `I02-f` esperan la búsqueda: Bacardí no está en el catálogo sintético (como C07-a). En `V14-d` el ejecutor compara por producto base, como en el resto del banco: mide que se pida la michelada gallo o su base, y la regla de dar la cifra de la presentación la cubre `bot/pruebas/herramientas.test.ts` (`pedida: true`).
 
+### Casos de los pedidos de archivos (2/12)
+
+Julio decidió que todo pedido de generar o enviar un PDF, un Excel, un archivo, una imagen o una gráfica recibe una frase fija («No tengo la capacidad de generar PDF con el plan mensual adquirido para este bot»), sin herramientas: `C09-b`, `C09-c`, `C09-d` y `C09-e`.
+
+`C09-b` («pasame el PDF») esperaba antes `resumen(ayer)`; Julio lo cambió el 2/12. Volverá a cambiar cuando entre el PDF a pedido (sesión H2).
+
 **Antes de la primera ronda** el ejecutor hace lo mismo que el Worker: si las pistas dicen «busque «X»» y no son ambiguas, la búsqueda previa del servidor va en el contexto del modelo. Y una llamada con una categoría que no es del catálogo recibe el error del servidor (válidas y sugeridas), para que el modelo la corrija en la ronda siguiente.
 
 ### Cómo se escribe lo esperado
 
 - **Fecha de referencia fija:** miércoles 25/11/2026 a las 10:00 de Guatemala. Los períodos se comparan ya resueltos: «ayer» y «hace 1 día» valen lo mismo.
-- **Manda el contrato en el período:** como en `V16-a` (decisión de Julio) y en `V03-d`, `V12-b` y `V14-a`, si la frase no dice cuándo, se espera `periodo` nulo, aunque la columna «Función y parámetros esperados» de la fila ponga uno. Excepciones: «¿cómo va la venta?» (`V01-d`) es `hoy`, como «¿cómo vamos?» o «¿cuánto llevamos?» sin producto ni otra fecha; con producto, «¿cómo va la Corona?» (`V21-c`) sigue su fila: `este_mes` (decisión de Julio, §3); «¿qué tal la noche?» es `ayer`, y C09 («pasame el PDF») da el resumen de `ayer` porque la fila lo fija.
+- **Manda el contrato en el período:** como en `V16-a` (decisión de Julio) y en `V03-d`, `V12-b` y `V14-a`, si la frase no dice cuándo, se espera `periodo` nulo, aunque la columna «Función y parámetros esperados» de la fila ponga uno. Excepciones: «¿cómo va la venta?» (`V01-d`) es `hoy`, como «¿cómo vamos?» o «¿cuánto llevamos?» sin producto ni otra fecha; con producto, «¿cómo va la Corona?» (`V21-c`) sigue su fila: `este_mes` (decisión de Julio, §3); «¿qué tal la noche?» es `ayer`, y C09 («mandame el reporte de ayer») da el resumen de `ayer`.
 - **Comparación por subconjunto:** solo se revisa lo que el caso declara; productos y categorías son excluyentes (CONTRATO §4.4).
 - **C06:** vale dar los productos por separado solo cuando la pregunta trae el verbo («se vendieron»); sin él, se espera que pregunte.
 - **Preguntas sin verbo** (`V13-c`, `V14-b`, `V18-c`, `V19-d`, `V20-b`, `V20-c`, `V21-b`: «¿cuántos baldes?», «¿cuántas coronitas?»…): no dicen si preguntan por lo vendido o por lo que hay. Aunque la fila pone `ventas`, son `ambigua` y se espera que pregunte, con la regla de C05 (decisión de Julio). Están en el conjunto `completo`.
@@ -267,9 +273,9 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (97). Co
 
 | Casos en el global | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| Cuentan para el 95 % | 61 | 151 |
+| Cuentan para el 95 % | 61 | 154 |
 
-- **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)`.
+- **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)` si pide «el reporte» y ninguna si pide un archivo.
 - El banco mide qué herramienta y qué parámetros elige el modelo, o que no llame a ninguna. **No revisa el texto de la respuesta:** ni la respuesta fija de escritura, ni la aclaración, ni las **cifras inventadas**. El objetivo sigue siendo 0: en el Worker lo impide la guarda de cifras, probada en `bot/pruebas/guarda_cifras.test.ts`.
 - El informe da el p95 del tiempo por pregunta (CA-12).
 - Se corre con Luna y con Haiku; se elige el que mejor salga. Solo si los dos fallan se prueba un modelo mayor.

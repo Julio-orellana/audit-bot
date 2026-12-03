@@ -19,7 +19,10 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
 ## 3. Cómo responde
 
 - Usa los mismos términos y las mismas palabras prohibidas que el PDF (002 §5).
-- Cada respuesta con cifras dice el período en palabras («del lunes 16 al domingo 22 de noviembre»). Si el período incluye hoy o ayer, agrega «datos hasta las 2:15 a. m.».
+- **Estilo (2/12/2026).** La primera línea es la respuesta, con su cifra («Ayer se vendieron 115 Gallo.»). Como máximo 4 renglones, salvo las listas que pidió el dueño; el desglose, solo con lo mayor que cero. Para separar datos en un renglón se usa « | ».
+- **Trato:** siempre de usted («Ayer vendió Q575 y ganó Q146 (antes de gastos fijos).»), en plantillas, textos fijos y lo que redacta el modelo. Junto a la ganancia va siempre «(antes de gastos fijos)».
+- Cada respuesta con cifras dice el período con palabras cortas («hoy», «ayer», «el lunes 30», «esta semana»), sin el año si es el actual. Solo si el período incluye hoy agrega «Datos hasta las 7:30 p. m.».
+- **Pedidos de archivos** (PDF, Excel, archivo, imagen o gráfica): «No tengo la capacidad de generar PDF con el plan mensual adquirido para este bot.», con el nombre de lo que pidió, sin datos y sin llamar a ninguna función ni al modelo.
 - **Producto ambiguo:** si la búsqueda da varios productos base (por ejemplo `Gallo` y `Gallo lata`), los muestra por separado o pregunta cuál. Nunca suma productos base distintos.
 - **Producto que no existe:** lo dice y sugiere los nombres más parecidos.
 - **Pedidos de escritura** («anotá 2 cervezas», «borrá esa venta»): responde «Solo puedo consultar. Para registrar o corregir algo, use Audit App», sin llamar a ninguna función.
@@ -30,7 +33,7 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
   | --- | --- |
   | Llega un mensaje que no es texto | «Por ahora solo entiendo mensajes de texto» |
   | Llega un texto de más de 1000 caracteres (A2-09) | «Ese mensaje es muy largo. Escríbame la pregunta en pocas palabras…» |
-  | Se llegó al tope de gasto o de mensajes | «Por hoy ya no puedo contestar más preguntas. Mañana a las 7:00 llega el reporte de siempre» |
+  | Se llegó al tope de gasto o de mensajes | «Por hoy ya no puedo contestar más preguntas. Mañana a las 6:47 llega el reporte de siempre» |
   | Falla la base o el modelo | «No pude consultar los datos en este momento. Intente en unos minutos» |
   | El modelo redactó sin consultar nada, o pidió aclarar sin opciones (A2-16) | «No me quedó claro qué necesita. Escríbame la pregunta completa, por ejemplo…» |
 
@@ -70,14 +73,14 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
   - **Secretos y despliegue** (A2-12, A2-13): `.gitignore` cubre `.dev.vars` y `.dev.vars.<entorno>`; `wrangler` está fijado con versión exacta en `bot/package.json` y en el lockfile.
   - **Concurrencia** (A2-04): KV no da exclusión. Para el MVP se mitiga con el orden de la admisión y queda un riesgo residual escrito en plan §6; la solución con Durable Objects es del sprint 2 (tasks.md).
 - **R3. Respuesta inmediata.** El Worker responde 200 a Telegram antes de procesar (`ctx.waitUntil`). Todo el proceso dura menos de 25 s, y cada petición al modelo, menos de 15 s. El envío a Telegram tiene un plazo propio: 29 s desde que llegó el mensaje. Cada `sendMessage` espera como mucho **lo que queda** de ese plazo (y nunca más de 10 s); sin tiempo, no se envía y se registra `telegram_tiempo` (A2-11). Si se acaba el tiempo:
-  - **con datos de alguna función que no sea `buscar_productos`**, se responde con la plantilla armada con esos resultados (la de R1), con el período y «datos hasta». Su última línea es fija: «Esto es lo que alcancé a consultar; puede faltar información.» Se registra `fuera_de_tiempo_plantilla`;
+  - **con datos de alguna función que no sea `buscar_productos`**, se responde con la plantilla armada con esos resultados (la de R1), con el período. Su última línea es fija: «Esto es lo que alcancé a consultar; puede faltar información.» Se registra `fuera_de_tiempo_plantilla`;
   - **sin ningún resultado, o solo con resultados de `buscar_productos`**, se envía la respuesta fija de falla: una lista de productos sola no contesta la pregunta.
 - **R4. Topes.**
   - Gasto diario en USD (`PRESUPUESTO_DIARIO_USD`), calculado con los tokens que informa OpenAI y los precios en variables.
   - **El gasto se reserva antes de gastarlo** (A2-05). Al admitir una pregunta se reserva lo que queda del presupuesto, hasta la cota de una pregunta; antes de cada petición al modelo se comprueba que lo reservado alcance para su entrada (por una cota en bytes) y el tope de salida baja a lo que queda. Si no alcanza, la petición no se hace. Al terminar, la reserva se cambia por el costo real. Una respuesta sin `usage` no vale como costo cero: una petición de costo desconocido se cobra por su cota. Un precio en 0 no se acepta.
   - Mensajes por chat por día y por minuto. Con el cupo ya agotado y el aviso ya dado, los mensajes siguientes se descartan **sin escribir nada** en KV (A2-15).
   - Los dos topes se reinician a medianoche de Guatemala.
-- **R5. Registros técnicos** solo con: hash del chat, función llamada, duración, tokens, costo y código de error. **Nunca** el texto de la pregunta ni de la respuesta. `funcion` es una lista cerrada —las 6 funciones y los motivos internos—: un nombre que no esté en ella sale como `desconocida` (A2-06).
+- **R5. Registros técnicos** solo con: hash del chat, función llamada, duración (total y por fase), tokens, costo y código de error. **Nunca** el texto de la pregunta ni de la respuesta. `funcion` es una lista cerrada —las 6 funciones y los motivos internos—: un nombre que no esté en ella sale como `desconocida` (A2-06).
 - **R6. Duplicados.** Un mismo `update_id` se procesa una sola vez. La marca del update se escribe antes de llamar a Telegram o al modelo. Dos entregas **simultáneas** del mismo update pueden pasar las dos: es parte del riesgo residual de A2-04 (plan §6).
 
 ## 6. Criterios de aceptación

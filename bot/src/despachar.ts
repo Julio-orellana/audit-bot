@@ -21,9 +21,10 @@ import { enviarMensaje, type Plazo } from "./telegram";
 
 /** El Cron Trigger del reporte, igual que en wrangler.toml: `scheduled` lo distingue por este texto. */
 export const CRON_REPORTE = "47 12 * * *";
-const urlDe = (flujo: string) => `https://api.github.com/repos/Julio-orellana/audit-bot/actions/workflows/${flujo}/dispatches`;
-export const URL_DESPACHO = urlDe("reporte-diario.yml");
-export const URL_DESPACHO_PDF = urlDe("pdf-a-pedido.yml");
+export const URL_DESPACHO =
+  "https://api.github.com/repos/Julio-orellana/audit-bot/actions/workflows/reporte-diario.yml/dispatches";
+export const URL_DESPACHO_PDF =
+  "https://api.github.com/repos/Julio-orellana/audit-bot/actions/workflows/pdf-a-pedido.yml/dispatches";
 export const CUERPO_DESPACHO = { ref: "main", inputs: { tipo: "auto", destino: "duenos" } } as const;
 /** GitHub rechaza las peticiones sin User-Agent; este no dice nada de quién lo usa. */
 export const AGENTE = "aylupita-reportes-bot";

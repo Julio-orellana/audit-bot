@@ -31,12 +31,13 @@ PARAMETROS_DEL_CONTRATO = {
     "buscar_productos": {"texto"},
     "categorias": set(),
     "registros_tardios": {"antes_de", "desde_registro", "hasta_registro"},
+    "compras_desde": {"desde"},
 }
 
 # Las funciones del esquema `reportes` (CONTRATO §2).
 FUNCIONES = {
     "info", "normalizar", "productos", "ventas", "perdidas",
-    "resumen_diario", "existencias", "para_revisar", "corte_datos",
+    "resumen_diario", "existencias", "para_revisar", "corte_datos", "compras",
 }
 
 GT = timezone(timedelta(hours=-6))

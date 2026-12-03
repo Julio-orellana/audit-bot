@@ -5,8 +5,7 @@
  * lee archivos en tiempo de ejecución. Cada uno se traduce de `:nombre` a `$n` con las
  * reglas de `db/consultas/CONTRATO.md` §1.1, igual que `reporte/consultas.py`.
  *
- * Toda consulta corre en su propia transacción READ ONLY. Antes de la primera, cada
- * conexión comprueba que es `reportes_lector` y que la versión mayor del contrato es 1.
+ * Toda consulta corre en una transacción READ ONLY. Antes de la primera, cada conexión comprueba que es `reportes_lector` y que la versión mayor del contrato es 1.
  * Los errores salen con un código cerrado; el mensaje de la base nunca sale de aquí.
  */
 import { Client, types as tiposPg, type CustomTypesConfig } from "pg";
@@ -250,42 +249,77 @@ async function conectar(cadena: string, opciones: OpcionesLector): Promise<Clien
   }
 }
 
+interface Trabajo {
+  sql: string;
+  valores: unknown[];
+  resolver(filas: Fila[]): void;
+  rechazar(error: ErrorBase): void;
+}
+
 /**
  * Abre una conexión de solo lectura. Un `Lector` por mensaje (003 plan §7), cerrado al
  * terminar con `cerrar()`. Las consultas de un mismo lector corren una tras otra, aunque
- * se pidan en paralelo: cada una necesita su propia transacción en la misma conexión.
+ * se pidan en paralelo. Las que estén esperando a la vez comparten una transacción READ
+ * ONLY, y la verificación del rol y de la versión va dentro de la primera: cada BEGIN y
+ * cada COMMIT son un viaje de ida y vuelta a la base. Cada resultado se entrega sin esperar
+ * el COMMIT: en solo lectura no cambia nada.
  */
 export async function abrirLector(cadena: string, opciones: OpcionesLector = {}): Promise<Lector> {
   const cliente = await conectar(cadena, opciones);
-  let verificada: Promise<void> | null = null;
-  let cola: Promise<unknown> = Promise.resolve();
+  const cola: Trabajo[] = [];
+  let turno: Promise<void> | null = null;
+  let verificada = false;
+  /** La verificación falló: falla igual en cada consulta de esta conexión. */
+  let rechazada: ErrorBase | null = null;
   let cerrado = false;
 
-  async function enTransaccion(sql: string, valores: unknown[]): Promise<Fila[]> {
+  async function verificar(): Promise<void> {
+    const quien = await cliente.query("SELECT current_user::text AS usuario", []);
+    if (quien.rows[0]?.usuario !== ROL_LECTOR) throw new ErrorBase("base_rol_incorrecto");
+    const consulta = cargar("info");
+    const info = await cliente.query(consulta.sql, argumentos(consulta, {}));
+    const mayor = Number(String(info.rows[0]?.version ?? "").split(".", 1)[0]);
+    if (mayor !== VERSION_MAYOR) throw new ErrorBase("base_version_incompatible");
+    verificada = true;
+  }
+
+  /** Una transacción con todo lo que haya en la cola. Nunca lanza: cada falla va a su consulta. */
+  async function transaccion(): Promise<void> {
+    let actual: Trabajo | undefined;
     try {
       await cliente.query("BEGIN TRANSACTION READ ONLY");
-      const { rows } = await cliente.query(sql, valores);
+      if (!verificada) {
+        await verificar().catch((error: unknown) => {
+          rechazada = aErrorBase(error);
+          throw rechazada;
+        });
+      }
+      while ((actual = cola.shift()) !== undefined) {
+        actual.resolver((await cliente.query(actual.sql, actual.valores)).rows as Fila[]);
+      }
       await cliente.query("COMMIT");
-      return rows;
     } catch (error) {
+      // Si falló antes de empezar una consulta, la falla es de la primera que esperaba. Las
+      // demás siguen en la cola y van en otra transacción.
+      (actual ?? (rechazada === null ? cola.shift() : undefined))?.rechazar(aErrorBase(error));
       await cliente.query("ROLLBACK").catch(() => {});
-      throw aErrorBase(error);
     }
   }
 
-  async function verificar(): Promise<void> {
-    const [quien] = await enTransaccion("SELECT current_user::text AS usuario", []);
-    if (quien?.usuario !== ROL_LECTOR) throw new ErrorBase("base_rol_incorrecto");
-    const consulta = cargar("info");
-    const [fila] = await enTransaccion(consulta.sql, argumentos(consulta, {}));
-    const mayor = Number(String(fila?.version ?? "").split(".", 1)[0]);
-    if (mayor !== VERSION_MAYOR) throw new ErrorBase("base_version_incompatible");
+  async function atender(): Promise<void> {
+    while (cola.length > 0) {
+      if (rechazada === null) await transaccion();
+      if (rechazada !== null) for (const trabajo of cola.splice(0)) trabajo.rechazar(rechazada);
+    }
+    turno = null;
   }
 
-  function enCola<T>(trabajo: () => Promise<T>): Promise<T> {
-    const resultado = cola.then(trabajo, trabajo);
-    cola = resultado.catch(() => {});
-    return resultado;
+  function encolar(sql: string, valores: unknown[]): Promise<Fila[]> {
+    return new Promise((resolver, rechazar) => {
+      cola.push({ sql, valores, resolver, rechazar });
+      // Empieza en la siguiente vuelta: así entran juntas las que se piden con `Promise.all`.
+      turno ??= Promise.resolve().then(atender);
+    });
   }
 
   const lector: Lector = {
@@ -293,13 +327,8 @@ export async function abrirLector(cadena: string, opciones: OpcionesLector = {})
       // Los errores del llamador (nombre o parámetros) salen antes de tocar la base.
       const consulta = cargar(nombre);
       const lista = argumentos(consulta, valores);
-      return enCola(async () => {
-        if (cerrado) throw new ErrorBase("base_no_disponible");
-        // Si la verificación falla, falla igual en cada consulta de esta conexión.
-        verificada ??= verificar();
-        await verificada;
-        return (await enTransaccion(consulta.sql, lista)) as F[];
-      });
+      if (cerrado) return Promise.reject(new ErrorBase("base_no_disponible"));
+      return encolar(consulta.sql, lista) as Promise<F[]>;
     },
     async una<F extends Fila = Fila>(nombre: NombreConsulta, valores: Valores = {}): Promise<F> {
       const filas = await lector.consulta<F>(nombre, valores);
@@ -309,7 +338,7 @@ export async function abrirLector(cadena: string, opciones: OpcionesLector = {})
     async cerrar() {
       if (cerrado) return;
       cerrado = true;
-      await cola;
+      await turno;
       await cliente.end().catch(() => {});
     },
   };

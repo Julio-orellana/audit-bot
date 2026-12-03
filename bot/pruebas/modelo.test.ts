@@ -440,6 +440,16 @@ describe("configuración", () => {
     expect(crearAdaptador({ MODELO_PROVEEDOR: " OpenAI ", MODELO_ID: "x", OPENAI_API_KEY: "k" }).proveedor).toBe("openai");
   });
 
+  test("MODELO_ESFUERZO: sin ella no se manda `reasoning`; con una inválida, modelo_config", async () => {
+    const con = (MODELO_ESFUERZO?: string) => crearAdaptador({ ...envCon("openai"), MODELO_ESFUERZO });
+    const normal = await correr("openai", [{ texto: "GRACIAS" }], { adaptador: con() });
+    expect(normal.peticiones[0]!.cuerpo).not.toHaveProperty("reasoning");
+    vi.restoreAllMocks();
+    const bajo = await correr("openai", [{ texto: "GRACIAS" }], { adaptador: con(" Low ") });
+    expect(bajo.peticiones[0]!.cuerpo.reasoning).toEqual({ effort: "low" });
+    expect(() => con("minimal")).toThrowError("modelo_config");
+  });
+
   test("los códigos de error son una lista cerrada de identificadores", () => {
     for (const codigo of CODIGOS_MODELO) expect(codigo).toMatch(/^modelo_[a-z]+$/);
   });

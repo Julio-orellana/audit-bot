@@ -11,6 +11,7 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 | `src/modelo/` | Interfaz común y los adaptadores de OpenAI (Responses API) y Anthropic (Messages API); rondas y tiempos límite en `conversar.ts` |
 | `src/herramientas/` | Las 6 funciones fijas, con esquema estricto (`db/consultas/CONTRATO.md` §4) |
 | `src/guarda_cifras.ts` y `src/plantilla.ts` | Ningún número sale sin respaldo; si falta, se envía la plantilla armada con los resultados |
+| `src/respuesta_directa.ts` | Cuándo contesta el servidor con la plantilla, sin la segunda petición al modelo: una sola consulta clara y una pregunta que el diccionario entiende entera |
 | `src/campos.ts` | El tipo de cada campo de los resultados (dinero, cantidad, fecha…). Una columna nueva se clasifica aquí: sin tipo no respalda nada y `pruebas/campos.test.ts` falla |
 | `src/aclaracion.ts` | Las opciones de una aclaración («¿vendidos o los que quedan?»), validadas como se van a ejecutar, y las palabras clave con que el dueño elige una |
 | `src/textos.ts` | Respuestas fijas, intenciones cerradas (lo único que el modelo puede elegir sin consultar) e instrucciones del modelo |
@@ -104,6 +105,16 @@ Orden para pasar a producción: medir el modelo con el banco (abajo), desplegar 
 
 Para cambiar de modelo se editan `MODELO_ID` y los dos precios del entorno, y se despliega: el costo de cada pregunta se calcula con esos precios.
 
+`MODELO_ESFUERZO` (opcional, solo con OpenAI) baja el esfuerzo de razonamiento del modelo. Antes de ponerlo en `wrangler.toml` se mide con `npm run banco -- --modelo=real --esfuerzo=low`: tiene que cumplir `banco-preguntas.md` §8.
+
+### Ver cuánto tarda cada fase
+
+```bash
+npx --no-install wrangler tail --env produccion --format json | jq -r '.logs[].message[]'
+```
+
+Cada pregunta deja una línea `"evento":"mensaje"`, sin texto, con sus milisegundos: `ms_admision` (KV), `ms_busqueda_previa`, `ms_modelo` (uno por petición), `ms_herramientas` (uno por consulta), `ms_guarda`, `ms_envio` (Telegram) y `duracion_ms`, hasta quedar enviada la respuesta. En Workers el reloj solo avanza con la red: lo que es puro cálculo, como la guarda, marca 0.
+
 ## Reporte diario a la hora (Cron Trigger, 002)
 
 GitHub atrasa los horarios de `.github/workflows/reporte-diario.yml` hasta un día entero. El Worker de **producción** tiene un Cron Trigger a las 12:47 UTC (6:47 a. m. en Guatemala, `[env.produccion.triggers]` de `wrangler.toml`) que le pide a GitHub correr ese flujo con `workflow_dispatch`, `ref: main`, `tipo: auto` y `destino: duenos` (`src/despachar.ts`). Desarrollo no tiene Cron Trigger. Los horarios de GitHub se quedan de respaldo: el flujo no envía dos veces el mismo reporte y, sin fecha, revisa también los dos días anteriores.
@@ -159,7 +170,7 @@ Al cambiar de modelo: los dos precios del entorno tienen que ser los de ese mode
 
 ```bash
 npm run banco                          # modelo falso que contesta lo esperado, conjunto núcleo: 84/84
-npm run banco -- --conjunto=completo   # el banco entero: 181/181
+npm run banco -- --conjunto=completo   # el banco entero: 184/184
 npm run banco -- --modelo=errado       # modelo falso que se equivoca: termina con código 1
 ```
 
@@ -177,6 +188,7 @@ npm run banco -- --modelo=real --modelo-id=gpt-6.1-terra --precio-entrada=1 --pr
 | `--conjunto=nucleo\|completo` | Qué casos correr (`banco-preguntas.md` §8). Por defecto, `nucleo`. Vale también con los modelos falsos |
 | `--modelo-id=<id>` | Qué modelo medir. Por defecto, el `MODELO_ID` de desarrollo |
 | `--proveedor=openai\|anthropic` | Por defecto, el `MODELO_PROVEEDOR` de desarrollo. Con `anthropic` la clave es `ANTHROPIC_API_KEY` |
+| `--esfuerzo=none\|low\|medium\|high\|xhigh\|max` | El esfuerzo de razonamiento (OpenAI). Sin la opción decide el proveedor |
 | `--precio-entrada`, `--precio-salida` | USD por millón de tokens, para el costo. Si el modelo es el de algún entorno de `wrangler.toml`, se toman de ahí |
 | `--salida=<ruta>` | Dónde escribir el informe. Por defecto, `banco/resultados-<modelo>.md` (con `completo`, `resultados-<modelo>-completo.md`) |
 | `--en-seco` | Sin clave ni red: comprueba que todo carga y arma la primera petición |

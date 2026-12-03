@@ -587,10 +587,10 @@ function tieneRespaldo(cifra: Cifra, respaldo: Respaldo, afirmada: boolean): boo
 
 /**
  * La única cifra fija del bot: la hora del reporte («el PDF llega cada mañana a las
- * 7:00», banco C09). Se quita de la respuesta antes de revisarla, solo con esa forma:
- * un «7» en cualquier otro lugar sigue necesitando respaldo.
+ * 6:47», banco C09). Se quita de la respuesta antes de revisarla, solo con esa forma:
+ * un «6:47» en cualquier otro lugar sigue necesitando respaldo.
  */
-const HORA_DEL_REPORTE = /\ba las 7(?::00)?(?!\d|:\d)(?:\s*(?:a\.\s?m\.|am\b|de la mañana))?/g;
+const HORA_DEL_REPORTE = /\ba las 6:47(?!\d)(?:\s*(?:a\.\s?m\.|am\b|de la mañana))?/g;
 /** El número de una lista («1. Gallo…») ordena renglones: no es una cifra del negocio. */
 const NUMERO_DE_LISTA = /^([ \t]*)\d{1,2}[.)][ \t]+(?=\S)/gm;
 

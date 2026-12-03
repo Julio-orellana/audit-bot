@@ -56,9 +56,17 @@ export function entradaOpenai(mensajes: readonly Mensaje[]): unknown[] {
   return entrada;
 }
 
-export function cuerpoOpenai(modelo: string, solicitud: Solicitud): Record<string, unknown> {
+/**
+ * Cuánto razona el modelo antes de contestar (`reasoning.effort`). Menos esfuerzo es menos
+ * espera. `gpt-6-luna` acepta estos valores; si no se manda ninguno usa `medium`.
+ */
+export const ESFUERZOS = ["none", "low", "medium", "high", "xhigh", "max"] as const;
+export type Esfuerzo = (typeof ESFUERZOS)[number];
+
+export function cuerpoOpenai(modelo: string, solicitud: Solicitud, esfuerzo?: Esfuerzo): Record<string, unknown> {
   return {
     model: modelo,
+    ...(esfuerzo === undefined ? {} : { reasoning: { effort: esfuerzo } }),
     // Nada de la conversación queda guardado en OpenAI (spec R2, tech-stack).
     store: false,
     // Por lo mismo, el razonamiento tiene que venir cifrado para poder reenviarlo en la
@@ -121,13 +129,13 @@ export function leerRespuestaOpenai(json: unknown): Turno {
   return { texto: trozos.join("").trim(), llamadas, uso, crudo: json.output };
 }
 
-export function adaptadorOpenai(clave: string, modelo: string): Adaptador {
+export function adaptadorOpenai(clave: string, modelo: string, esfuerzo?: Esfuerzo): Adaptador {
   return {
     proveedor: "openai",
     modelo,
     async pedir(solicitud, senal) {
       const { http, ok, json } = await pedirJson(
-        URL_OPENAI, { authorization: `Bearer ${clave}` }, cuerpoOpenai(modelo, solicitud), senal,
+        URL_OPENAI, { authorization: `Bearer ${clave}` }, cuerpoOpenai(modelo, solicitud, esfuerzo), senal,
       );
       if (!ok) throw new ErrorModelo("modelo_http", http, undefined, detalleDelProveedor(json));
       return leerRespuestaOpenai(json);

@@ -4,13 +4,15 @@
  * elegido como secreto (`OPENAI_API_KEY` o `ANTHROPIC_API_KEY`).
  */
 import { adaptadorAnthropic } from "./anthropic.ts";
-import { adaptadorOpenai } from "./openai.ts";
+import { adaptadorOpenai, ESFUERZOS, type Esfuerzo } from "./openai.ts";
 import { ErrorModelo, type Adaptador } from "./tipos.ts";
 
 /** Solo lo que hace falta del entorno: sirve para el Worker y para el banco (`process.env`). */
 export interface ConfiguracionModelo {
   MODELO_PROVEEDOR?: string;
   MODELO_ID?: string;
+  /** Esfuerzo de razonamiento de OpenAI (`ESFUERZOS`). Vacío: el que traiga el modelo. */
+  MODELO_ESFUERZO?: string;
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
 }
@@ -23,7 +25,9 @@ export function crearAdaptador(config: ConfiguracionModelo): Adaptador {
   if (proveedor === "openai") {
     const clave = config.OPENAI_API_KEY?.trim();
     if (!clave) throw new ErrorModelo("modelo_config");
-    return adaptadorOpenai(clave, modelo);
+    const esfuerzo = config.MODELO_ESFUERZO?.trim().toLowerCase() || undefined;
+    if (esfuerzo !== undefined && !(ESFUERZOS as readonly string[]).includes(esfuerzo)) throw new ErrorModelo("modelo_config");
+    return adaptadorOpenai(clave, modelo, esfuerzo as Esfuerzo | undefined);
   }
   if (proveedor === "anthropic") {
     const clave = config.ANTHROPIC_API_KEY?.trim();

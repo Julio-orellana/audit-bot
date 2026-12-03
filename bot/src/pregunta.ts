@@ -15,7 +15,9 @@
  *   - si se acaba el tiempo con resultados en mano (que no sean solo búsquedas de
  *     productos), se responde con la plantilla y su aviso (spec R3);
  *   - si las pistas del diccionario ya dicen qué producto buscar, el servidor lo busca antes
- *     de llamar al modelo (`busquedaPrevia`) y le pasa el resultado.
+ *     de llamar al modelo (`busquedaPrevia`) y le pasa el resultado;
+ *   - si la consulta fue una sola y clara, la respuesta la arma el servidor y el modelo no
+ *     redacta (`respuesta_directa.ts`).
  *
  * No envía nada a Telegram ni escribe el registro final: devuelve el texto, los datos del
  * registro y, si el texto es una aclaración, sus opciones; de enviar, registrar y activar
@@ -27,7 +29,7 @@ import {
 } from "./aclaracion";
 import { abrirLector, type Consultor, type Lector } from "./consultas";
 import type { Env } from "./env";
-import { ahoraEnGuatemala, horaYDia } from "./formato";
+import { ahoraEnGuatemala, datosHasta, periodoCorto } from "./formato";
 import { revisarCifras } from "./guarda_cifras";
 import { crearContexto, ejecutarHerramienta, HERRAMIENTAS } from "./herramientas";
 import {
@@ -36,10 +38,12 @@ import {
 } from "./modelo";
 import { armarPlantilla } from "./plantilla";
 import { registrar, type Registro } from "./registro";
+import { detallePedido, respuestaDirecta } from "./respuesta_directa";
 import { guardarUltima, leerUltima } from "./seguimiento";
+import { buscarSinonimos, formatoPedido } from "./sinonimos";
 import {
   busquedasDelDiccionario, instrucciones, INTENCIONES, intencionCerrada, mensajeDeOpcionElegida, mensajeParaModelo,
-  preguntaEntreProductos, sinMarkdown, sinPalabrasProhibidas, TEXTOS,
+  noDisponible, preguntaEntreProductos, sinMarkdown, sinPalabrasProhibidas, TEXTOS,
 } from "./textos";
 import { costoUsd, liquidarGasto, type Reserva, type Topes } from "./topes";
 
@@ -58,6 +62,8 @@ export interface OpcionesPregunta {
   reloj?: () => number;
   /** `false` apaga la búsqueda previa: para las pruebas que siguen el camino en que busca el modelo. */
   busquedaPrevia?: boolean;
+  /** `false` apaga la respuesta directa: para las pruebas de lo que redacta el modelo. */
+  respuestaDirecta?: boolean;
 }
 
 export interface RespuestaPregunta {
@@ -70,19 +76,28 @@ export interface RespuestaPregunta {
    * se guardan: las activa `index.ts` solo después de entregarle la pregunta al dueño (A2-08).
    */
   aclaracion?: Opcion[];
+  /**
+   * Lo que se guarda o se cierra sin que el dueño lo espere: la conexión, el gasto real y la
+   * última consulta. Ya está en marcha; `index.ts` lo espera después de enviar. Nunca falla.
+   */
+  cierre: Promise<unknown>;
 }
 
 /** Tiempo para cerrar la conexión al terminar; si una consulta quedó colgada, no se la espera. */
 const CIERRE_MS = 1_000;
 
 /**
- * Junto a `datos_hasta` (un instante ISO) se agrega la misma hora ya escrita como en
- * el PDF, para que el modelo la copie en lugar de convertirla: «11:48 p. m. del
- * miércoles 18 de noviembre».
+ * Las fechas ya escritas como se dicen, para que el modelo las copie en lugar de
+ * convertirlas: `periodo_corto` («ayer», «el lunes 30») y, solo si el período incluye hoy,
+ * `datos_hasta_texto` («7:30 p. m.»). Con uno ya cerrado no hace falta decir hasta qué hora.
  */
-export function conTextoDeCorte(resultado: Resultado): Resultado {
-  const texto = horaYDia(resultado.datos_hasta);
-  return texto === null ? resultado : { ...resultado, datos_hasta_texto: texto };
+export function conFechasEscritas(resultado: Resultado, hoy: string): Resultado {
+  const periodo_corto = periodoCorto(resultado.periodo_resuelto, hoy);
+  const datos_hasta_texto = datosHasta(resultado, hoy);
+  return {
+    ...resultado, ...(periodo_corto === null ? {} : { periodo_corto }),
+    ...(datos_hasta_texto === null ? {} : { datos_hasta_texto }),
+  };
 }
 
 /**
@@ -157,6 +172,11 @@ export async function busquedaPrevia(
   return (hechas ?? []).filter((e) => codigoDeError(e.resultado) === undefined);
 }
 
+/** ¿El diccionario ya ve que habrá que consultar la base? Un saludo no la toca. */
+function hablaDeDatos(pregunta: string): boolean {
+  return buscarSinonimos(pregunta).some((c) => c.clase === "producto" || (c.clase === "intencion" && c.entrada.funcion !== null));
+}
+
 /** La herramienta con datos que respondió la pregunta (la última), para el registro. */
 function funcionPrincipal(conversacion: Conversacion): string {
   const nombres = conversacion.ejecuciones.map((e) => e.nombre);
@@ -183,7 +203,7 @@ export async function responderPregunta(
     const codigo = error instanceof ErrorModelo ? error.codigo : "modelo_config";
     // No se llamó al modelo: la reserva se suelta.
     await liquidarGasto(env, ahora, reserva.id, 0).catch(fallaDeKv);
-    return { texto: TEXTOS.falla, registro: { evento: "error", funcion: "modelo", codigo_error: codigo } };
+    return { texto: TEXTOS.falla, registro: { evento: "error", funcion: "modelo", codigo_error: codigo }, cierre: Promise.resolve() };
   }
 
   // La base se abre solo si el modelo pide una herramienta: un saludo o un pedido de
@@ -198,13 +218,21 @@ export async function responderPregunta(
   const contexto = crearContexto(consultor, ahora);
 
   const reloj = opciones.reloj ?? Date.now;
+  const hoy = ahoraEnGuatemala(ahora).dia;
+
+  // Si la pregunta habla de datos, la conexión se abre ya, mientras el modelo decide qué
+  // consultar: abrirla, verificarla y leer `corte.sql` no hacen esperar a la primera consulta.
+  if (opciones.busquedaPrevia !== false && hablaDeDatos(pregunta)) void contexto.datosHasta().catch(() => undefined);
 
   // ¿Es la respuesta corta a una aclaración pendiente? Leerla la gasta: si el mensaje no
   // elige una opción, va como pregunta nueva y la aclaración ya no existe.
-  const pendientes = await tomarAclaracion(env, chat, ahora).catch(() => {
-    fallaDeKv();
-    return null;
-  });
+  const [pendientes, ultimas] = await Promise.all([
+    tomarAclaracion(env, chat, ahora).catch(() => {
+      fallaDeKv();
+      return null;
+    }),
+    leerUltima(env, chat, ahora).catch(() => []),
+  ]);
   const elegidas = pendientes === null ? null : opcionesElegidas(pregunta, pendientes);
   if (elegidas !== null) {
     const funcion = elegidas.length === 1 ? elegidas[0]!.herramienta : elegidas.length === 2 ? "las_dos" : "todas";
@@ -216,15 +244,20 @@ export async function responderPregunta(
   let texto = "";
   /** Las opciones de una aclaración nueva, ya validadas. `undefined`: el modelo no mandó bloque. */
   let aclaracion: Opcion[] | null | undefined;
+  let msPrevia = 0;
+  /** El cierre de la conexión: se empieza al terminar de consultar y no se espera para contestar. */
+  let cerrada: Promise<unknown> = Promise.resolve();
   try {
     // Con una opción elegida el modelo no recibe el texto del dueño ni la consulta anterior:
     // solo las consultas que ejecutó el servidor y sus resultados.
-    const anteriores = elegidas === null ? await leerUltima(env, chat, ahora).catch(() => []) : [];
+    const anteriores = elegidas === null ? ultimas : [];
     const ejecutar = async (nombre: string, argumentos: unknown) =>
-      conTextoDeCorte((await ejecutarHerramienta(nombre, argumentos, contexto)) as Resultado);
+      conFechasEscritas((await ejecutarHerramienta(nombre, argumentos, contexto)) as Resultado, hoy);
+    const antesDeBuscar = reloj();
     const previas = elegidas === null && opciones.busquedaPrevia !== false
       ? await busquedaPrevia(pregunta, ejecutar, Math.min(BUSQUEDA_PREVIA_MS, vence - reloj()), reloj)
       : [];
+    msPrevia = reloj() - antesDeBuscar;
     const hechas = previas.map((e) => ({ funcion: e.nombre, parametros: e.argumentos, resultado: e.resultado }));
     conversacion = await conversar({
       adaptador,
@@ -241,6 +274,9 @@ export async function responderPregunta(
       }),
       herramientas: HERRAMIENTAS,
       ejecutar,
+      ...(opciones.respuestaDirecta === false ? {} : {
+        redactar: (ejecuciones) => respuestaDirecta(elegidas === null ? pregunta : null, ejecuciones, hoy),
+      }),
       vence,
       fatales: ERRORES_FATALES,
       presupuesto: {
@@ -266,7 +302,7 @@ export async function responderPregunta(
   } finally {
     if (lector !== null) {
       const cierre = (lector as Promise<Lector>).then((l) => l.cerrar()).catch(() => undefined);
-      await Promise.race([cierre, new Promise((resolver) => setTimeout(resolver, CIERRE_MS))]);
+      cerrada = oNada(cierre, CIERRE_MS);
     }
   }
 
@@ -282,7 +318,7 @@ export async function responderPregunta(
   // La reserva se cambia por el costo real, también si la pregunta terminó en falla: los
   // tokens ya se cobraron. Si esta escritura falla, queda la reserva, que es mayor (A2-05).
   const costo = costoUsd(conversacion.uso.entrada, conversacion.uso.salida, topes);
-  await liquidarGasto(env, ahora, reserva.id, costo).catch(fallaDeKv);
+  const tareas: Promise<unknown>[] = [cerrada, liquidarGasto(env, ahora, reserva.id, costo).catch(fallaDeKv)];
 
   const registro: Registro = {
     evento: "mensaje",
@@ -292,107 +328,118 @@ export async function responderPregunta(
     costo_usd: costo,
     rondas: conversacion.rondas,
     peticiones: conversacion.peticiones,
+    ms_busqueda_previa: msPrevia,
+    ms_modelo: conversacion.peticionesMs,
+    ms_herramientas: conversacion.ejecuciones.map((e) => e.duracionMs),
   };
 
-  const resultados = conversacion.ejecuciones.map((e) => ({ nombre: e.nombre, resultado: e.resultado }));
-  const hoy = ahoraEnGuatemala(ahora).dia;
-  const recordar = () => guardarUltima(env, chat, conversacion.ejecuciones, ahora).catch(fallaDeKv);
-  /** Lo que pidió el modelo; sin la búsqueda previa del servidor (ronda 0). */
-  const propias = conversacion.ejecuciones.filter((e) => e.ronda > 0);
+  const antesDeRevisar = reloj();
+  const respuesta = redactarRespuesta();
+  return { ...respuesta, registro: { ...respuesta.registro, ms_guarda: reloj() - antesDeRevisar }, cierre: Promise.all(tareas) };
 
-  if (conversacion.error !== undefined) {
-    // Fuera de tiempo con datos en mano: la plantilla con lo ya consultado, con su período,
-    // «datos hasta» y el aviso de que puede faltar información. Sin datos, o si solo se
-    // alcanzó a buscar productos, `armarPlantilla` da `null` y sale la falla fija (spec R3).
-    const plantilla = FUERA_DE_TIEMPO.has(conversacion.error)
-      ? armarPlantilla(resultados, hoy, { fueraDeTiempo: true })
-      : null;
-    if (plantilla !== null) {
-      registrar({ evento: "fuera_de_tiempo_plantilla", chat, funcion: registro.funcion! });
-      await recordar();
-      return { texto: sinPalabrasProhibidas(plantilla), registro: { ...registro, codigo_error: conversacion.error } };
-    }
-    // Lo reservado no alcanzó ni para empezar: es el tope de gasto del día, no una falla.
-    if (conversacion.error === "presupuesto") {
-      return { texto: TEXTOS.topeDia, registro: { ...registro, evento: "tope_gasto", funcion: "tope", codigo_error: "presupuesto" } };
-    }
-    return {
-      texto: TEXTOS.falla,
-      registro: {
-        ...registro, evento: "error", codigo_error: conversacion.error,
-        ...(conversacion.http === undefined ? {} : { http: conversacion.http }),
-        ...(conversacion.errorHerramienta === undefined ? {} : { error_herramienta: conversacion.errorHerramienta }),
-      },
-    };
-  }
+  /** Con la conversación terminada: qué se le contesta al dueño. No espera nada. */
+  function redactarRespuesta(): Omit<RespuestaPregunta, "cierre"> {
+    const resultados = conversacion.ejecuciones.map((e) => ({ nombre: e.nombre, resultado: e.resultado }));
+    const detalle = detallePedido(pregunta);
+    const recordar = () => void tareas.push(guardarUltima(env, chat, conversacion.ejecuciones, ahora).catch(fallaDeKv));
+    /** Lo que pidió el modelo; sin la búsqueda previa del servidor (ronda 0). */
+    const propias = conversacion.ejecuciones.filter((e) => e.ronda > 0);
 
-  // Una pregunta en la que el modelo no pidió nada (un saludo, «anotá…») no reemplaza la
-  // consulta anterior, aunque el servidor haya buscado antes. Si contesta solo con la
-  // búsqueda previa (un precio), se recuerda abajo, cuando su texto pasa la guarda.
-  if (propias.length > 0) await recordar();
-
-  // Si el modelo ya consultó datos (algo más que buscar productos), su texto es una
-  // respuesta y no una pregunta: el bloque se ignora y la respuesta sigue su camino.
-  const hayDatos = conversacion.ejecuciones.some((e) => e.nombre !== "buscar_productos" && codigoDeError(e.resultado) === undefined);
-  if (aclaracion && hayDatos) aclaracion = null;
-
-  // ---- Aclaración con opciones válidas: la pregunta la escribe el SERVIDOR con las mismas
-  // opciones que se van a guardar (A2-07 y A2-16). Del texto del modelo no sale nada.
-  if (aclaracion) {
-    const encontrados = productosEncontrados(conversacion);
-    const delServidor = esEntreProductos(aclaracion)
-      ? sinPalabrasProhibidas(preguntaEntreProductos(aclaracion.map((o) => encontrados.get(o.producto_id!) ?? o.nombre ?? "")))
-      : TEXTOS.aclararVendidoOQueda;
-    return { texto: delServidor, registro: { ...registro, funcion: "aclarar" }, aclaracion };
-  }
-  if (aclaracion === null) registrar({ evento: "aclaracion_invalida", chat, funcion: registro.funcion! });
-
-  // Lo que de verdad se le enviaría al dueño. Se limpia UNA vez, y ese mismo texto es el
-  // que revisa la guarda y el que sale: quitar las marcas de markdown puede juntar dos
-  // cifras («1`2» → «12») y lo revisado no puede ser distinto de lo enviado (A2-02).
-  const visible = textoVisible(texto);
-
-  // ---- Intención cerrada (A2-16): el modelo eligió una clave y el texto es del servidor.
-  // Una clave nunca se envía tal cual, se haya consultado o no.
-  const intencion = intencionCerrada(visible);
-  if (intencion !== null) {
-    const { texto: clave, funcion } = INTENCIONES[intencion];
-    return { texto: TEXTOS[clave], registro: { ...registro, funcion } };
-  }
-
-  // ---- Sin ninguna herramienta ejecutada, el modelo no tiene datos: lo que haya redactado
-  // (aunque no traiga cifras: «ya no hay existencias») no se envía (A2-16). Si solo está la
-  // búsqueda previa del servidor, su texto sale solo si da datos de esa búsqueda (un precio):
-  // al menos una cifra, y todas respaldadas por sus resultados, no por la pregunta. Así
-  // «Listo, anoté 2 gallos» sigue sin salir aunque el servidor haya buscado «gallo».
-  if (propias.length === 0) {
-    const revisionPrevia = conversacion.ejecuciones.length > 0 && visible !== ""
-      ? revisarCifras(visible, { resultados: resultados.map((r) => r.resultado), pregunta: "" })
-      : null;
-    if (!(revisionPrevia?.ok && revisionPrevia.total > 0)) {
-      if (visible === "") {
-        return { texto: TEXTOS.falla, registro: { ...registro, evento: "error", codigo_error: "modelo_respuesta" } };
+    if (conversacion.error !== undefined) {
+      // Fuera de tiempo con datos en mano: la plantilla con lo ya consultado, con su período,
+      // «datos hasta» y el aviso de que puede faltar información. Sin datos, o si solo se
+      // alcanzó a buscar productos, `armarPlantilla` da `null` y sale la falla fija (spec R3).
+      const plantilla = FUERA_DE_TIEMPO.has(conversacion.error)
+        ? armarPlantilla(resultados, hoy, { ...detalle, fueraDeTiempo: true })
+        : null;
+      if (plantilla !== null) {
+        registrar({ evento: "fuera_de_tiempo_plantilla", chat, funcion: registro.funcion! });
+        recordar();
+        return { texto: sinPalabrasProhibidas(plantilla), registro: { ...registro, codigo_error: conversacion.error } };
       }
-      registrar({ evento: "respuesta_sin_consulta", chat, funcion: registro.funcion! });
-      return { texto: TEXTOS.repetir, registro };
+      // Lo reservado no alcanzó ni para empezar: es el tope de gasto del día, no una falla.
+      if (conversacion.error === "presupuesto") {
+        return { texto: TEXTOS.topeDia, registro: { ...registro, evento: "tope_gasto", funcion: "tope", codigo_error: "presupuesto" } };
+      }
+      return {
+        texto: TEXTOS.falla,
+        registro: {
+          ...registro, evento: "error", codigo_error: conversacion.error,
+          ...(conversacion.http === undefined ? {} : { http: conversacion.http }),
+          ...(conversacion.errorHerramienta === undefined ? {} : { error_herramienta: conversacion.errorHerramienta }),
+        },
+      };
     }
-    await recordar();
-  }
 
-  const deRespaldo = () => armarPlantilla(resultados, hoy) ?? TEXTOS.sinDato;
+    // Una pregunta en la que el modelo no pidió nada (un saludo, «anotá…») no reemplaza la
+    // consulta anterior, aunque el servidor haya buscado antes. Si contesta solo con la
+    // búsqueda previa (un precio), se recuerda abajo, cuando su texto pasa la guarda.
+    if (propias.length > 0) recordar();
 
-  // El modelo no escribió nada: la plantilla con los resultados.
-  if (visible === "") {
-    return { texto: sinPalabrasProhibidas(deRespaldo()), registro: { ...registro, codigo_error: "modelo_respuesta" } };
-  }
+    // Si el modelo ya consultó datos (algo más que buscar productos), su texto es una
+    // respuesta y no una pregunta: el bloque se ignora y la respuesta sigue su camino.
+    const hayDatos = conversacion.ejecuciones.some((e) => e.nombre !== "buscar_productos" && codigoDeError(e.resultado) === undefined);
+    if (aclaracion && hayDatos) aclaracion = null;
 
-  // Guarda de cifras (R1): cada cifra de la respuesta tiene que estar, con su tipo, en los
-  // resultados; la pregunta solo respalda el mismo dato que escribió el dueño (A2-01). Si
-  // no, el texto del modelo no se envía.
-  const revision = revisarCifras(visible, { resultados: resultados.map((r) => r.resultado), pregunta });
-  if (!revision.ok) {
-    registrar({ evento: "cifra_sin_respaldo", chat, funcion: registro.funcion! });
-    return { texto: sinPalabrasProhibidas(deRespaldo()), registro };
+    // ---- Aclaración con opciones válidas: la pregunta la escribe el SERVIDOR con las mismas
+    // opciones que se van a guardar (A2-07 y A2-16). Del texto del modelo no sale nada.
+    if (aclaracion) {
+      const encontrados = productosEncontrados(conversacion);
+      const delServidor = esEntreProductos(aclaracion)
+        ? sinPalabrasProhibidas(preguntaEntreProductos(aclaracion.map((o) => encontrados.get(o.producto_id!) ?? o.nombre ?? "")))
+        : TEXTOS.aclararVendidoOQueda;
+      return { texto: delServidor, registro: { ...registro, funcion: "aclarar" }, aclaracion };
+    }
+    if (aclaracion === null) registrar({ evento: "aclaracion_invalida", chat, funcion: registro.funcion! });
+
+    // Lo que de verdad se le enviaría al dueño. Se limpia UNA vez, y ese mismo texto es el
+    // que revisa la guarda y el que sale: quitar las marcas de markdown puede juntar dos
+    // cifras («1`2» → «12») y lo revisado no puede ser distinto de lo enviado (A2-02).
+    const visible = textoVisible(texto);
+
+    // ---- Intención cerrada (A2-16): el modelo eligió una clave y el texto es del servidor.
+    // Una clave nunca se envía tal cual, se haya consultado o no.
+    const intencion = intencionCerrada(visible);
+    if (intencion !== null) {
+      const { texto: clave, funcion } = INTENCIONES[intencion];
+      const formato = intencion === "NO_DISPONIBLE" ? formatoPedido(pregunta) : null;
+      return { texto: formato === null ? TEXTOS[clave] : noDisponible(formato), registro: { ...registro, funcion } };
+    }
+
+    // ---- Sin ninguna herramienta ejecutada, el modelo no tiene datos: lo que haya redactado
+    // (aunque no traiga cifras: «ya no hay existencias») no se envía (A2-16). Si solo está la
+    // búsqueda previa del servidor, su texto sale solo si da datos de esa búsqueda (un precio):
+    // al menos una cifra, y todas respaldadas por sus resultados, no por la pregunta. Así
+    // «Listo, anoté 2 gallos» sigue sin salir aunque el servidor haya buscado «gallo».
+    if (propias.length === 0) {
+      const revisionPrevia = conversacion.ejecuciones.length > 0 && visible !== ""
+        ? revisarCifras(visible, { resultados: resultados.map((r) => r.resultado), pregunta: "" })
+        : null;
+      if (!(revisionPrevia?.ok && revisionPrevia.total > 0)) {
+        if (visible === "") {
+          return { texto: TEXTOS.falla, registro: { ...registro, evento: "error", codigo_error: "modelo_respuesta" } };
+        }
+        registrar({ evento: "respuesta_sin_consulta", chat, funcion: registro.funcion! });
+        return { texto: TEXTOS.repetir, registro };
+      }
+      recordar();
+    }
+
+    const deRespaldo = () => armarPlantilla(resultados, hoy, detalle) ?? TEXTOS.sinDato;
+
+    // El modelo no escribió nada: la plantilla con los resultados.
+    if (visible === "") {
+      return { texto: sinPalabrasProhibidas(deRespaldo()), registro: { ...registro, codigo_error: "modelo_respuesta" } };
+    }
+
+    // Guarda de cifras (R1): cada cifra de la respuesta tiene que estar, con su tipo, en los
+    // resultados; la pregunta solo respalda el mismo dato que escribió el dueño (A2-01). Si
+    // no, el texto del modelo no se envía.
+    const revision = revisarCifras(visible, { resultados: resultados.map((r) => r.resultado), pregunta });
+    if (!revision.ok) {
+      registrar({ evento: "cifra_sin_respaldo", chat, funcion: registro.funcion! });
+      return { texto: sinPalabrasProhibidas(deRespaldo()), registro };
+    }
+    return { texto: visible, registro };
   }
-  return { texto: visible, registro };
 }

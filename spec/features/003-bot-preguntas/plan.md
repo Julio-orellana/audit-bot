@@ -17,6 +17,7 @@ bot/
     guarda_cifras.ts     # R1: cada cifra, contra los campos de su tipo
     campos.ts            # el tipo de cada campo de los resultados (dinero, cantidad, fecha…): el único lugar
     plantilla.ts         # la respuesta armada solo con los resultados: cuando la guarda bloquea al modelo o se acaba el tiempo
+    respuesta_directa.ts # cuándo contesta el servidor con la plantilla, sin otra petición al modelo
     seguimiento.ts       # `ultima:<chat>` en KV (función y parámetros efectivos, 15 min)
     aclaracion.ts        # `aclaracion:<chat>` en KV (las opciones de una aclaración, 10 min) y sus palabras clave
     topes.ts             # mensajes por chat y gasto diario: un cargo por pregunta, con reserva (KV)
@@ -45,18 +46,20 @@ Entre paréntesis, el hallazgo de la auditoría A2 (29/11/2026) que cambió el p
    5. el mensaje que agota el cupo recibe la respuesta fija, una sola vez.
 6. Los comandos, los mensajes que no son texto y los textos de más de 1000 caracteres (A2-09) reciben un texto fijo, sin modelo.
 7. **Reserva del gasto** (A2-05): se suma el gasto del día y se reserva para esta pregunta lo que queda del presupuesto, hasta la cota de una pregunta (§6). Sin saldo, respuesta fija y no se llama al modelo.
-8. `sendChatAction: typing`.
+8. `sendChatAction: typing`, repetido cada 4 s hasta enviar la respuesta. Nadie lo espera: si falla o tarda, la respuesta sale igual. Un pedido de archivos recibe antes su frase fija (paso 6).
 9. Modelo con las 6 herramientas. Hasta 3 rondas de llamadas, que pueden ser en paralelo. 15 s máximo por llamada y 25 s en total.
    - **Antes de cada petición** se comprueba que lo reservado alcance para su entrada —por su cota: los bytes de lo que se envía— y el tope de tokens de salida se baja a lo que queda. Si no alcanza para una respuesta mínima (512 tokens), la petición no se hace (A2-05).
    - **Antes de llamar al modelo** se mira si hay una aclaración pendiente (`aclaracion:<chat>`, §6). Si el mensaje tiene 4 palabras o menos y nombra una sola opción (o «los dos», «todos»), el servidor ejecuta esa llamada y el modelo recibe solo los resultados, con las herramientas cerradas: el texto del dueño no se le pasa. Si no coincide, la aclaración se borra y el mensaje sigue como pregunta nueva.
    - **Si el modelo pide una aclaración**, escribe la clave `ACLARAR` y un bloque `<opciones>` con la llamada de cada opción. El servidor quita el bloque, lo valida (§6) y **escribe él la pregunta** a partir de esas opciones (A2-16).
-   - **Fuera de tiempo** (15 s de una petición o 25 s en total) **o sin saldo a media pregunta**: si alguna herramienta que no sea `buscar_productos` ya respondió con datos, se envía la plantilla de `plantilla.ts` con esos resultados —con su período, «datos hasta» aunque el período sea viejo, y el aviso de §5— y se registra `fuera_de_tiempo_plantilla`. Vale también para lo que alcanzó a responder en una ronda a medias. Sin ningún resultado con datos, o solo con resultados de `buscar_productos`, la respuesta fija de falla (o la del tope, si fue por saldo).
+   - **Fuera de tiempo** (15 s de una petición o 25 s en total) **o sin saldo a media pregunta**: si alguna herramienta que no sea `buscar_productos` ya respondió con datos, se envía la plantilla de `plantilla.ts` con esos resultados —con su período y el aviso de §5— y se registra `fuera_de_tiempo_plantilla`. Vale también para lo que alcanzó a responder en una ronda a medias. Sin ningún resultado con datos, o solo con resultados de `buscar_productos`, la respuesta fija de falla (o la del tope, si fue por saldo).
+   - **Respuesta directa (2/12/2026).** Después de una ronda, si hubo una sola consulta clara y el diccionario entiende todas las palabras de la pregunta, el servidor contesta con `plantilla.ts` y no hace otra petición al modelo. Comparaciones, varias consultas, errores o palabras desconocidas las redacta el modelo. La guarda revisa también la plantilla; si no la aprueba, redacta el modelo.
+   - **Consultas juntas:** las que esperan a la vez comparten una transacción READ ONLY, y el resultado no espera el COMMIT.
 10. **Qué texto sale** (A2-16):
-    - si el modelo eligió una **intención cerrada** (`SALUDO`, `GRACIAS`, `AYUDA`, `SOLO_CONSULTA`, `NO_REGISTRADO`, `SIN_DATO`, `SOLO_DATOS`, `ACLARAR`), el texto fijo del servidor para esa intención. Una clave nunca se envía tal cual;
+    - si el modelo eligió una **intención cerrada** (`SALUDO`, `GRACIAS`, `AYUDA`, `SOLO_CONSULTA`, `NO_REGISTRADO`, `SIN_DATO`, `SOLO_DATOS`, `NO_DISPONIBLE`, `ACLARAR`), el texto fijo del servidor para esa intención. Una clave nunca se envía tal cual;
     - si **no se ejecutó ninguna herramienta** y el modelo redactó otra cosa, su texto no se envía: sale la respuesta fija que pide escribir la pregunta completa y se registra `respuesta_sin_consulta`;
     - si se ejecutó alguna, el texto del modelo pasa a la guarda de cifras.
 11. Guarda de cifras (R1), sobre **el mismo texto que se va a enviar**: se limpia una sola vez (markdown y palabras prohibidas) y ese valor es el que se revisa y el que sale (A2-02).
-12. Se cambia la reserva por el costo real (tokens de `usage` × precios) y se guarda la última consulta (§6).
+12. Se cambia la reserva por el costo real (tokens de `usage` × precios) y se guarda la última consulta (§6), sin retrasar el envío.
 13. Envío de la respuesta, partida si pasa de 4096 caracteres. Cada `sendMessage` espera como mucho lo que queda del plazo de entrega —29 s desde que llegó el mensaje— y nunca más de 10 s; sin tiempo, no se envía (A2-11).
 14. Si la respuesta era una aclaración, se activa **solo si Telegram la aceptó** y no llegó otro mensaje del chat mientras tanto (A2-08). Después, el registro técnico: `funcion` sale de una lista cerrada (A2-06).
 

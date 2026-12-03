@@ -24,6 +24,8 @@ export interface Env {
   /** Proveedor del modelo (003 R2). */
   MODELO_PROVEEDOR: "openai" | "anthropic";
   MODELO_ID: string;
+  /** `reasoning.effort` de OpenAI: none | low | medium | high | xhigh | max. Sin ella, el del modelo. */
+  MODELO_ESFUERZO?: string;
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
   /** Modelo de las propuestas de apodos (004 plan §3). */

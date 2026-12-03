@@ -282,6 +282,20 @@ def test_una_categoria(corrida):
                                        "por producto": "VENTAS POR PRODUCTO"})
 
 
+def test_a4a_07_una_categoria_sin_ventas_no_lleva_ceros_que_nadie_calculo(corrida):
+    """La consulta solo trae filas de Cervezas: de Preparadas no hay total, y Python no lo inventa."""
+    leido = a_pedido.leer(corrida.datos, a_pedido.Pedido((), (7,), D, D))
+    leido["categorias"] = {7: "Cervezas", 8: "Preparadas"}
+    contenido = textos_pedido.armar(leido, D, D, JUEVES)
+    filas = [(f.tono, f.celdas) for f in contenido.ventas]
+    afirmar_igual(filas[0], ("fuerte", ("Cervezas", "12", "22", "Q500.50")), "el total que sí trae la consulta")
+    afirmar_igual(filas[-2:], [("fuerte", ("Preparadas", "", "", "")), ("gris", ("Sin ventas registradas", "", "", ""))],
+                  "la categoría sin filas: su nombre y un texto, sin cifras")
+    texto = texto_pdf(pdf_pedido.dibujar(contenido))
+    afirmar_contiene(texto, {"en el PDF": "Preparadas Sin ventas registradas En UNIDADES"})
+    afirmar(re.search(r"Preparadas (0|Q0)", texto) is None, "ningún cero al lado de Preparadas")
+
+
 def test_sin_producto_es_el_reporte_diario_sin_tocar_sus_marcas(corrida, monkeypatch):
     """R6: el mismo PDF de siempre, solo a ese chat; nada de idempotencia."""
     def prohibido(*_a, **_k):

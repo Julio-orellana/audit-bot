@@ -168,6 +168,21 @@ def test_llega_solo_al_chat_que_lo_pidio(entorno, productos, esperado):
             "registro sin secretos, chats, nombres ni cifras")
 
 
+def test_a4a_07_una_categoria_pedida_sin_ventas(dueno):
+    """`ventas_por_categoria.sql` no trae filas de una categoría sin ventas: el PDF lo dice, sin ceros propios."""
+    con_ventas = dueno.execute("SELECT categoria_id AS id, categoria FROM reportes.productos() WHERE producto_id = %s",
+                               (GALLO,)).fetchone()
+    vacia = ay.categoria(dueno, "Categoría quieta de prueba")
+    ay.producto(dueno, "Producto quieto de prueba", vacia, precio="10.00")
+    pedido = Pedido((), (con_ventas["id"], vacia), D, D)
+    leido = a_pedido.leer(Datos(dueno, {}), pedido)
+    afirmar_igual({f["categoria_id"] for f in leido["ventas"]}, {con_ventas["id"]}, "la consulta solo trae la que vendió")
+    texto = texto_pdf(_pdf(dueno, pedido, JUEVES))
+    afirmar_contiene(texto, {"la categoría sin ventas": "Categoría quieta de prueba Sin ventas registradas"})
+    afirmar_no_contiene(texto, {"un cero inventado": "Categoría quieta de prueba 0",
+                                "un importe inventado": "Categoría quieta de prueba Q0"})
+
+
 # ------------------------------------------------------------------ A4a-03: fechas sin datos
 
 

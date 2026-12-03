@@ -174,3 +174,113 @@ def test_ni_las_funciones_ni_las_consultas_fijan_la_precision_del_dinero():
     assert not con_precision.search(sin_comentarios(REPORTES.read_text(encoding="utf-8")))
     for nombre in consultas.nombres():
         assert not con_precision.search(sin_comentarios(consultas.cargar(nombre).texto)), nombre
+
+
+# ---------------------------------------------------------------- A10 · porcentajes que no caben en integer
+
+INT4_MAX = 2_147_483_647
+INT4_MIN = -2_147_483_648
+
+
+def _comparado(con):
+    """El día E contra el día D."""
+    return ejecutar(con, "resumen_comparado", desde=E, hasta=E, desde_ant=D, hasta_ant=D)[0]
+
+
+def _vender(con, dia, total: str) -> None:
+    """Ventas de un día que suman `total`, en filas que caben en numeric(8,2)."""
+    resto = Decimal(total)
+    while resto > 0:
+        precio = min(resto, Decimal("999999.99"))
+        ay.salida(con, 1, dia, "venta", 1, precio=precio)
+        resto -= precio
+
+
+def _perder(con, dia, total: str) -> None:
+    resto = Decimal(total)
+    while resto > 0:
+        costo = min(resto, Decimal("999999.99"))
+        ay.salida(con, 1, dia, "merma", 1, costo=costo)
+        resto -= costo
+
+
+def test_porcentaje_grande_con_importes_representables(dueno):
+    """La prueba del informe, con lo acordado: de Q0.01 a Q250 000.00 son 2 499 999 900 %. No cabe
+    en integer: sale nulo, y los importes de los dos períodos y la diferencia salen completos."""
+    ay.salida(dueno, 1, D, "venta", 1, precio="0.01")
+    ay.salida(dueno, 1, E, "venta", 1, precio="250000.00")
+    f = _comparado(dueno)
+    assert f["vendio_pct"] is None
+    assert (f["vendio"], f["vendio_ant"], f["vendio_dif"]) == (
+        Decimal("250000.00"), Decimal("0.01"), Decimal("249999.99"))
+    # El resto de la fila también llega: la ganancia tiene el mismo porcentaje imposible y las
+    # unidades, uno que sí cabe.
+    assert (f["ganancia"], f["ganancia_ant"], f["ganancia_dif"], f["ganancia_pct"]) == (
+        Decimal("250000.00"), Decimal("0.01"), Decimal("249999.99"), None)
+    assert (f["productos_vendidos"], f["productos_vendidos_ant"], f["productos_vendidos_dif"],
+            f["productos_vendidos_pct"]) == (1, 1, 0, 0)
+    assert (f["costo_pct"], f["perdida_pct"]) == (None, None)  # anterior en cero: tampoco comparable
+    assert (f["lineas_venta"], f["dias_con_datos"], f["dias_con_datos_ant"]) == (1, 1, 1)
+
+
+@pytest.mark.parametrize("vendio, esperado", [
+    ("21474837.47", INT4_MAX),  # exactamente el mayor integer
+    ("21474837.48", None),      # uno más: no cabe
+])
+def test_el_mayor_porcentaje_que_cabe_sale_y_el_siguiente_no(dueno, vendio, esperado):
+    _vender(dueno, D, "1.00")
+    _vender(dueno, E, vendio)
+    f = _comparado(dueno)
+    assert f["vendio_pct"] == esperado
+    assert (f["vendio"], f["vendio_ant"], f["vendio_dif"]) == (
+        Decimal(vendio), Decimal("1.00"), Decimal(vendio) - 1)
+
+
+def test_el_porcentaje_se_redondea_antes_de_mirar_si_cabe(dueno):
+    """53 687 091.17 ÷ 2.50 × 100 = 2 147 483 646.8 → 2 147 483 647 (cabe); con un centavo más,
+    2 147 483 647.2 → 2 147 483 647 (cabe); con dos, 2 147 483 647.6 → 2 147 483 648 (no cabe)."""
+    _vender(dueno, D, "2.50")
+    _vender(dueno, E, "53687093.67")
+    assert _comparado(dueno)["vendio_pct"] == INT4_MAX
+    ay.salida(dueno, 1, E, "venta", 1, precio="0.01")
+    assert _comparado(dueno)["vendio_pct"] == INT4_MAX
+    ay.salida(dueno, 1, E, "venta", 1, precio="0.01")
+    f = _comparado(dueno)
+    assert f["vendio_pct"] is None and f["vendio"] == Decimal("53687093.69")
+
+
+@pytest.mark.parametrize("perdida, esperado", [
+    ("21474835.48", INT4_MIN),  # exactamente el menor integer
+    ("21474835.49", None),      # uno menos: no cabe
+])
+def test_el_extremo_negativo(dueno, perdida, esperado):
+    """La ganancia pasa de Q1.00 a una pérdida enorme: el porcentaje es negativo."""
+    _vender(dueno, D, "1.00")
+    _perder(dueno, E, perdida)
+    f = _comparado(dueno)
+    assert f["ganancia_pct"] == esperado
+    assert (f["ganancia"], f["ganancia_ant"], f["ganancia_dif"]) == (
+        -Decimal(perdida), Decimal("1.00"), -Decimal(perdida) - 1)
+    assert f["vendio_pct"] == -100
+
+
+def test_el_porcentaje_de_unidades_tampoco_tumba_la_fila(dueno):
+    ay.salida(dueno, 1, D, "venta", 1, precio="0.00")
+    ay.salida(dueno, 1, E, "venta", INT4_MAX, precio="0.00")
+    f = _comparado(dueno)
+    assert (f["productos_vendidos"], f["productos_vendidos_ant"], f["productos_vendidos_dif"],
+            f["productos_vendidos_pct"]) == (INT4_MAX, 1, INT4_MAX - 1, None)
+
+
+def test_los_porcentajes_normales_no_cambian(lector):
+    """Los casos de referencia: mismos valores y la columna sigue siendo integer."""
+    con = lector
+    with con.cursor() as cur:
+        consulta = consultas.cargar("resumen_comparado")
+        cur.execute(consulta.sql, consulta.argumentos(dict(
+            desde="2026-11-18", hasta="2026-11-18", desde_ant="2026-11-17", hasta_ant="2026-11-17")))
+        tipos = {c.name: c.type_code for c in cur.description}
+        fila = cur.fetchone()
+    assert {n: t for n, t in tipos.items() if n.endswith("_pct")} == {
+        f"{m}_pct": 23 for m in ("vendio", "productos_vendidos", "costo", "perdida", "ganancia")}
+    assert fila["vendio"] == Decimal("575.00")

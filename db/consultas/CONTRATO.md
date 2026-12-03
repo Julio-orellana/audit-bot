@@ -37,7 +37,7 @@ Lo que cambia respecto a las specs está marcado con **«Cambio»** y resumido e
 
 - Dinero: quetzales con 2 decimales exactos. Ninguna pieza redondea ni suma dinero por su cuenta.
   - **Sin tope de tamaño (1.3.0, A11).** Es `numeric` sin precisión fija, redondeado a centavos con `round(…, 2)` (la mitad, hacia afuera). Hasta la 1.2.0 las funciones y las consultas lo convertían a `numeric(14,2)`: un importe de más de Q999 999 999 999.99, o un total que lo pasara al sumar, hacía fallar la consulta entera. Los valores que cabían salen idénticos, con sus dos decimales.
-- Porcentajes: `integer`, redondeado en SQL (mitad hacia afuera). Nulo cuando el período anterior vale 0.
+- Porcentajes: `integer`, redondeado en SQL (mitad hacia afuera). **Nulo significa «no comparable»**: el período anterior vale 0 o (1.3.0, A10) el porcentaje no cabe en `integer`. En los dos casos los importes de los dos períodos y su diferencia llegan completos; quien lo muestra omite el porcentaje y no dice por cuál de los dos motivos falta.
 - Los totales que necesita una respuesta vienen **ya calculados** en columnas `total_*`, aunque el cliente recorte filas.
 
 ### 1.3 Normalización de texto para buscar
@@ -333,9 +333,11 @@ Siempre **una** fila. Para cada medida `m` de `vendio`, `productos_vendidos`, `c
 | `m` | como en §3.3 | Período pedido |
 | `m_ant` | ídem | Período anterior |
 | `m_dif` | ídem | `m − m_ant` |
-| `m_pct` | `integer` | `round(100 × m_dif ÷ abs(m_ant))`; **nulo si `m_ant = 0`** |
+| `m_pct` | `integer` | `round(100 × m_dif ÷ abs(m_ant))`; **nulo («no comparable») si `m_ant = 0` o si no cabe en `integer`** |
 
 Además: `desde`, `hasta`, `desde_ant`, `hasta_ant` (`date`), `perdida_mermas`, `perdida_faltantes` (`numeric`), `lineas_venta` (`bigint`), `dias_con_datos` y `dias_con_datos_ant` (`integer`).
+
+**Porcentajes extremos (1.3.0, A10).** Un porcentaje menor que −2 147 483 648 o mayor que 2 147 483 647 (después de redondear) sale nulo, igual que con el anterior en 0. Antes hacía fallar la consulta entera con SQLSTATE 22003: de Q0.01 a Q250 000.00 son 2 499 999 900 %. Las columnas `m`, `m_ant` y `m_dif` de esa medida y todas las demás de la fila salen igual que siempre. Para distinguir los dos motivos basta mirar `m_ant`.
 
 ### 3.5 `resumen_por_dia.sql`
 

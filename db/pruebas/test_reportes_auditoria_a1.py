@@ -24,7 +24,7 @@ import pytest
 
 import reportes_ayudas as ay
 from reporte.datos import ejecutar
-from reportes_base import DEFINIDOR, DUENO, ENDURECER, LECTOR, RAIZ, ROL_LECTOR, transacciones
+from reportes_base import DEFINIDOR, DUENO, ENDURECER, LECTOR, LLEGADA, RAIZ, ROL_LECTOR, transacciones
 
 D = date(2026, 10, 1)
 E = date(2026, 10, 2)
@@ -496,10 +496,10 @@ def test_el_lector_tiene_execute_exactamente_en_las_diez_del_contrato(lector):
         ("reportes.info()", "EXECUTE"),
         ("reportes.normalizar(texto text)", "EXECUTE"),
         ("reportes.para_revisar(desde date, hasta date, incluir_abiertos boolean)", "EXECUTE"),
-        ("reportes.perdidas(desde date, hasta date)", "EXECUTE"),
+        (f"reportes.perdidas(desde date, hasta date, {LLEGADA})", "EXECUTE"),
         ("reportes.productos()", "EXECUTE"),
         ("reportes.resumen_diario(desde date, hasta date)", "EXECUTE"),
-        ("reportes.ventas(desde date, hasta date)", "EXECUTE"),
+        (f"reportes.ventas(desde date, hasta date, {LLEGADA})", "EXECUTE"),
     ]
     esquemas = lector.execute("""
         SELECT n.nspname, a.privilege_type

@@ -274,7 +274,69 @@ $cuerpo$;
 --     aquí y en todas las funciones. Hasta la 1.2.0 se convertía a
 --     numeric(14,2), y un importe que las columnas de Audit App sí admiten
 --     (o la suma de varios) desbordaba y hacía fallar el rango entero (A11).
-CREATE OR REPLACE FUNCTION reportes.ventas(desde date, hasta date)
+--
+--     `llegada_desde` y `llegada_hasta` (1.3.0, A15) son opcionales y
+--     acotan además por la hora en que el registro llegó al servidor:
+--     llegada_desde <= creado_en < llegada_hasta. Nulo = sin ese límite.
+--     El día sigue siendo la columna `fecha` (`desde` y `hasta`): esto no
+--     cambia a qué día pertenece una venta, solo deja de leer las que no
+--     llegaron en la ventana. Una función SECURITY DEFINER no se puede
+--     filtrar desde afuera: sin estos límites, quien busca lo que llegó
+--     ayer tenía que traer toda la historia y descartarla después.
+--
+--     Hasta la 1.2.0 `ventas` y `perdidas` recibían solo (desde, hasta).
+--     Con dos parámetros más son, para Postgres, otras funciones: si
+--     están las anteriores se borran aquí y se vuelven a crear abajo, en
+--     la misma transacción (quien llama con dos argumentos no nota la
+--     diferencia: los nuevos tienen valor por defecto). Se anota quién
+--     tenía EXECUTE en cada una para devolvérselo en el paso 5.
+DO $firmas_anteriores$
+DECLARE
+  conservar text;
+BEGIN
+  -- Sin la misma transacción no hay garantía de volver a crearlas ni de
+  -- devolver el permiso: no se borra.
+  IF pg_catalog.current_setting('reportes.transaccion', true) IS DISTINCT FROM pg_catalog.txid_current()::text THEN
+    RAISE EXCEPTION 'Este archivo se ejecuta entero y dentro de una sola transacción (de BEGIN a COMMIT). Aquí llegó partido en sentencias sueltas. No se sigue: vuelve a ejecutarlo completo.';
+  END IF;
+
+  conservar := '';
+  IF pg_catalog.to_regprocedure('reportes.ventas(date, date)') IS NOT NULL THEN
+    SELECT COALESCE(pg_catalog.string_agg(pg_catalog.quote_ident(r.rolname), ', ' ORDER BY r.rolname), '')
+      INTO conservar
+      FROM pg_catalog.pg_proc p
+     CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a
+      JOIN pg_catalog.pg_roles r ON r.oid = a.grantee
+     WHERE p.oid = pg_catalog.to_regprocedure('reportes.ventas(date, date)')
+       AND a.privilege_type = 'EXECUTE'
+       AND a.grantee <> p.proowner;
+    DROP FUNCTION reportes.ventas(date, date);
+  END IF;
+  -- Solo dura esta transacción.
+  PERFORM pg_catalog.set_config('reportes.conservar_execute_ventas', conservar, true);
+
+  conservar := '';
+  IF pg_catalog.to_regprocedure('reportes.perdidas(date, date)') IS NOT NULL THEN
+    SELECT COALESCE(pg_catalog.string_agg(pg_catalog.quote_ident(r.rolname), ', ' ORDER BY r.rolname), '')
+      INTO conservar
+      FROM pg_catalog.pg_proc p
+     CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a
+      JOIN pg_catalog.pg_roles r ON r.oid = a.grantee
+     WHERE p.oid = pg_catalog.to_regprocedure('reportes.perdidas(date, date)')
+       AND a.privilege_type = 'EXECUTE'
+       AND a.grantee <> p.proowner;
+    DROP FUNCTION reportes.perdidas(date, date);
+  END IF;
+  PERFORM pg_catalog.set_config('reportes.conservar_execute_perdidas', conservar, true);
+END
+$firmas_anteriores$;
+
+CREATE OR REPLACE FUNCTION reportes.ventas(
+  desde         date,
+  hasta         date,
+  llegada_desde timestamptz DEFAULT NULL,
+  llegada_hasta timestamptz DEFAULT NULL
+)
 RETURNS TABLE (
   movimiento_id    bigint,
   fecha            date,
@@ -332,6 +394,8 @@ AS $cuerpo$
    WHERE m.tipo = 'venta'
      AND m.fecha >= ventas.desde
      AND m.fecha <= ventas.hasta
+     AND (ventas.llegada_desde IS NULL OR m.creado_en >= ventas.llegada_desde)
+     AND (ventas.llegada_hasta IS NULL OR m.creado_en <  ventas.llegada_hasta)
 $cuerpo$;
 
 -- 4.5 perdidas: mermas y faltantes confirmados, al costo.
@@ -339,7 +403,15 @@ $cuerpo$;
 --     nunca también de la discrepancia: así no se cuenta dos veces.
 --     Un sobrante (ajuste con cantidad < 0) no entra, igual que en
 --     services._perdida_por_ajuste_faltante().
-CREATE OR REPLACE FUNCTION reportes.perdidas(desde date, hasta date)
+--     `llegada_desde` y `llegada_hasta` (1.3.0, A15): como en ventas(),
+--     sobre el `creado_en` del movimiento, que aquí sale como
+--     `confirmado_en`. La firma anterior se borró en el bloque de 4.4.
+CREATE OR REPLACE FUNCTION reportes.perdidas(
+  desde         date,
+  hasta         date,
+  llegada_desde timestamptz DEFAULT NULL,
+  llegada_hasta timestamptz DEFAULT NULL
+)
 RETURNS TABLE (
   movimiento_id    bigint,
   fecha            date,
@@ -394,6 +466,8 @@ AS $cuerpo$
    WHERE (m.tipo = 'merma' OR (m.tipo = 'ajuste' AND m.cantidad > 0))
      AND m.fecha >= perdidas.desde
      AND m.fecha <= perdidas.hasta
+     AND (perdidas.llegada_desde IS NULL OR m.creado_en >= perdidas.llegada_desde)
+     AND (perdidas.llegada_hasta IS NULL OR m.creado_en <  perdidas.llegada_hasta)
 $cuerpo$;
 
 -- 4.6 resumen_diario: por día, lo que vendió, costó, perdió y ganó.
@@ -1173,38 +1247,41 @@ $cuerpo$;
 --    * El dueño pasa a ser `reportes_definidor`. Para eso necesita
 --      CREATE en el esquema solo mientras dura el cambio.
 -- ---------------------------------------------------------------------
-REVOKE ALL ON FUNCTION reportes.info()                               FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.normalizar(text)                     FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.productos()                          FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.ventas(date, date)                   FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.perdidas(date, date)                 FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.resumen_diario(date, date)           FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.existencias()                        FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.para_revisar(date, date, boolean)    FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.corte_datos()                        FROM PUBLIC;
-REVOKE ALL ON FUNCTION reportes.compras(timestamptz)                 FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.info()                                         FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.normalizar(text)                               FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.productos()                                    FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.ventas(date, date, timestamptz, timestamptz)   FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.perdidas(date, date, timestamptz, timestamptz) FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.resumen_diario(date, date)                     FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.existencias()                                  FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.para_revisar(date, date, boolean)              FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.corte_datos()                                  FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.compras(timestamptz)                           FROM PUBLIC;
 
 GRANT CREATE ON SCHEMA reportes TO reportes_definidor;
 
-ALTER FUNCTION reportes.info()                            OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.normalizar(text)                  OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.productos()                       OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.ventas(date, date)                OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.perdidas(date, date)              OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.resumen_diario(date, date)        OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.existencias()                     OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.para_revisar(date, date, boolean) OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.corte_datos()                     OWNER TO reportes_definidor;
-ALTER FUNCTION reportes.compras(timestamptz)              OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.info()                                         OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.normalizar(text)                               OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.productos()                                    OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.ventas(date, date, timestamptz, timestamptz)   OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.perdidas(date, date, timestamptz, timestamptz) OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.resumen_diario(date, date)                     OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.existencias()                                  OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.para_revisar(date, date, boolean)              OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.corte_datos()                                  OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.compras(timestamptz)                           OWNER TO reportes_definidor;
 
 REVOKE CREATE ON SCHEMA reportes FROM reportes_definidor;
 
--- Si arriba se borró la existencias() anterior, se devuelve EXECUTE a
--- quien lo tenía (el lector). Lo concede el dueño de la función, igual
--- que en db/rol-solo-lectura.sql.
+-- Si arriba se borró la existencias() anterior, o las ventas() y
+-- perdidas() de dos parámetros, se devuelve EXECUTE a quien lo tenía (el
+-- lector). Lo concede el dueño de la función, igual que en
+-- db/rol-solo-lectura.sql.
 DO $devolver_execute$
 DECLARE
-  conservar text := pg_catalog.current_setting('reportes.conservar_execute_existencias', true);
+  conservar          text := pg_catalog.current_setting('reportes.conservar_execute_existencias', true);
+  conservar_ventas   text := pg_catalog.current_setting('reportes.conservar_execute_ventas', true);
+  conservar_perdidas text := pg_catalog.current_setting('reportes.conservar_execute_perdidas', true);
 BEGIN
   IF pg_catalog.current_setting('reportes.transaccion', true) IS DISTINCT FROM pg_catalog.txid_current()::text THEN
     RAISE EXCEPTION 'Este archivo se ejecuta entero y dentro de una sola transacción (de BEGIN a COMMIT). Aquí llegó partido en sentencias sueltas. No se sigue: vuelve a ejecutarlo completo.';
@@ -1213,20 +1290,28 @@ BEGIN
   IF COALESCE(conservar, '') <> '' THEN
     EXECUTE 'GRANT EXECUTE ON FUNCTION reportes.existencias() TO ' || conservar;
   END IF;
+  IF COALESCE(conservar_ventas, '') <> '' THEN
+    EXECUTE 'GRANT EXECUTE ON FUNCTION reportes.ventas(date, date, timestamptz, timestamptz) TO ' || conservar_ventas;
+  END IF;
+  IF COALESCE(conservar_perdidas, '') <> '' THEN
+    EXECUTE 'GRANT EXECUTE ON FUNCTION reportes.perdidas(date, date, timestamptz, timestamptz) TO ' || conservar_perdidas;
+  END IF;
   PERFORM pg_catalog.set_config('reportes.conservar_execute_existencias', '', true);
+  PERFORM pg_catalog.set_config('reportes.conservar_execute_ventas', '', true);
+  PERFORM pg_catalog.set_config('reportes.conservar_execute_perdidas', '', true);
 END
 $devolver_execute$;
 
-COMMENT ON FUNCTION reportes.info()                            IS 'Versión del contrato (semver), zona horaria y hora de corte de jornada. Una fila.';
-COMMENT ON FUNCTION reportes.normalizar(text)                  IS 'Minúsculas sin tildes y con espacios simples, para buscar por nombre.';
-COMMENT ON FUNCTION reportes.productos()                       IS 'Catálogo de Audit App con producto base, factor y precio actual.';
-COMMENT ON FUNCTION reportes.ventas(date, date)                IS 'Una fila por venta vigente entre dos fechas (inclusive), con importe, costo y unidades base.';
-COMMENT ON FUNCTION reportes.perdidas(date, date)              IS 'Mermas y faltantes confirmados entre dos fechas (inclusive), al costo.';
-COMMENT ON FUNCTION reportes.resumen_diario(date, date)        IS 'Por día: vendió, costo, pérdida y ganancia = vendió − costo − pérdida.';
-COMMENT ON FUNCTION reportes.existencias()                     IS 'Existencias por producto con la regla de Producto.stock_teorico(), último conteo físico y si su producto base tiene compras.';
-COMMENT ON FUNCTION reportes.para_revisar(date, date, boolean) IS 'Correcciones, faltantes sin revisar, descartados o reducidos y registros con el reloj mal puesto.';
-COMMENT ON FUNCTION reportes.corte_datos()                     IS 'Hasta qué hora hay datos en el servidor (registros, correcciones y resoluciones de faltantes).';
-COMMENT ON FUNCTION reportes.compras(timestamptz)              IS 'Lotes de compra que llegaron al servidor después de un instante, con las existencias de su producto base justo después de cada uno.';
+COMMENT ON FUNCTION reportes.info()                                         IS 'Versión del contrato (semver), zona horaria y hora de corte de jornada. Una fila.';
+COMMENT ON FUNCTION reportes.normalizar(text)                               IS 'Minúsculas sin tildes y con espacios simples, para buscar por nombre.';
+COMMENT ON FUNCTION reportes.productos()                                    IS 'Catálogo de Audit App con producto base, factor y precio actual.';
+COMMENT ON FUNCTION reportes.ventas(date, date, timestamptz, timestamptz)   IS 'Una fila por venta vigente entre dos fechas (inclusive), con importe, costo y unidades base. Opcional: solo las que llegaron al servidor en una ventana.';
+COMMENT ON FUNCTION reportes.perdidas(date, date, timestamptz, timestamptz) IS 'Mermas y faltantes confirmados entre dos fechas (inclusive), al costo. Opcional: solo los que llegaron al servidor en una ventana.';
+COMMENT ON FUNCTION reportes.resumen_diario(date, date)                     IS 'Por día: vendió, costo, pérdida y ganancia = vendió − costo − pérdida.';
+COMMENT ON FUNCTION reportes.existencias()                                  IS 'Existencias por producto con la regla de Producto.stock_teorico(), último conteo físico y si su producto base tiene compras.';
+COMMENT ON FUNCTION reportes.para_revisar(date, date, boolean)              IS 'Correcciones, faltantes sin revisar, descartados o reducidos y registros con el reloj mal puesto.';
+COMMENT ON FUNCTION reportes.corte_datos()                                  IS 'Hasta qué hora hay datos en el servidor (registros, correcciones y resoluciones de faltantes).';
+COMMENT ON FUNCTION reportes.compras(timestamptz)                           IS 'Lotes de compra que llegaron al servidor después de un instante, con las existencias de su producto base justo después de cada uno.';
 
 -- ---------------------------------------------------------------------
 -- 6. Comprobación final. Si algo no quedó como debe, se deshace todo.
@@ -1240,10 +1325,10 @@ DECLARE
     'info()',
     'normalizar(texto text)',
     'para_revisar(desde date, hasta date, incluir_abiertos boolean)',
-    'perdidas(desde date, hasta date)',
+    'perdidas(desde date, hasta date, llegada_desde timestamp with time zone, llegada_hasta timestamp with time zone)',
     'productos()',
     'resumen_diario(desde date, hasta date)',
-    'ventas(desde date, hasta date)'
+    'ventas(desde date, hasta date, llegada_desde timestamp with time zone, llegada_hasta timestamp with time zone)'
   ];
   encontradas text[];
   mal text;

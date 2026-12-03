@@ -423,3 +423,248 @@ def test_la_cadena_no_recorre_mas_de_lo_que_el_tope_permite(dueno):
     f = revision(dueno, referencia)
     assert time.perf_counter() - inicio < 2
     assert f["monto"] is None
+
+
+# ---------------------------------------------------------------- A15 · ventanas cortas sin leer toda la historia
+
+# Las dos consultas tal como estaban en la 1.2.0 (commit c97ef93): leían la función entera y
+# filtraban afuera. Sirven de referencia: las de ahora deben devolver exactamente lo mismo.
+TARDIOS_ANTES = """
+WITH atrasados AS (
+  SELECT 'venta'::text AS tipo, v.fecha, v.registrado_por, v.cantidad, v.importe AS monto, v.creado_en
+    FROM reportes.ventas('-infinity'::date, %(antes_de)s::date - 1) AS v
+   WHERE v.creado_en >= %(desde_registro)s::timestamptz
+     AND v.creado_en <  %(hasta_registro)s::timestamptz
+  UNION ALL
+  SELECT 'merma'::text, p.fecha, p.registrado_por, p.cantidad, p.costo, p.confirmado_en
+    FROM reportes.perdidas('-infinity'::date, %(antes_de)s::date - 1) AS p
+   WHERE p.origen = 'merma'
+     AND p.confirmado_en >= %(desde_registro)s::timestamptz
+     AND p.confirmado_en <  %(hasta_registro)s::timestamptz
+)
+SELECT a.tipo, a.fecha, a.registrado_por, count(*)::bigint AS registros, sum(a.cantidad)::bigint AS cantidad,
+       sum(a.monto)::numeric(14,2) AS monto, min(a.creado_en) AS primero, max(a.creado_en) AS ultimo
+  FROM atrasados AS a
+ GROUP BY a.tipo, a.fecha, a.registrado_por
+ ORDER BY monto DESC, a.fecha, a.tipo, a.registrado_por
+"""
+
+CONFIRMADAS_ANTES = """
+WITH x AS (
+  SELECT p.movimiento_id, p.producto_id, p.discrepancia_id, p.fecha, p.fecha_conteo,
+         (p.confirmado_en AT TIME ZONE i.zona)::date AS dia_confirmado, p.confirmado_en, p.producto,
+         p.registrado_por, p.cantidad, p.costo
+    FROM reportes.perdidas('-infinity'::date, %(desde_evento)s::date - 1) AS p
+   CROSS JOIN reportes.info() AS i
+   WHERE p.origen = 'faltante_confirmado'
+)
+SELECT x.movimiento_id, x.producto_id, x.discrepancia_id, x.fecha, x.fecha_conteo, x.dia_confirmado,
+       x.confirmado_en, x.producto, x.registrado_por, x.cantidad, x.costo,
+       (sum(x.costo) OVER ())::numeric(14,2) AS total_costo
+  FROM x
+ WHERE x.dia_confirmado >= %(desde_evento)s::date
+   AND x.dia_confirmado <= %(hasta_evento)s::date
+ ORDER BY x.confirmado_en, x.movimiento_id
+"""
+
+
+def _nodos(plan):
+    yield plan
+    for hijo in plan.get("Plans", []):
+        yield from _nodos(hijo)
+
+
+def _lecturas_de(con, consulta: str, argumentos: dict, funcion: str) -> list[dict]:
+    """Los nodos del plan que leen `funcion`, con las filas que entregó y las que se descartaron después."""
+    plan = con.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + consulta, argumentos).fetchone()["QUERY PLAN"][0]["Plan"]
+    return [n for n in _nodos(plan) if n.get("Function Name") == funcion]
+
+
+def _entrego(lectura: dict) -> int:
+    """Las filas que armó la función: las que pasaron el filtro de la consulta y las que no."""
+    return lectura["Actual Rows"] + lectura.get("Rows Removed by Filter", 0)
+
+
+def _historia_al_azar(con, semilla: int = 15) -> None:
+    """Ventas, mermas y faltantes confirmados de dos semanas, que llegan al servidor entre el mismo
+    día y varios días después, también justo en los bordes de una ventana y de la medianoche."""
+    import datetime as dt
+    import random
+
+    azar = random.Random(semilla)
+    gt = dt.timezone(dt.timedelta(hours=-6))
+    ana = ay.usuario(con, "a15_ana", "Ana", "A15")
+    luis = ay.usuario(con, "a15_luis")
+    for _ in range(400):
+        fecha = D + dt.timedelta(days=azar.randrange(14))
+        llegada = dt.datetime(fecha.year, fecha.month, fecha.day, tzinfo=gt) + dt.timedelta(
+            days=azar.choice([0, 0, 1, 1, 2, 5]),
+            hours=azar.choice([0, 6, 6, 12, 18, 23]), minutes=azar.choice([0, 0, 45, 59]),
+            seconds=azar.choice([0, 0, 59]), microseconds=azar.choice([0, 0, 1, 999_999]))
+        tipo = azar.choice(["venta", "venta", "merma", "ajuste"])
+        cantidad = azar.randint(1, 9)
+        mid = ay.salida(con, azar.choice([1, 2, 3]), fecha, tipo, cantidad, precio=f"{azar.randint(5, 60)}.50",
+                        costo=f"{azar.randint(1, 30)}.25", por=azar.choice([ana, luis, None]), creado_en=llegada,
+                        motivo="A15" if tipo == "merma" else None)
+        if tipo == "ajuste":
+            conteo = ay.conteo(con, 1, fecha, 0, ajuste_id=mid)
+            ay.discrepancia(con, conteo, 1, 0, cantidad, estado="resuelta", confirmada=cantidad, ajuste_id=mid,
+                            resuelta_en=llegada)
+
+
+def test_tardios_no_procesa_ventas_ajenas_a_la_ventana(dueno):
+    """La prueba del informe: una venta vieja, fuera de la ventana, ya no llega a la lectura de
+    `ventas` para descartarse después. Ni siquiera sale de la función."""
+    ay.salida(dueno, 1, D, "venta", 1, precio="1.00")
+    dentro = ay.salida(dueno, 1, D, "venta", 2, precio="1.00", creado_en="2026-10-02 18:00-06")
+    consulta = consultas.cargar("registros_tardios")
+    argumentos = dict(antes_de=E, desde_registro="2026-10-02 12:00-06", hasta_registro="2026-10-03 12:00-06")
+    (lectura,) = _lecturas_de(dueno, consulta.sql, argumentos, "ventas")
+    assert lectura.get("Rows Removed by Filter", 0) == 0
+    assert lectura["Actual Rows"] == 1
+    assert [f["cantidad"] for f in ejecutar(dueno, "registros_tardios", **argumentos)] == [2]
+    assert dentro
+
+
+def test_antes_la_misma_lectura_traia_toda_la_historia(dueno):
+    """Lo que medía el informe, para que se vea la diferencia: con la consulta de la 1.2.0, la
+    lectura de `ventas` entregaba todas las ventas anteriores y el filtro las descartaba."""
+    _historia_al_azar(dueno)
+    argumentos = dict(antes_de=date(2026, 10, 15), desde_registro="2026-10-09 06:45-06",
+                      hasta_registro="2026-10-10 06:45-06")
+    (antes,) = _lecturas_de(dueno, TARDIOS_ANTES, argumentos, "ventas")
+    (ahora,) = _lecturas_de(dueno, consultas.cargar("registros_tardios").sql, argumentos, "ventas")
+    ventas = dueno.execute("SELECT count(*) AS n FROM reportes.ventas('2026-10-01', '2026-10-14')").fetchone()["n"]
+    assert _entrego(antes) == ventas > 150 and antes["Rows Removed by Filter"] > 150
+    assert 0 < _entrego(ahora) < 40 and ahora.get("Rows Removed by Filter", 0) == 0
+    assert ahora["Actual Rows"] == antes["Actual Rows"]  # al final quedan las mismas
+
+
+@pytest.mark.parametrize("semilla", [15, 16, 17])
+def test_registros_tardios_devuelve_las_mismas_filas_que_antes(dueno, semilla):
+    import datetime as dt
+
+    _historia_al_azar(dueno, semilla)
+    con_filas = 0
+    for dia in range(1, 20):
+        inicio = dt.datetime(2026, 10, dia, 6, 45, tzinfo=dt.timezone(dt.timedelta(hours=-6)))
+        for horas in (24, 1, 24 * 7):
+            argumentos = dict(antes_de=inicio.date(), desde_registro=inicio,
+                              hasta_registro=inicio + dt.timedelta(hours=horas))
+            ahora = ejecutar(dueno, "registros_tardios", **argumentos)
+            assert ahora == dueno.execute(TARDIOS_ANTES, argumentos).fetchall(), argumentos
+            con_filas += bool(ahora)
+    assert con_filas > 20  # la comparación no está vacía
+
+
+@pytest.mark.parametrize("semilla", [15, 16, 17])
+def test_confirmadas_despues_devuelve_las_mismas_filas_que_antes(dueno, semilla):
+    _historia_al_azar(dueno, semilla)
+    con_filas = 0
+    for dia in range(1, 22):
+        for dias in (0, 6):
+            argumentos = dict(desde_evento=date(2026, 10, dia), hasta_evento=date(2026, 10, min(dia + dias, 31)))
+            ahora = ejecutar(dueno, "confirmadas_despues", **argumentos)
+            assert ahora == dueno.execute(CONFIRMADAS_ANTES, argumentos).fetchall(), argumentos
+            con_filas += bool(ahora)
+    assert con_filas > 10
+
+
+def test_confirmadas_despues_en_los_bordes_de_la_medianoche_de_guatemala(dueno):
+    """Confirmado a las 23:59:59.999999 del día anterior no entra; a las 00:00:00 en punto, sí."""
+    def confirmar(cuando: str) -> int:
+        ajuste = ay.salida(dueno, 1, D, "ajuste", 1, costo="4.00", creado_en=cuando)
+        conteo = ay.conteo(dueno, 1, D, 0, ajuste_id=ajuste)
+        ay.discrepancia(dueno, conteo, 1, 0, 1, estado="resuelta", confirmada=1, ajuste_id=ajuste)
+        return ajuste
+
+    antes = confirmar("2026-10-05 05:59:59.999999+00")
+    primero = confirmar("2026-10-05 06:00:00+00")
+    ultimo = confirmar("2026-10-06 05:59:59.999999+00")
+    despues = confirmar("2026-10-06 06:00:00+00")
+    filas = ejecutar(dueno, "confirmadas_despues", desde_evento=date(2026, 10, 5), hasta_evento=date(2026, 10, 5))
+    assert [f["movimiento_id"] for f in filas] == [primero, ultimo]
+    assert {f["dia_confirmado"] for f in filas} == {date(2026, 10, 5)}
+    assert antes and despues
+
+
+def test_confirmadas_despues_solo_arma_lo_que_llego_cerca_de_la_ventana(dueno):
+    """El margen de un día a cada lado: la lectura de `perdidas` no trae la historia."""
+    _historia_al_azar(dueno)
+    consulta = consultas.cargar("confirmadas_despues")
+    argumentos = dict(desde_evento=date(2026, 10, 12), hasta_evento=date(2026, 10, 12))
+    (ahora,) = _lecturas_de(dueno, consulta.sql, argumentos, "perdidas")
+    (antes,) = _lecturas_de(dueno, CONFIRMADAS_ANTES, argumentos, "perdidas")
+    assert _entrego(antes) > 150
+    assert 0 < _entrego(ahora) < _entrego(antes) / 3
+
+
+def test_con_un_limite_nulo_las_consultas_siguen_sin_devolver_nada(dueno):
+    """Los parámetros son obligatorios. Si alguien pasa un nulo, pasa lo mismo que antes: ninguna fila
+    (en la función, un límite nulo es «sin límite»; el filtro de la consulta sigue ahí)."""
+    ay.salida(dueno, 1, D, "venta", 1, precio="1.00", creado_en="2026-10-02 18:00-06")
+    for argumentos in (dict(antes_de=E, desde_registro=None, hasta_registro="2026-10-03 12:00-06"),
+                       dict(antes_de=E, desde_registro="2026-10-02 12:00-06", hasta_registro=None),
+                       dict(antes_de=None, desde_registro="2026-10-02 12:00-06", hasta_registro="2026-10-03 12:00-06")):
+        assert ejecutar(dueno, "registros_tardios", **argumentos) == []
+    assert ejecutar(dueno, "confirmadas_despues", desde_evento=None, hasta_evento=E) == []
+    assert ejecutar(dueno, "confirmadas_despues", desde_evento=D, hasta_evento=None) == []
+
+
+@pytest.mark.parametrize("funcion, columna", [("ventas", "creado_en"), ("perdidas", "confirmado_en")])
+def test_los_limites_de_llegada_de_las_funciones(dueno, funcion, columna):
+    """llegada_desde <= llegada < llegada_hasta, cada uno opcional, sin cambiar el criterio de `fecha`."""
+    tipo = "venta" if funcion == "ventas" else "merma"
+    llegadas = ["2026-10-01 12:00-06", "2026-10-02 12:00:00-06", "2026-10-02 12:00:00.000001-06",
+                "2026-10-03 11:59:59.999999-06", "2026-10-03 12:00-06"]
+    ids = [ay.salida(dueno, 1, D, tipo, 1, precio="1.00", creado_en=c) for c in llegadas]
+    otro_dia = ay.salida(dueno, 1, E, tipo, 1, precio="1.00", creado_en="2026-10-02 18:00-06")
+
+    def leer(*limites, desde=D, hasta=D):
+        marcas = ", ".join(["%s"] * (2 + len(limites)))
+        return [f["movimiento_id"] for f in dueno.execute(
+            f"SELECT movimiento_id FROM reportes.{funcion}({marcas}) ORDER BY {columna}, movimiento_id",
+            (desde, hasta, *limites)).fetchall()]
+
+    a, b = "2026-10-02 12:00-06", "2026-10-03 12:00-06"
+    assert leer() == leer(None, None) == ids                      # dos argumentos, como siempre
+    assert leer(a, b) == ids[1:4]                                 # incluye el inicio, excluye el fin
+    assert leer(a) == leer(a, None) == ids[1:]
+    assert leer(None, b) == ids[:4]
+    assert leer(b, a) == []                                       # ventana al revés: nada
+    assert set(leer(a, b, desde=D, hasta=E)) == set(ids[1:4]) | {otro_dia}
+    assert leer(a, b, desde=E, hasta=E) == [otro_dia]             # el día sigue siendo `fecha`
+    assert leer("-infinity", "infinity") == ids
+    # Por nombre, que es como se lee mejor.
+    assert [f["movimiento_id"] for f in dueno.execute(
+        f"SELECT movimiento_id FROM reportes.{funcion}(desde => %s, hasta => %s, llegada_hasta => %s) ORDER BY 1",
+        (D, D, a)).fetchall()] == ids[:1]
+
+
+def test_las_cifras_del_dia_no_cambian_con_los_parametros_nuevos(lector):
+    """`resumen_diario` llama a `ventas` y `perdidas` con dos argumentos: lee lo mismo que siempre."""
+    dia = lector.execute("SELECT * FROM reportes.resumen_diario('2026-11-18', '2026-11-18')").fetchone()
+    assert (dia["vendio"], dia["costo"], dia["perdida"], dia["ganancia"]) == (575, 309, 120, 146)
+    assert lector.execute("SELECT count(*) AS n FROM reportes.ventas('2026-11-18', '2026-11-18')").fetchone()["n"] == \
+        lector.execute("""SELECT count(*) AS n FROM reportes.ventas('2026-11-18', '2026-11-18',
+                                                                  '-infinity', 'infinity')""").fetchone()["n"] > 0
+
+
+def test_solo_quedan_las_firmas_nuevas_y_el_lector_las_ejecuta(lector):
+    firmas = {f["proname"]: f["argumentos"] for f in lector.execute("""
+        SELECT p.proname, pg_get_function_arguments(p.oid) AS argumentos
+          FROM pg_proc p
+         WHERE p.pronamespace = 'reportes'::regnamespace AND p.proname IN ('ventas', 'perdidas')
+    """).fetchall()}
+    esperado = ("desde date, hasta date, llegada_desde timestamp with time zone DEFAULT NULL::timestamp with time zone, "
+                "llegada_hasta timestamp with time zone DEFAULT NULL::timestamp with time zone")
+    assert firmas == {"ventas": esperado, "perdidas": esperado}
+    f = lector.execute("""
+        SELECT to_regprocedure('reportes.ventas(date, date)') IS NULL AS sin_ventas_vieja,
+               to_regprocedure('reportes.perdidas(date, date)') IS NULL AS sin_perdidas_vieja,
+               has_function_privilege(current_user, 'reportes.ventas(date, date, timestamptz, timestamptz)', 'EXECUTE') AS ventas,
+               has_function_privilege(current_user, 'reportes.perdidas(date, date, timestamptz, timestamptz)', 'EXECUTE') AS perdidas,
+               has_table_privilege(current_user, 'public.inventario_movimientosalida', 'SELECT') AS lee_la_tabla
+    """).fetchone()
+    assert f == {"sin_ventas_vieja": True, "sin_perdidas_vieja": True, "ventas": True, "perdidas": True,
+                 "lee_la_tabla": False}

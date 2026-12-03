@@ -76,8 +76,8 @@ Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_cata
 | `reportes.info()` | 1 fila |
 | `reportes.normalizar(texto text)` | Un `text`: el texto normalizado (§1.3). Nulo si recibe nulo. **Cambio: no estaba en 001 `plan.md` §3.** |
 | `reportes.productos()` | 1 fila por producto (activos e inactivos) |
-| `reportes.ventas(desde date, hasta date)` | 1 fila por venta vigente |
-| `reportes.perdidas(desde date, hasta date)` | 1 fila por merma o faltante confirmado |
+| `reportes.ventas(desde date, hasta date, llegada_desde timestamptz DEFAULT NULL, llegada_hasta timestamptz DEFAULT NULL)` | 1 fila por venta vigente. **1.3.0: dos parámetros opcionales** (§2.3) |
+| `reportes.perdidas(desde date, hasta date, llegada_desde timestamptz DEFAULT NULL, llegada_hasta timestamptz DEFAULT NULL)` | 1 fila por merma o faltante confirmado. **1.3.0: dos parámetros opcionales** (§2.4) |
 | `reportes.resumen_diario(desde date, hasta date)` | 1 fila por día con al menos una venta o una pérdida |
 | `reportes.existencias()` | 1 fila por producto (base y derivados) |
 | `reportes.para_revisar(desde date, hasta date, incluir_abiertos boolean DEFAULT true)` | 1 fila por elemento |
@@ -108,9 +108,11 @@ Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_cata
 | `factor` | `integer` | `factor_equivalencia` si es derivado; `1` si es base |
 | `precio_venta_actual` | `numeric` | Precio de hoy en el catálogo (no el de una venta pasada) |
 
-### 2.3 `ventas(desde, hasta)`
+### 2.3 `ventas(desde, hasta, llegada_desde, llegada_hasta)`
 
 `tipo = 'venta'` y `fecha` entre `desde` y `hasta`.
+
+**Límites de llegada (1.3.0, A15).** `llegada_desde` y `llegada_hasta` son opcionales (por defecto, nulos) y acotan además por `creado_en`, la hora en que el registro llegó al servidor: `llegada_desde ≤ creado_en < llegada_hasta` (incluye el inicio, excluye el fin). Un nulo es «sin ese límite»: `ventas(desde, hasta)`, con dos argumentos, devuelve lo mismo que siempre. No cambian el criterio del día, que sigue siendo `fecha` (§1.4): solo dejan fuera lo que no llegó en la ventana **antes** de armar las filas. Existen porque una función `SECURITY DEFINER` no se puede filtrar desde afuera: sin ellos, `registros_tardios.sql` traía todas las ventas de la historia para quedarse con las que llegaron ayer.
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
@@ -133,9 +135,11 @@ Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_cata
 | `registrado_por` | `text` | Nombre para mostrar; nulo si ya no hay usuario |
 | `reloj_sospechoso` | `boolean` | |
 
-### 2.4 `perdidas(desde, hasta)`
+### 2.4 `perdidas(desde, hasta, llegada_desde, llegada_hasta)`
 
 `tipo = 'merma'`, o `tipo = 'ajuste'` con `cantidad > 0`; `fecha` entre `desde` y `hasta`. Los sobrantes (`ajuste` con `cantidad < 0`) no aparecen.
+
+**Límites de llegada (1.3.0, A15).** Los mismos dos parámetros opcionales de `ventas()` (§2.3), sobre el `creado_en` del movimiento, que aquí es la columna `confirmado_en`.
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
@@ -460,6 +464,8 @@ Una fila por pérdida; orden `costo` ↓, `movimiento_id` ↑. Sin filas = no hu
 
 Faltantes confirmados cuyo **día de confirmación** (Guatemala) cae en la ventana y cuya `fecha` es **anterior a `:desde_evento`**: pérdidas que ya están sumadas en un día anterior al del reporte. Orden: `confirmado_en` ↑.
 
+**1.3.0 (A15): ya no lee toda la historia.** Le pasa a `reportes.perdidas()` los límites de llegada (§2.4): desde la medianoche de Guatemala del día anterior a `:desde_evento` hasta la del segundo día después de `:hasta_evento`. El día de margen a cada lado es a propósito: el criterio sigue siendo el día de confirmación, que la consulta decide igual que antes. Mismas columnas y mismas filas. Necesita reportes 1.3.0.
+
 | Columna | Tipo |
 | --- | --- |
 | `movimiento_id`, `producto_id`, `discrepancia_id` | `bigint` |
@@ -562,6 +568,8 @@ Sin parámetros. Una fila por categoría con al menos un producto; orden `catego
 | `:desde_registro`, `:hasta_registro` | `timestamptz` |
 
 Ventas y mermas con `fecha` **anterior** a `:antes_de` cuyo `creado_en` cae en `[:desde_registro, :hasta_registro)`. Lee `reportes.ventas` y `reportes.perdidas` (solo `origen = 'merma'`: los faltantes confirmados después ya los cubre §3.10) desde el inicio del historial hasta `:antes_de − 1`. Una fila por `tipo`, `fecha` y `registrado_por`. Orden: `monto` ↓, luego `fecha`, `tipo` y `registrado_por`.
+
+**1.3.0 (A15): ya no lee toda la historia.** La ventana `[:desde_registro, :hasta_registro)` se pasa también a las dos funciones como límites de llegada (§2.3 y §2.4), que la aplican en la tabla antes de armar las filas. La fecha sigue yendo desde el inicio del historial: un registro atrasado puede ser de cualquier día anterior. Mismas columnas y mismas filas. Necesita reportes 1.3.0.
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |

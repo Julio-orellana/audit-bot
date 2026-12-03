@@ -37,7 +37,10 @@ DIA_D = "2026-11-18"
 # La versión del contrato que instala db/reportes.sql.
 VERSION = "1.2.0"
 
-# Las funciones del contrato 1.2.0 y sus parámetros.
+# Los dos parámetros opcionales que `ventas` y `perdidas` ganaron en la 1.3.0 (A15).
+LLEGADA = "llegada_desde timestamp with time zone, llegada_hasta timestamp with time zone"
+
+# Las funciones del contrato y sus parámetros.
 FUNCIONES = {
     "compras": "desde timestamp with time zone",
     "corte_datos": "",
@@ -45,10 +48,10 @@ FUNCIONES = {
     "info": "",
     "normalizar": "texto text",
     "para_revisar": "desde date, hasta date, incluir_abiertos boolean",
-    "perdidas": "desde date, hasta date",
+    "perdidas": f"desde date, hasta date, {LLEGADA}",
     "productos": "",
     "resumen_diario": "desde date, hasta date",
-    "ventas": "desde date, hasta date",
+    "ventas": f"desde date, hasta date, {LLEGADA}",
 }
 
 

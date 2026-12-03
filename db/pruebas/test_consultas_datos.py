@@ -2,7 +2,7 @@
 
 1. `current_user` = `REPORTES_ROL`;
 2. `transaction_read_only = on`;
-3. versión mayor de `reportes.info()` = 1.
+3. versión de `reportes.info()`: mayor 1 y menor no más vieja que la que pide el código.
 
 Si alguna falla, se detiene con `ErrorVerificacion` y no se lee nada.
 """
@@ -101,6 +101,14 @@ def test_se_detiene_si_la_version_mayor_no_es_1(dueno, version):
 def test_una_version_menor_nueva_si_sirve(dueno):
     _reemplazar_info(dueno, "1.4.2")
     assert datos.verificar(dueno, DUENO)["version"] == "1.4.2"
+
+
+@pytest.mark.parametrize("version", ["1.2.0", "1.0.0"])
+def test_se_detiene_si_la_menor_es_mas_vieja_que_la_que_pide_el_codigo(dueno, version):
+    _reemplazar_info(dueno, version)
+    with pytest.raises(ErrorVerificacion) as error:
+        datos.verificar(dueno, DUENO)
+    assert str(error.value) == f"la base está en reportes {version}; este código necesita 1.3.0"
 
 
 @pytest.mark.parametrize("version", ["uno", "1.0", "1.0.0-beta", " 1.0.0", "01.0.0", ""])

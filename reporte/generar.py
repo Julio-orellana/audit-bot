@@ -154,6 +154,8 @@ def causa_segura(error: BaseException) -> str:
         return str(error)
     if isinstance(error, modulo_datos.ErrorConexion):
         return "no se pudo conectar a la base (la base está caída o no responde)"
+    if isinstance(error, modulo_datos.ErrorVersionVieja):
+        return str(error)  # solo dos números de versión: Julio ve cuál falta migrar
     if isinstance(error, modulo_datos.ErrorVerificacion):
         texto = str(error)
         if "rol" in texto:

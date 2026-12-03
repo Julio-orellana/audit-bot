@@ -314,7 +314,7 @@ Con esto, si después del lote no hay más compras ni salidas del producto ni de
 
 ### 3.1 `info.sql` — **Cambio: nueva**
 
-Sin parámetros. Una fila con las columnas de §2.1. Es lo que cada pieza lee para comprobar la versión mayor antes de trabajar (001 R6).
+Sin parámetros. Una fila con las columnas de §2.1. Es lo que cada pieza lee para comprobar la versión antes de trabajar (001 R6; §5).
 
 ### 3.2 `corte.sql`
 
@@ -969,14 +969,15 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 
 ## 5. Versión y compatibilidad
 
-- `reportes.info().version` es la versión de este contrato. El PDF y el bot comprueban que la versión **mayor** sea `1` antes de leer y se detienen si no lo es.
+- `reportes.info().version` es la versión de este contrato. El PDF y el bot comprueban antes de leer que la versión **mayor** sea `1` y que la menor no sea más vieja que la que necesita cada uno; si no, se detienen.
 - Quitar o renombrar una función, un parámetro o una columna, o cambiar su tipo o su significado: versión **mayor**.
 - Agregar una columna al final, una función o una consulta: versión **menor**.
 - Agregar a una función un parámetro **opcional al final**, con un valor por defecto con el que devuelve lo mismo que antes: versión **menor** (1.3.0: `llegada_desde` y `llegada_hasta` en `ventas()` y `perdidas()`). Las llamadas que ya existían no cambian ni una letra. Para Postgres es otra función, así que la migración borra la anterior y crea la nueva en la misma transacción, y le repone dueño, ruta, permisos y el `EXECUTE` del lector.
 - Rechazar con un error una entrada que el contrato nunca admitió (un rango de calendario nulo, infinito, al revés o de más de 366 días, §1.5), o devolver nulo donde antes la consulta entera fallaba (§3.4): versión **menor**. Lo que se pedía dentro del contrato devuelve lo mismo.
 - Las consultas piden las columnas por nombre (nunca `SELECT *` de una función), para que una columna nueva no rompa a nadie.
-- **Orden al subir de versión menor.** El código anterior funciona con la base nueva, pero una consulta que usa una columna nueva no funciona con la base anterior (`existencias.sql` 1.1.0 lee `con_compras`; `registros_tardios.sql` y `confirmadas_despues.sql` 1.3.0 llaman a `ventas()` y `perdidas()` con cuatro argumentos). Por eso primero se migra la base (`db/migraciones/<versión>.sql`) y después se publica el código; al revertir, al revés. Las piezas solo comprueban la versión mayor.
-- **Qué versión necesita cada pieza desde la 1.3.0.** `reporte/` (el PDF diario) necesita **1.3.0**: usa las dos consultas de arriba. El bot sigue necesitando **1.2.0**: ninguna de sus consultas pide algo que la 1.2.0 no tenga.
+- **Orden al subir de versión menor.** El código anterior funciona con la base nueva, pero una consulta que usa una columna nueva no funciona con la base anterior (`existencias.sql` 1.1.0 lee `con_compras`; `registros_tardios.sql` y `confirmadas_despues.sql` 1.3.0 llaman a `ventas()` y `perdidas()` con cuatro argumentos). Por eso primero se migra la base (`db/migraciones/<versión>.sql`) y después se publica el código; al revertir, al revés.
+- **Comprobación de la versión menor (001 T30 y T40).** Cada pieza declara la versión menor mínima que necesitan sus consultas. Con una base de la misma versión mayor y una menor más vieja se detiene antes de leer, con el texto `la base está en reportes X; este código necesita Y` (X, la de la base; Y, la que pide el código). Una menor más nueva pasa; el parche no cuenta.
+- **Qué versión pide cada pieza desde la 1.3.0.** `reporte/` pide **1.3.0** (`VERSION_NECESARIA` en `reporte/datos.py`: usa las dos consultas de arriba). `bot/` pide **1.2.0** (`VERSION_NECESARIA` en `bot/src/consultas.ts`: ninguna de sus consultas pide algo que la 1.2.0 no tenga).
 
 ## 6. Cambios respecto a las specs (para que Julio los apruebe al congelar)
 

@@ -83,7 +83,7 @@ Sesión J1. Lo pide el plan de 006 §1. Orden de aplicación en `plan.md` §7.2.
 
 ### Pendiente en otras sesiones (J1 no podía tocar `reporte/` ni `bot/`)
 
-- [ ] **T30. Comprobación de versión menor (duda 7 de la sesión D; plan de 006 §1, «D-7»).** Hoy `reporte/datos.py` (`abrir()`) y `bot/src/consultas.ts` (`base_version_incompatible`) solo comprueban la versión **mayor** de `reportes.info()`. Falta que cada pieza declare la versión menor mínima que necesitan sus consultas y que, si la base es de la misma versión mayor pero de una menor más vieja, se detenga antes de leer con este texto exacto, donde X es la versión de la base e Y la que pide el código:
+- [x] **T30. Comprobación de versión menor (duda 7 de la sesión D; plan de 006 §1, «D-7»).** Hoy `reporte/datos.py` (`abrir()`) y `bot/src/consultas.ts` (`base_version_incompatible`) solo comprueban la versión **mayor** de `reportes.info()`. Falta que cada pieza declare la versión menor mínima que necesitan sus consultas y que, si la base es de la misma versión mayor pero de una menor más vieja, se detenga antes de leer con este texto exacto, donde X es la versión de la base e Y la que pide el código:
 
   > la base está en reportes X; este código necesita Y
 
@@ -92,7 +92,7 @@ Sesión J1. Lo pide el plan de 006 §1. Orden de aplicación en `plan.md` §7.2.
   - `reporte/` necesita hoy 1.1.0 (`existencias.sql` lee `con_compras`); `bot/` necesitará 1.2.0 cuando la revisión de inventario use `compras_desde.sql`.
   - Con sus pruebas en `reporte/pruebas/` y `bot/pruebas/`, y un renglón en `CONTRATO.md` §5, que hoy dice «Las piezas solo comprueban la versión mayor».
   - [x] Parte de `bot/` (sesión O, 3/12/2026): `VERSION_NECESARIA` en `bot/src/consultas.ts`, hoy 1.2.0.
-  - [ ] Parte de `reporte/` y el renglón de `CONTRATO.md` §5.
+  - [x] Parte de `reporte/` y el renglón de `CONTRATO.md` §5 (3/12/2026, `cc/001-pendientes-reporte-db`): `VERSION_NECESARIA = "1.3.0"` en `reporte/datos.py`; pruebas en `reporte/pruebas/test_datos.py`.
 - [ ] T31. Columnas de `compras_desde.sql` y `ventas_por_dia.sql`.
   - [x] Sesión del Worker de 006 (3/12/2026): `compras_desde` en `bot/src/consultas.ts`; en `bot/src/campos.ts`, `lote_id` y `siguiente_desde` (`interno`) y `cantidad_base` y `existencias_despues` (`cantidad`). Las siete de `ventas_por_dia.sql` ya tenían su tipo; `bot/pruebas/campos.test.ts` comprueba las dos listas.
   - [ ] Pasar a tablas las listas de columnas de `CONTRATO.md` §2.9, §3.16 y §3.17 (esa sesión no podía tocar `db/`).
@@ -126,7 +126,7 @@ Sesión de `cc/001-sql-130`. Decisiones de Julio del 3/12/2026 sobre cada hallaz
 
 ### Pendiente en otras sesiones (esta no podía tocar `reporte/` ni `bot/`)
 
-- [ ] **T40. `reporte/` necesita reportes 1.3.0.** Sus consultas `registros_tardios.sql` y `confirmadas_despues.sql` llaman a `ventas()` y `perdidas()` con cuatro argumentos. Es la parte de `reporte/` de T30: `reporte/datos.py` (`abrir()`) hoy solo comprueba la versión mayor; al declarar su versión menor mínima, que sea **1.3.0** (ya no 1.1.0), con el texto de T30: «la base está en reportes 1.2.0; este código necesita 1.3.0». El bot sigue en 1.2.0 (`VERSION_NECESARIA`): ninguna de sus consultas pide algo de la 1.3.0.
+- [x] **T40. `reporte/` necesita reportes 1.3.0.** **Hecho (3/12/2026), con T30.** Sus consultas `registros_tardios.sql` y `confirmadas_despues.sql` llaman a `ventas()` y `perdidas()` con cuatro argumentos. Es la parte de `reporte/` de T30: `reporte/datos.py` (`abrir()`) hoy solo comprueba la versión mayor; al declarar su versión menor mínima, que sea **1.3.0** (ya no 1.1.0), con el texto de T30: «la base está en reportes 1.2.0; este código necesita 1.3.0». El bot sigue en 1.2.0 (`VERSION_NECESARIA`): ninguna de sus consultas pide algo de la 1.3.0.
 - [ ] T41. `reporte/textos.py`, línea del porcentaje del resumen: el comentario dice «nulo solo si el anterior vendió Q0». Desde la 1.3.0 también es nulo si el porcentaje no cabe en `integer` (A10). El código ya hace lo correcto (omite el porcentaje); solo el comentario quedó corto.
 - [ ] T42. Si el PDF o el bot quieren decir algo distinto cuando un faltante no se pudo valorar (A14: `monto` nulo en una discrepancia), hoy escriben la frase sin el monto. Es texto de `reporte/textos.py` y `bot/src/plantilla.ts`; en datos válidos no ocurre.
 - [ ] T43. `ventas_por_dia.sql` (005) genera la misma serie de días que `resumen_por_dia.sql` y no valida sus límites: la tarea de A18 nombraba solo `resumen_por_dia` y `para_revisar`. Lo usa solo el PDF a pedido, que no deja pasar de 92 días. Decide Julio si se le aplica la misma validación de §1.5.

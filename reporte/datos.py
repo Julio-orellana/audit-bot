@@ -6,7 +6,9 @@ alguna falla, se detiene con `ErrorVerificacion`:
 
 1. `current_user` es el rol de `REPORTES_ROL`;
 2. la transacción es de solo lectura (`transaction_read_only = on`);
-3. la versión mayor de `reportes.info()` es la que espera este código.
+3. la versión de `reportes.info()` sirve: la mayor es la que espera este
+   código y la menor no es más vieja que la de `VERSION_NECESARIA`
+   (CONTRATO §5).
 
 Todo se lee en UNA transacción `READ ONLY` y `REPEATABLE READ`: todas las
 consultas de un reporte ven la misma foto de la base, así que sus cifras
@@ -36,6 +38,9 @@ URL_ENV = "REPORTES_DATABASE_URL"
 ROL_ENV = "REPORTES_ROL"
 
 VERSION_MAYOR = 1  # contrato 1.x (db/consultas/CONTRATO.md §5)
+# El contrato más viejo con que funcionan las consultas de `reporte/`: `registros_tardios.sql`
+# y `confirmadas_despues.sql` llaman a `ventas()` y `perdidas()` con cuatro argumentos (1.3.0).
+VERSION_NECESARIA = "1.3.0"
 TIEMPO_LIMITE = "15s"  # 002 plan §2; el rol lector ya lo tiene, esto lo repite
 INTENTOS = 3  # el cómputo de Neon puede estar dormido
 ESPERA_BASE_S = 2  # 2 s y luego 4 s entre intentos
@@ -72,12 +77,25 @@ class ErrorVerificacion(ErrorDatos):
     """La conexión no es la que debe ser: rol, solo lectura o versión."""
 
 
-def version_mayor(version: object) -> int:
-    """La versión mayor de un semver «M.m.p». Cualquier otra cosa es un error."""
+class ErrorVersionVieja(ErrorVerificacion):
+    """La base es de la versión mayor correcta pero de una menor más vieja que `VERSION_NECESARIA`.
+
+    El mensaje es fijo salvo los dos números de versión: se puede mostrar tal cual.
+    """
+
+
+def _version(version: object) -> tuple[int, int, int]:
+    """Los tres números de un semver «M.m.p». Cualquier otra cosa es un error."""
     coincide = re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", str(version), re.ASCII)
     if not isinstance(version, str) or not coincide:
         raise ErrorVerificacion(f"reportes.info() devolvió una versión que no se entiende: {version!r}.")
-    return int(coincide.group(1))
+    mayor, menor, parche = (int(n) for n in coincide.groups())
+    return mayor, menor, parche
+
+
+def version_mayor(version: object) -> int:
+    """La versión mayor de un semver «M.m.p». Cualquier otra cosa es un error."""
+    return _version(version)[0]
 
 
 def ejecutar(con: psycopg.Connection, nombre: str, **valores: object) -> list[dict]:
@@ -118,12 +136,15 @@ def verificar(con: psycopg.Connection, rol_esperado: str) -> dict:
     if len(filas) != 1:
         raise ErrorVerificacion(f"reportes.info() devolvió {len(filas)} filas en lugar de 1.")
     info = filas[0]
-    mayor = version_mayor(info["version"])
+    mayor, menor, _parche = _version(info["version"])
     if mayor != VERSION_MAYOR:
         raise ErrorVerificacion(
             f"La base tiene el contrato de reportes {info['version']} y este código espera la "
             f"versión {VERSION_MAYOR}.x. No se leyó nada."
         )
+    # Una menor más nueva que la pedida sirve; el parche no cuenta (CONTRATO §5).
+    if menor < _version(VERSION_NECESARIA)[1]:
+        raise ErrorVersionVieja(f"la base está en reportes {info['version']}; este código necesita {VERSION_NECESARIA}")
     return info
 
 

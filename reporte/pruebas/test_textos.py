@@ -138,6 +138,22 @@ def test_faltante_y_sobrante_sin_revisar():
                   "sumado en la pérdida.", "faltante_sin_revisar de 1")
 
 
+def test_un_faltante_sin_monto_dice_sin_valorar():
+    """001 T42: la base no pudo valorarlo (A14). La frase lo dice donde iría el monto."""
+    base = dict(producto="Gallo", quien="Carlos", detalle={"fecha_conteo": "2026-11-16"}, abierto=True)
+    afirmar_igual(_frase(dp.revisar("faltante_sin_revisar", 3, 1, cantidad=3, monto=None, **base)),
+                  "En el conteo del lunes 16 faltan 3 Gallo (sin valorar). Todavía no se ha revisado, por eso no "
+                  "está sumado en la pérdida.", "sin monto")
+    cero = _frase(dp.revisar("faltante_sin_revisar", 3, 1, cantidad=3, monto="0.00", **base))
+    afirmar("(Q0)" in cero and "sin valorar" not in cero, "un monto de cero sí es un valor: no es lo mismo que nulo")
+    # Las demás frases de una discrepancia nunca llevan monto: sin monto quedan igual.
+    for tipo, prioridad in (("sobrante_sin_revisar", 3), ("revisar_de_nuevo", 4), ("faltante_descartado", 2),
+                            ("faltante_reducido", 2)):
+        con = _frase(dp.revisar(tipo, prioridad, 1, cantidad=3, monto="36.00", **base))
+        sin = _frase(dp.revisar(tipo, prioridad, 1, cantidad=3, monto=None, **base))
+        afirmar(con == sin and "sin valorar" not in sin, "no cambia")
+
+
 def test_descartado_reducido_y_revisar_de_nuevo():
     descartado = dp.revisar("faltante_descartado", 2, 1, producto="Gallo lata", cantidad=1, monto="9.00",
                             quien="Ana López", motivo="(nota)", detalle={"fecha_conteo": "2026-11-16"})

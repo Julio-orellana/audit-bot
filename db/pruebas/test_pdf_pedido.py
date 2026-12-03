@@ -4,7 +4,7 @@
 * CA-2: las ventas por día de una categoría suman el total, al centavo, tal
   como se leen en el PDF.
 * CA-3 y CA-4, de punta a punta con el rol lector.
-* CA-13: el reporte general de varios días.
+* CA-11: el reporte general de varios días.
 
 Todo son datos de prueba, y lo que una prueba agrega se deshace al terminar.
 Las cuatro muestras de `reporte/muestras/` (y su vista en PNG) salen de aquí:

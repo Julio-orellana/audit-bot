@@ -10,7 +10,7 @@
 
 ## H2 · Bot (Claude Code)
 - [x] T7. Intención «pdf» en el diccionario y herramienta `pedir_pdf` (esquema estricto).
-  - Se le ofrece al modelo solo si el dueño pidió un PDF. Sin producto ni categoría: un día es el reporte diario; varios días, el bot pregunta de qué lo quiere.
+  - Se le ofrece al modelo solo si el dueño pidió un PDF. Sin producto ni categoría: un día es el reporte diario; varios días, el reporte general (desde T14; antes el bot preguntaba de qué lo quería).
 - [x] T8. Validación, topes en KV (R3), un solo pedido en curso por chat, destino_ref, firma y disparo.
   - **Nota de H1 (correcciones de A4a, 3/12/2026). El flujo ya espera esto:**
   - **`emitido`:** el flujo tiene una entrada más, `emitido`, y la firma cubre **seis** entradas (plan §1.1, con vectores nuevos; los de antes ya no sirven). Es la hora en que se firma, en UTC, al segundo y con `Z`: `new Date().toISOString().slice(0, 19) + "Z"`. Con milisegundos o con `+00:00`, el flujo lo rechaza.
@@ -22,11 +22,19 @@
   - [x] Casos: `C09-f` a `C09-k` y `C03-e`, y `C09-b` y `C09-c` esperan `pedir_pdf`. Contados en `banco-preguntas.md` §8 (003).
   - [ ] Medición real con `gpt-6-luna`, núcleo y completo.
 
+## H3 · Reporte general y estado del PDF (Claude Code, 3/12/2026)
+- [x] T14. `reporte/`: reporte general de varios días, `resumen_por_semana.sql` (CONTRATO §3.18) y muestras de una semana y de un mes (R8, CA-11).
+- [x] T15. `bot/`: sin producto ni categoría no se pregunta; «todo» y el PDF pendiente (R8, CA-12 y CA-13); preguntas por el estado (R9, CA-14).
+- [x] T16. Casos del banco: `C09-l` a `C09-v` y `C03-f` a `C03-h`. La medición con Luna es la de T10.
+- [x] T17. Workers Logs en producción (`bot/wrangler.toml`).
+- [ ] T18. Julio: desplegar, y probar CA-12 a CA-14 desde Telegram.
+
 ## Auditoría y entrega
 - [ ] T11. A4 (Codex · Astra 6.2 · alto): R2, R3, R4, inyección en entradas e idempotencia.
   - [x] A4a, la parte de H1 (`reporte/` y el flujo), el 3/12/2026: 11 hallazgos, A4a-01 a A4a-11. El informe no se publica.
   - [ ] La parte del bot, cuando exista H2.
 - [ ] T12. Correcciones de A4.
   - [x] A4a-01 a A4a-11 (3/12/2026): hora del pedido firmada y vigencia de 15 minutos (01); entradas validadas en el primer paso y fuera del entorno del trabajo (02); fechas sin datos (03); avisos por destinatario y solo con `ok: true` (04 y 06); aviso a Julio sin el repositorio (05); categoría sin ventas (07); tamaño del PDF antes de enviar (08); cifras completas (09); rojo por significado (10); registros de las bibliotecas en WARNING (11).
+  - [x] Las dos decisiones que dejó A4a en `reporte/` (#38): un pedido vencido o con la hora adelantada le avisa a Julio, y al chat no; y el reporte diario también deja las bibliotecas en WARNING.
   - [ ] Las de la parte del bot.
 - [ ] T13. Julio: `PDF_FIRMA_SECRETO` en el Worker y en GitHub, desplegar y probar CA-1 a CA-6 desde Telegram.

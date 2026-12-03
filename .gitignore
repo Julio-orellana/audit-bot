@@ -20,8 +20,10 @@ venv/
 node_modules/
 .wrangler/
 
-# Banco de preguntas del bot: los informes de los modelos falsos son de prueba, no se guardan
-bot/banco/resultados-falso-*.md
+# Banco de preguntas del bot: ningún informe se guarda. Los de los modelos falsos son de
+# prueba; los del modelo real (resultados-<modelo>*.md, resultados-luna-*.md) traen texto
+# del modelo y se comparten aparte.
+bot/banco/resultados-*.md
 
 # Sistema
 .DS_Store

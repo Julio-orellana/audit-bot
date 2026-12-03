@@ -13,7 +13,7 @@ import type { Env } from "../src/env";
 import { procesar } from "../src/index";
 import { hashChat } from "../src/registro";
 import { claveUltima, consultasParaRecordar, guardarUltima, leerUltima, TTL_ULTIMA_S } from "../src/seguimiento";
-import { TEXTOS } from "../src/textos";
+import { PREVIA_HECHA, TEXTOS } from "../src/textos";
 import { gastoDelDia, gastoDelDiaMicro } from "../src/topes";
 import {
   DUENO, PROVEEDORES, SECRETO, TOKEN, URL_OPENAI, env, envCon, interceptarRed, llamar, periodo, solicitud, update,
@@ -792,7 +792,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     const primera = mensajeRecibido(red.peticiones[0]!);
     expect(primera).toContain(pregunta);
     expect(primera).toContain("«gallitos»: busque «gallo».");
-    expect(primera).toContain('Búsquedas que ya hizo el servidor con esas pistas (son resultados de buscar_productos: no las repita):\n- buscar_productos {"texto":"gallo"}\n  Resultado: {"texto_buscado":"gallo","productos":[{"producto_id":1,"nombre":"Gallo"');
+    expect(primera).toContain(PREVIA_HECHA + '\n- buscar_productos {"texto":"gallo"}\n  Resultado: {"texto_buscado":"gallo","productos":[{"producto_id":1,"nombre":"Gallo"');
     expect(primera).toContain('"nombre_coincide":"exacto"');
     const ultima = JSON.stringify(red.peticiones[1]!.cuerpo);
     for (const dato of ["Cubetazo gallo", "base_unidades", "500.00", "existencias", "2026-11-18T23:48:00-06:00", "miércoles 18 de noviembre de 2026"]) {
@@ -832,13 +832,13 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
 describe.skipIf(!CON_BASE).each(PROVEEDORES)("búsqueda previa del servidor contra Postgres · %s", (proveedor) => {
   const entorno = envCon(proveedor);
   const conPrevia = (texto: string, guion: readonly Paso[]) => preguntar(texto, guion, { entorno, busquedaPrevia: true });
-  const BUSQUEDA = "Búsquedas que ya hizo el servidor con esas pistas";
+  const BUSQUEDA = PREVIA_HECHA;
 
   test("la pista «busque «gallo»» se ejecuta antes del modelo y va en <contexto_del_servidor>, con nombre_coincide", async () => {
     const { peticiones, registros } = await conPrevia("¿cuántos gallitos quedan?", [{ llamadas: [EXISTENCIAS_GALLO] }, { texto: "Quedan 70 Gallos." }]);
     const mensaje = mensajeRecibido(peticiones[0]!);
     const contexto = mensaje.slice(mensaje.indexOf("<contexto_del_servidor>"), mensaje.indexOf("</contexto_del_servidor>"));
-    expect(contexto).toContain(`${BUSQUEDA} (son resultados de buscar_productos: no las repita):\n- buscar_productos {"texto":"gallo"}`);
+    expect(contexto).toContain(`${BUSQUEDA}\n- buscar_productos {"texto":"gallo"}`);
     const resultado = JSON.parse(contexto.slice(contexto.indexOf("Resultado: ") + 11).split("\n")[0]!);
     expect(resultado.productos.map((p: any) => [p.nombre, p.nombre_coincide])).toEqual([
       ["Gallo", "exacto"], ["Gallo lata", "parcial"], ["Cubetazo gallo", "parcial"],

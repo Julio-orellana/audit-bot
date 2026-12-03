@@ -9,7 +9,7 @@ import { HERRAMIENTAS } from "../src/herramientas";
 import { errorDeEsquema } from "../src/herramientas/comun";
 import { normalizar } from "../src/normalizar";
 import {
-  busquedasDelDiccionario, esSoloConsulta, instrucciones, MAX_BUSQUEDAS_PREVIAS, INSTRUCCIONES_FIJAS, INTENCIONES, intencionCerrada, mensajeParaModelo, PALABRAS_PROHIBIDAS, pistas,
+  busquedasDelDiccionario, esSoloConsulta, instrucciones, MAX_BUSQUEDAS_PREVIAS, NOTA_SIN_FECHA, NOTA_SIN_VERBO, PREVIA_FALTA, PREVIA_HECHA, INSTRUCCIONES_FIJAS, INTENCIONES, intencionCerrada, mensajeParaModelo, PALABRAS_PROHIBIDAS, pistas,
   preguntaEntreProductos,
   sinMarkdown, sinPalabrasProhibidas, TEXTOS,
 } from "../src/textos";
@@ -230,7 +230,7 @@ describe("mensaje para el modelo", () => {
   });
 
   test("pistas de producto ambiguo, de intención y del futuro; sin referencias internas", () => {
-    expect(pistas("¿cuántos cabros hay?").join("\n")).toContain("«cabro»: varios productos distintos; busque «cabro extra», «cabro reserva».");
+    expect(pistas("¿cuántos cabros hay?").join("\n")).toContain("«cabro»: varios productos distintos: consulte todos sus ids y délos por separado (no elija uno, aunque coincida exacto); busque «cabro extra», «cabro reserva».");
     expect(pistas("¿hubo algún clavo?").join("\n")).toContain("→ pendientes_revision");
     expect(pistas("¿cuánto vamos a vender la otra semana?").join("\n")).toContain("es el futuro; no hay datos y no se consulta");
     for (const pregunta of ["chelas", "gallo", "modelo", "antier", "anoche", "pisto"]) {
@@ -321,12 +321,45 @@ describe("búsqueda previa: qué busca el servidor antes de llamar al modelo", (
       "<contexto_del_servidor>",
       "Pistas del diccionario del bar para esta pregunta:",
       ...pistas("¿queda gallito?").map((p) => `- ${p}`),
-      "Búsquedas que ya hizo el servidor con esas pistas (son resultados de buscar_productos: no las repita):",
+      PREVIA_HECHA,
       '- buscar_productos {"texto":"gallo"}',
       '  Resultado: {"productos":[{"producto_id":7,"nombre_coincide":"exacto"}]}',
+      PREVIA_FALTA,
+      NOTA_SIN_FECHA,
       "</contexto_del_servidor>",
       "",
       "<mensaje_del_dueno>\n¿queda gallito?\n</mensaje_del_dueno>",
     ].join("\n"));
+  });
+});
+
+// ------------------------------------------------------------------ lo que la pregunta no dice
+
+describe("notas del servidor: lo que la pregunta no dice", () => {
+  const contexto = (texto: string, anteriores: Parameters<typeof mensajeParaModelo>[1] = []) => mensajeParaModelo(texto, anteriores);
+
+  test("«¿cuántos X?» sin verbo ni fecha: preguntar si es lo vendido o lo que queda", () => {
+    for (const texto of ["¿cuántas Doradas?", "¿cuánto Montecarlo?", "¿cuántas sodas?", "¿cuánto ron añejo?"]) {
+      expect(contexto(texto), texto).toContain(NOTA_SIN_VERBO);
+    }
+    for (const texto of [
+      "¿cuántas Doradas se vendieron?", "¿cuántas Doradas quedan?", "¿cuántas Doradas ayer?", "¿cuántas Doradas el sábado?",
+      "¿cuánto cuesta la Dorada?", "¿cuántas Doradas pidieron?", "¿cuánto pisto?", "¿y las Doradas?", "hola",
+    ]) {
+      expect(contexto(texto), texto).not.toContain(NOTA_SIN_VERBO);
+    }
+  });
+
+  test("con pistas y sin fecha: periodo null; con fecha, sin pistas o en un seguimiento, nada", () => {
+    expect(contexto("¿cuánta soda se fue?")).toContain(NOTA_SIN_FECHA);
+    for (const texto of [
+      "¿cuánta soda se fue ayer?", "¿cuánta soda se fue el 3?", "¿cuánta soda se fue en la noche?", "¿cuánta soda se fue esta quincena?",
+      "¿cómo va la venta?", "¿cuánto llevamos?", "hola", "¿qué salió más?",
+    ]) {
+      expect(contexto(texto), texto).not.toContain(NOTA_SIN_FECHA);
+    }
+    const anterior = [{ funcion: "ventas", parametros: { producto_ids: [3], periodo: { tipo: "ayer" } } }];
+    expect(contexto("¿y las sodas?", anterior)).not.toContain(NOTA_SIN_FECHA);
+    expect(contexto("¿cuántas sodas?", anterior)).not.toContain(NOTA_SIN_VERBO);
   });
 });

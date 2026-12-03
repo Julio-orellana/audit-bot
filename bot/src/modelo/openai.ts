@@ -8,7 +8,7 @@
  * also be passed back with tool call outputs», guía de function calling, 11/2026).
  */
 import {
-  ErrorModelo, esObjeto, leerArgumentos, pedirJson, tokensInformados,
+  detalleDelProveedor, ErrorModelo, esObjeto, leerArgumentos, pedirJson, tokensInformados,
   type Adaptador, type Llamada, type Mensaje, type Solicitud, type Turno, type Uso,
 } from "./tipos.ts";
 
@@ -29,13 +29,24 @@ function turnoReconstruido(mensaje: Extract<Mensaje, { rol: "asistente" }>): unk
   return elementos;
 }
 
+/**
+ * ¿Se puede reenviar el turno tal cual? Con `store: false` OpenAI no guarda nada: un
+ * elemento de razonamiento solo vuelve a servir con su `encrypted_content`. Sin él, OpenAI
+ * lo busca por su id, no lo encuentra y rechaza la petición entera con un 400. Entonces el
+ * turno se rehace sin ids (`turnoReconstruido`): sin el razonamiento, pero válido.
+ */
+export function reenviable(crudo: unknown): crudo is unknown[] {
+  return Array.isArray(crudo) && crudo.every((e) =>
+    !(esObjeto(e) && e.type === "reasoning") || (typeof e.encrypted_content === "string" && e.encrypted_content !== ""));
+}
+
 export function entradaOpenai(mensajes: readonly Mensaje[]): unknown[] {
   const entrada: unknown[] = [];
   for (const mensaje of mensajes) {
     if (mensaje.rol === "usuario") {
       entrada.push({ role: "user", content: mensaje.texto });
     } else if (mensaje.rol === "asistente") {
-      entrada.push(...(Array.isArray(mensaje.crudo) ? mensaje.crudo : turnoReconstruido(mensaje)));
+      entrada.push(...(reenviable(mensaje.crudo) ? mensaje.crudo : turnoReconstruido(mensaje)));
     } else {
       for (const r of mensaje.resultados) {
         entrada.push({ type: "function_call_output", call_id: r.id, output: r.contenido });
@@ -50,6 +61,9 @@ export function cuerpoOpenai(modelo: string, solicitud: Solicitud): Record<strin
     model: modelo,
     // Nada de la conversación queda guardado en OpenAI (spec R2, tech-stack).
     store: false,
+    // Por lo mismo, el razonamiento tiene que venir cifrado para poder reenviarlo en la
+    // ronda siguiente: se pide explícitamente, sin depender de lo que el modelo mande por defecto.
+    include: ["reasoning.encrypted_content"],
     instructions: solicitud.instrucciones,
     input: entradaOpenai(solicitud.mensajes),
     tools: solicitud.herramientas.map((h) => ({
@@ -115,7 +129,7 @@ export function adaptadorOpenai(clave: string, modelo: string): Adaptador {
       const { http, ok, json } = await pedirJson(
         URL_OPENAI, { authorization: `Bearer ${clave}` }, cuerpoOpenai(modelo, solicitud), senal,
       );
-      if (!ok) throw new ErrorModelo("modelo_http", http);
+      if (!ok) throw new ErrorModelo("modelo_http", http, undefined, detalleDelProveedor(json));
       return leerRespuestaOpenai(json);
     },
   };

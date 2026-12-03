@@ -9,7 +9,8 @@ import {
   type Adaptador, type Conversacion, type EntradaConversacion, type Resultado,
 } from "../src/modelo";
 import { leerRespuestaAnthropic, VERSION_ANTHROPIC } from "../src/modelo/anthropic";
-import { leerRespuestaOpenai } from "../src/modelo/openai";
+import { cuerpoOpenai, entradaOpenai, leerRespuestaOpenai } from "../src/modelo/openai";
+import { detalleDelProveedor } from "../src/modelo/tipos";
 import {
   envCon, interceptarRed, periodo, PROVEEDORES, URL_ANTHROPIC, URL_OPENAI, type Paso, type Peticion,
 } from "./utiles";
@@ -537,5 +538,77 @@ describe("búsqueda previa del servidor (ronda 0)", () => {
     ]);
     expect(conversacion).toMatchObject({ texto: "listo", rondas: 3, peticiones: 4 });
     expect(pedidas).toEqual([true, true, true, false]);
+  });
+});
+
+// ------------------------------------------------------------------ forma de lo que se envía a OpenAI
+
+describe("OpenAI sin estado (store: false): lo que se reenvía tiene que bastar solo", () => {
+  const solicitud = {
+    instrucciones: "x", herramientas: HERRAMIENTAS, permitirHerramientas: true, paralelas: true, maxTokensSalida: 100,
+  };
+  const llamada = { id: "call_1", nombre: "ventas", argumentos: VENTAS.argumentos };
+  const conTurno = (crudo: unknown) => [
+    { rol: "usuario" as const, texto: "¿cuántos gallos?" },
+    { rol: "asistente" as const, texto: "", llamadas: [llamada], crudo },
+    { rol: "resultados" as const, resultados: [{ id: "call_1", nombre: "ventas", contenido: "{}", esError: false }] },
+  ];
+  const funcionVentas = { type: "function_call", id: "fc_1", call_id: "call_1", name: "ventas", arguments: "{}" };
+
+  test("pide el razonamiento cifrado, para poder devolverlo en la ronda siguiente", () => {
+    const cuerpo = cuerpoOpenai("gpt-6-luna", { ...solicitud, mensajes: conTurno(undefined) });
+    expect(cuerpo).toMatchObject({ store: false, include: ["reasoning.encrypted_content"] });
+  });
+
+  test("un razonamiento cifrado vuelve tal cual, con su llamada y su resultado", () => {
+    const razonamiento = { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "cifrado" };
+    expect(entradaOpenai(conTurno([razonamiento, funcionVentas]))).toEqual([
+      { role: "user", content: "¿cuántos gallos?" },
+      razonamiento,
+      funcionVentas,
+      { type: "function_call_output", call_id: "call_1", output: "{}" },
+    ]);
+  });
+
+  test("un razonamiento sin encrypted_content no se reenvía: el turno se rehace sin ids (si no, OpenAI responde 400)", () => {
+    for (const razonamiento of [
+      { type: "reasoning", id: "rs_1", summary: [] },
+      { type: "reasoning", id: "rs_1", summary: [], encrypted_content: null },
+      { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "" },
+    ]) {
+      const entrada = entradaOpenai(conTurno([razonamiento, funcionVentas])) as Record<string, unknown>[];
+      expect(entrada.map((e) => e.type ?? e.role)).toEqual(["user", "function_call", "function_call_output"]);
+      // Ni el id del razonamiento ni el de la llamada (que OpenAI uniría con ese razonamiento).
+      expect(JSON.stringify(entrada)).not.toMatch(/"id":"(rs|fc)_1"/);
+      expect(entrada[1]).toEqual({ type: "function_call", call_id: "call_1", name: "ventas", arguments: JSON.stringify(VENTAS.argumentos) });
+    }
+  });
+});
+
+describe("detalle de un error del proveedor: type, code y param, nunca el mensaje", () => {
+  test("toma los identificadores y deja el mensaje", () => {
+    expect(detalleDelProveedor({ error: { message: "¿cuántos gallos? no vale", type: "invalid_request_error", code: "invalid_value", param: "input[3].call_id" } }))
+      .toEqual({ tipo: "invalid_request_error", codigo: "invalid_value", param: "input[3].call_id" });
+    expect(detalleDelProveedor({ type: "error", error: { type: "overloaded_error", message: "x" } })).toEqual({ tipo: "overloaded_error" });
+  });
+
+  test("lo que no parece un identificador se descarta", () => {
+    expect(detalleDelProveedor({ error: { type: "un texto con espacios", code: null, param: "x".repeat(81) } })).toBeUndefined();
+    expect(detalleDelProveedor({ error: "texto" })).toBeUndefined();
+    expect(detalleDelProveedor(null)).toBeUndefined();
+  });
+
+  test.each(PROVEEDORES)("%s: el adaptador lo pone en ErrorModelo con modelo_http", async (proveedor) => {
+    const adaptador = crearAdaptador(envCon(proveedor));
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(
+      { error: { message: "repite la pregunta", type: "invalid_request_error", code: "invalid_prompt", param: "input" } }, { status: 400 },
+    ));
+    const error = await adaptador.pedir({
+      instrucciones: "x", mensajes: [{ rol: "usuario", texto: "hola" }], herramientas: HERRAMIENTAS,
+      permitirHerramientas: true, paralelas: true, maxTokensSalida: 100,
+    }, new AbortController().signal).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ErrorModelo);
+    expect(error).toMatchObject({ codigo: "modelo_http", http: 400, detalle: { tipo: "invalid_request_error", codigo: "invalid_prompt", param: "input" } });
+    expect(JSON.stringify(error)).not.toContain("repite la pregunta");
   });
 });

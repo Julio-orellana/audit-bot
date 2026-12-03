@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { normalizar } from "../src/normalizar";
 import { pistas } from "../src/textos";
 import {
-  buscarProductoOCategoria, buscarSinonimos, PERIODO_POR_DEFECTO,
+  buscarProductoOCategoria, buscarSinonimos, cuantoSinVerbo, diceCuando, PERIODO_POR_DEFECTO,
   SINONIMOS_INTENCIONES, SINONIMOS_PERIODOS, SINONIMOS_PRODUCTOS,
 } from "../src/sinonimos";
 
@@ -431,5 +431,50 @@ describe("lo que Audit App no tiene (C11)", () => {
     }
     // Quién borró algo sí está en Audit App: eso es para revisar.
     expect(pistasDe("¿quién borró la venta?").funciones).not.toContain(null);
+  });
+});
+
+// ------------------------------------------------------------------ PR cc/003-luna-95
+
+describe("lo que faltaba para Luna (banco real, 2/12/2026)", () => {
+  test("I11: «licor» y «licores» son la categoría Licores, como «guaro»", () => {
+    for (const texto of ["¿queda licor?", "¿cuántos licores salieron?"]) {
+      expect(pistasDe(texto).productos, texto).toEqual([["Licores"]]);
+      expect(buscarProductoOCategoria(texto)[0]?.entrada.categoriasVentas, texto).toEqual(["Licores", "Tragos"]);
+    }
+  });
+
+  test("P05: lo que faltó en un conteo va en «Para revisar»; «qué falta comprar» y el último conteo no", () => {
+    for (const texto of ["¿faltaron Doradas el lunes?", "¿hubo faltantes?", "¿no cuadra el conteo?", "¿falta producto en la barra?"]) {
+      expect(pistasDe(texto).funciones, texto).toEqual(["pendientes_revision"]);
+    }
+    expect(pistasDe("¿qué falta comprar?").funciones).toEqual(["existencias"]);
+    expect(pistasDe("¿cuándo fue el último conteo?").funciones).toEqual([]);
+  });
+
+  test("V03: la ganancia ya no dice «del día» (se leía como una fecha)", () => {
+    const ganancia = SINONIMOS_INTENCIONES.find(e => e.frases.includes("ganancia"))!;
+    expect(ganancia.significado).not.toMatch(/d[ií]a|hoy|ayer/i);
+  });
+});
+
+describe("diceCuando y cuantoSinVerbo", () => {
+  test("una fecha es un período del diccionario, un número o una palabra de fecha", () => {
+    for (const texto of ["¿y ayer?", "¿el 3?", "¿en la noche?", "¿la quincena?", "¿este mes?", "¿el sábado?", "¿cuánto llevamos?"]) {
+      expect(diceCuando(texto), texto).toBe(true);
+    }
+    for (const texto of ["¿cuántas sodas se fueron?", "¿hubo ganancia?", "¿qué se vendió más?"]) {
+      expect(diceCuando(texto), texto).toBe(false);
+    }
+  });
+
+  test("«cuánto» + nombre, corto, sin verbo, sin fecha y sin intención", () => {
+    for (const texto of ["¿cuántas Doradas?", "¿cuánto ron añejo?", "cuantos tacos"]) expect(cuantoSinVerbo(texto), texto).toBe(true);
+    for (const texto of [
+      "¿cuántas Doradas hay?", "¿cuántas Doradas ayer?", "¿cuánto cuesta la Dorada?", "¿cuántas Doradas pidieron?",
+      "¿cuánto pisto?", "¿qué Doradas?", "¿cuántas Doradas de las grandes de la barra de afuera?",
+    ]) {
+      expect(cuantoSinVerbo(texto), texto).toBe(false);
+    }
   });
 });

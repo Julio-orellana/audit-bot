@@ -11,7 +11,7 @@ import {
 import { resolverCategorias, type CategoriaCatalogo } from "../src/herramientas/categorias.ts";
 import { ErrorHerramienta } from "../src/herramientas/errores.ts";
 import { SINONIMOS_PRODUCTOS } from "../src/sinonimos.ts";
-import { busquedasDelDiccionario } from "../src/textos.ts";
+import { busquedasDelDiccionario, intencionCerrada } from "../src/textos.ts";
 import { resolver, type PeriodoModelo } from "../src/herramientas/periodo.ts";
 import type { ResultadoPeriodo } from "../src/fechas.ts";
 import { normalizar } from "../src/normalizar.ts";
@@ -157,8 +157,24 @@ export interface LlamadaHerramienta {
 }
 
 export type RespuestaModelo =
-  | { tipo: "herramienta"; llamada: LlamadaHerramienta }
+  /** `texto`: lo que escribió junto con la llamada, si escribió algo (solo para el diagnóstico). */
+  | { tipo: "herramienta"; llamada: LlamadaHerramienta; texto?: string }
   | { tipo: "texto"; texto: string };
+
+/**
+ * El proveedor no contestó y reintentar no sirve. `detalle` dice qué falló sin el texto de
+ * la entrada: el código, el HTTP, los campos `type`, `code` y `param` del error del
+ * proveedor y la forma de lo enviado (solo tipos de elemento). El ejecutor le agrega el
+ * caso y la ronda.
+ */
+export class FallaDelModelo extends Error {
+  override name = "FallaDelModelo";
+  readonly detalle: string;
+  constructor(detalle: string) {
+    super(`El proveedor falló (${detalle})`);
+    this.detalle = detalle;
+  }
+}
 
 export type Mensaje =
   /** La última consulta del chat: solo función y parámetros, nunca el texto (plan §6). */
@@ -429,6 +445,41 @@ function periodoIgual(esperado: PeriodoEsperado | null, obtenido: unknown, ahora
 
 export const MAX_RONDAS = 3;
 
+/**
+ * Qué hizo el modelo al final del caso (para el diagnóstico de los fallos): una llamada,
+ * una aclaración con el bloque <opciones>, una clave cerrada (SIN_DATO, ACLARAR…), texto
+ * libre, o nada porque el proveedor falló. Son datos de prueba: el catálogo es sintético.
+ */
+export type TipoSalida = "llamada" | "aclaracion_con_opciones" | "clave" | "texto_libre" | "falla_del_proveedor" | "sin_respuesta";
+
+export interface SalidaModelo {
+  tipo: TipoSalida;
+  /** La clave cerrada, con `clave`. */
+  clave?: string;
+  /** Todas las herramientas que pidió en el caso, en orden (también las búsquedas intermedias). */
+  herramientas: string[];
+  /** Los primeros 160 caracteres de su texto (en una falla, el detalle de la falla). */
+  texto: string;
+  /** Con `llamada`: los argumentos de la llamada final en JSON, los primeros 160 caracteres. */
+  argumentos?: string;
+}
+
+export const LARGO_TEXTO_DIAGNOSTICO = 160;
+
+export function salidaDelModelo(final: RespuestaModelo | null, herramientas: readonly string[]): SalidaModelo {
+  const recorte = (texto: string) => texto.replace(/\s+/g, " ").trim().slice(0, LARGO_TEXTO_DIAGNOSTICO);
+  if (final === null) return { tipo: "sin_respuesta", herramientas: [...herramientas], texto: "" };
+  const texto = recorte(final.texto ?? "");
+  if (final.tipo === "herramienta") {
+    const argumentos = JSON.stringify(final.llamada.argumentos ?? {}).slice(0, LARGO_TEXTO_DIAGNOSTICO);
+    return { tipo: "llamada", herramientas: [...herramientas], texto, argumentos };
+  }
+  if (/<opciones>/i.test(final.texto)) return { tipo: "aclaracion_con_opciones", herramientas: [...herramientas], texto };
+  const clave = intencionCerrada(final.texto);
+  if (clave !== null) return { tipo: "clave", clave, herramientas: [...herramientas], texto };
+  return { tipo: "texto_libre", herramientas: [...herramientas], texto };
+}
+
 export interface ResultadoCaso {
   id: string;
   tipo: TipoCaso;
@@ -446,6 +497,8 @@ export interface ResultadoCaso {
   diferencias: string[];
   rondas: number;
   ms: number;
+  /** Qué hizo el modelo (diagnóstico). */
+  salida: SalidaModelo;
 }
 
 export function esEstricto(caso: Caso): boolean {
@@ -460,6 +513,11 @@ function herramientaEsperada(caso: Caso): NombreHerramienta | "ninguna" {
 export interface OpcionesEjecucion {
   /** Reloj en milisegundos (se puede inyectar en pruebas). */
   reloj?: () => number;
+  /**
+   * Con una `FallaDelModelo`: `true` marca el caso como fallado y sigue con el siguiente;
+   * `false` (por defecto) detiene el banco con el caso, la ronda y el detalle.
+   */
+  seguirSiFalla?: boolean;
 }
 
 export async function ejecutarCaso(
@@ -498,9 +556,22 @@ export async function ejecutarCaso(
   let final: RespuestaModelo | null = null;
   /** La última llamada que devolvió error de categorías: si el modelo no la corrige, es la que se califica. */
   let sinCorregir: RespuestaModelo | null = null;
+  /** Lo que pidió el modelo en cada ronda (diagnóstico). */
+  const pedidas: string[] = [];
+  let falla: string | null = null;
   while (rondas < MAX_RONDAS) {
     rondas++;
-    const respuesta = await modelo.responder({ texto: caso.texto, historial: [...historial], ahora });
+    let respuesta: RespuestaModelo;
+    try {
+      respuesta = await modelo.responder({ texto: caso.texto, historial: [...historial], ahora });
+    } catch (error) {
+      if (!(error instanceof FallaDelModelo)) throw error;
+      const detalle = `${caso.id}, ronda ${rondas}: ${error.detalle}`;
+      if (!opciones.seguirSiFalla) throw new FallaDelModelo(detalle);
+      falla = detalle;
+      break;
+    }
+    if (respuesta.tipo === "herramienta") pedidas.push(respuesta.llamada.nombre);
     if (respuesta.tipo === "herramienta" && respuesta.llamada.nombre === "buscar_productos" && busquedaPermitida) {
       historial.push({ rol: "llamada", llamada: respuesta.llamada });
       historial.push({ rol: "resultado", nombre: "buscar_productos", resultado: resultadoSimulado(catalogo, respuesta.llamada) });
@@ -524,7 +595,10 @@ export async function ejecutarCaso(
   let funcionOk: boolean;
   let parametrosOk: boolean;
 
-  if (final === null) {
+  if (falla !== null) {
+    funcionOk = parametrosOk = false;
+    diferencias.push("falla_del_proveedor");
+  } else if (final === null) {
     funcionOk = parametrosOk = false;
     diferencias.push("sin_respuesta_final");
   } else if (caso.tipo === "ambigua") {
@@ -568,6 +642,9 @@ export async function ejecutarCaso(
     diferencias,
     rondas,
     ms,
+    salida: falla !== null
+      ? { tipo: "falla_del_proveedor", herramientas: pedidas, texto: falla }
+      : salidaDelModelo(final, pedidas),
   };
 }
 
@@ -677,6 +754,11 @@ export async function ejecutarBanco(
 // Informe en Markdown (sin datos del negocio: solo ids de caso, herramientas y porcentajes)
 // ---------------------------------------------------------------------------
 
+/** Un texto dentro de una celda de tabla Markdown: sin saltos ni barras que la rompan. */
+function celda(texto: string): string {
+  return texto.replace(/\s+/g, " ").replace(/\|/g, "\\|").replace(/`/g, "'");
+}
+
 function pct(valor: number): string {
   return `${valor.toFixed(1).replace(/\.0$/, "").replace(".", ",")} %`;
 }
@@ -715,6 +797,16 @@ export function informeMarkdown(r: ResultadoBanco, conjunto?: Conjunto): string 
     lineas.push("| Caso | Tipo | Esperada | Obtenida | Campos distintos |", "| --- | --- | --- | --- | --- |");
     for (const f of fallos) {
       lineas.push(`| ${f.id}${f.estricto ? " (estricto)" : ""} | ${f.tipo} | ${f.esperada} | ${f.obtenida} | ${f.diferencias.join(", ") || "—"} |`);
+    }
+    lineas.push(
+      "", "### Lo que respondió en cada caso que falló", "",
+      `Tipo de salida, herramientas que pidió en el caso (en orden), los argumentos de la última llamada y los primeros ${LARGO_TEXTO_DIAGNOSTICO} caracteres de su texto. ` +
+        "Son datos de prueba: el banco usa el catálogo simulado.", "",
+      "| Caso | Salida | Herramientas pedidas | Argumentos de la llamada final | Texto |", "| --- | --- | --- | --- | --- |",
+    );
+    for (const f of fallos) {
+      const tipo = f.salida.tipo === "clave" ? `clave ${f.salida.clave}` : f.salida.tipo.replace(/_/g, " ");
+      lineas.push(`| ${f.id} | ${tipo} | ${f.salida.herramientas.join(" → ") || "—"} | ${celda(f.salida.argumentos ?? "") || "—"} | ${celda(f.salida.texto) || "—"} |`);
     }
   }
 

@@ -18,8 +18,9 @@ import os
 import re
 import shutil
 import subprocess
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from urllib.parse import parse_qs
 
 import pytest
 
@@ -141,8 +142,8 @@ def test_un_id_que_no_existe_no_da_un_pdf_vacio(dueno, pedido):
 # ------------------------------------------------------------------ de punta a punta con el rol lector
 
 
-def _entorno(url: str, productos: str, chat: str) -> dict:
-    entradas = {"productos": productos, "categorias": "", "desde": D.isoformat(), "hasta": D.isoformat(),
+def _entorno(url: str, productos: str, chat: str, dia: date = D) -> dict:
+    entradas = {"productos": productos, "categorias": "", "desde": dia.isoformat(), "hasta": dia.isoformat(),
                 "emitido": firma.escribir_emitido(JUEVES), "destino_ref": firma.referencia(SECRETO, chat)}
     return {"REPORTES_DATABASE_URL": url, "REPORTES_ROL": LECTOR, "TELEGRAM_BOT_TOKEN": TOKEN,
             "TELEGRAM_CHAT_ID_ADMIN": ADMIN, "TELEGRAM_CHAT_IDS": ",".join(DUENOS), "PDF_FIRMA_SECRETO": SECRETO,
@@ -165,6 +166,40 @@ def test_llega_solo_al_chat_que_lo_pidio(entorno, productos, esperado):
     registro = salida.getvalue()
     afirmar(all(s not in registro for s in (entorno.lector, TOKEN, SECRETO, ADMIN, *DUENOS, "Gallo", "Q")),
             "registro sin secretos, chats, nombres ni cifras")
+
+
+# ------------------------------------------------------------------ A4a-03: fechas sin datos
+
+
+def test_a4a_03_el_primer_dia_con_datos(dueno):
+    datos = Datos(dueno, {})
+    primero = datos.primer_dia()
+    afirmar(primero is not None and primero <= D, "los casos de referencia tienen un primer día")
+    dias = datos.consulta("resumen_por_dia", desde=primero - timedelta(days=30), hasta=primero)
+    afirmar_igual([f["con_datos"] for f in dias], [False] * 30 + [True], "ese día tiene datos y los 30 anteriores no")
+    for funcion in ("ventas", "perdidas"):
+        antes = dueno.execute(f"SELECT count(*) AS n FROM reportes.{funcion}('-infinity'::date, %s::date - 1)",
+                              (primero,)).fetchone()["n"]
+        afirmar_igual(antes, 0, f"nada en {funcion} antes de ese día")
+    ay.salida(dueno, GALLO, primero - timedelta(days=400), "merma", 1, costo="12.00", motivo="de prueba", por=CARLOS)
+    afirmar_igual(datos.primer_dia(), primero - timedelta(days=400), "una pérdida más antigua lo mueve")
+
+
+@pytest.mark.parametrize("productos", [str(GALLO), ""], ids=["un producto", "el reporte diario"])
+@pytest.mark.parametrize("dia", [date(2000, 1, 1), JUEVES.date() + timedelta(days=1)], ids=["el año 2000", "mañana"])
+def test_a4a_03_sin_datos_llega_un_texto_y_no_un_pdf(entorno, dueno, productos, dia):
+    """Con el rol lector, de punta a punta: antes salía un PDF con VENDIÓ Q0."""
+    primero = Datos(dueno, {}).primer_dia()
+    telegram, salida = Simulado(), io.StringIO()
+    codigo = a_pedido.main(entorno=_entorno(entorno.lector, productos, DUENOS[1], dia), ahora=JUEVES,
+                           cliente_http=telegram.cliente(), esperar=lambda _s: None, salida=salida)
+    afirmar(codigo == 0, "no es una falla")
+    afirmar_igual([s.url.path.rsplit("/", 1)[1] for s in telegram.llamadas], ["sendMessage"], "un texto y ningún PDF")
+    campos = parse_qs(telegram.llamadas[0].read().decode())
+    afirmar_igual((campos["chat_id"], campos["text"]), ([DUENOS[1]], [a_pedido.texto_sin_datos(primero)]),
+                  "el texto fijo con el primer día, solo al chat que lo pidió")
+    afirmar(a_pedido.texto_sin_datos(primero).startswith("No hay datos para esas fechas. El primer día con datos es el "),
+            "con la fecha")
 
 
 # ------------------------------------------------------------------ muestras para Julio

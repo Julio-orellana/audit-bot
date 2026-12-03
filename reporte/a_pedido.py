@@ -12,8 +12,11 @@ este paso, después de que el primer paso del flujo comprobó su forma:
    chat. Si algo no coincide, termina con código 0, sin leer la base ni
    escribirle a nadie (CA-4).
 2. Se validan las entradas: ids numéricos, fechas ISO y hasta 92 días.
-3. Se lee la base, se arma el PDF completo y se envía **solo a ese chat** (R4).
-4. Si algo de 2 o 3 falla, Julio y el chat reciben un texto fijo (R5) y el
+3. Si el período tiene un día futuro (en la hora de Guatemala) o empieza antes
+   del primer día con datos, no hay PDF: el chat recibe un texto fijo que lo
+   dice, y el proceso termina con código 0 (auditoría A4a-03).
+4. Se lee la base, se arma el PDF completo y se envía **solo a ese chat** (R4).
+5. Si algo de 2 a 4 falla, Julio y el chat reciben un texto fijo (R5) y el
    proceso termina con código 1.
 
 Sin producto ni categoría y con un solo día, es el reporte diario de ese día,
@@ -36,7 +39,7 @@ from typing import TextIO
 
 import httpx
 
-from reporte import aviso_pedido, firma, generar, pdf_pedido, textos_pedido
+from reporte import aviso_pedido, firma, generar, pdf_pedido, textos, textos_pedido
 from reporte import datos as modulo_datos
 from reporte.fechas import GUATEMALA
 from reporte.periodos import periodo
@@ -104,6 +107,25 @@ def validar(entradas: Mapping[str, str]) -> Pedido:
     if not (pedido.productos or pedido.categorias) and pedido.desde != pedido.hasta:
         raise ErrorPedido("sin producto ni categoría, el período es de un solo día")
     return pedido
+
+
+# ------------------------------------------------------------------ fechas sin datos (A4a-03)
+
+
+def sin_datos(pedido: Pedido, primer_dia: date | None, hoy: date) -> bool:
+    """Si el período pide un día que todavía no llega o uno anterior al primer día con datos.
+
+    Un PDF de esos días saldría en cero, y no se distinguiría de un día sin ventas.
+    """
+    return primer_dia is None or pedido.desde < primer_dia or pedido.hasta > hoy
+
+
+def texto_sin_datos(primer_dia: date | None) -> str:
+    """El texto fijo para el chat. Solo cambia la fecha, que es la misma para cualquier pedido."""
+    if primer_dia is None:
+        return "No hay datos para esas fechas. Todavía no hay ningún día con datos."
+    fecha = textos.fecha_larga(primer_dia)
+    return f"No hay datos para esas fechas. El primer día con datos es el {fecha[0].lower()}{fecha[1:]}."
 
 
 # ------------------------------------------------------------------ leer
@@ -204,7 +226,15 @@ def main(
         pedido = validar(firma.entradas_de(entorno))
         registro("Paso 1 de 2: leer la base y armar el PDF.")
         with abrir(url or None, entorno.get(modulo_datos.ROL_ENV) or None, esperar=esperar) as datos:
-            nombre, documento, leyenda = armar(datos, pedido, ahora)
+            primer_dia = datos.primer_dia()
+            hay_datos = not sin_datos(pedido, primer_dia, ahora.astimezone(GUATEMALA).date())
+            if hay_datos:
+                nombre, documento, leyenda = armar(datos, pedido, ahora)
+        if not hay_datos:
+            registro("No hay datos para esas fechas: no se arma el PDF. Paso 2 de 2: decírselo al chat que lo pidió.")
+            telegram.enviar_mensaje(chat, texto_sin_datos(primer_dia))
+            registro("Listo.")
+            return SALIO_BIEN
         registro("Paso 2 de 2: enviar al chat que lo pidió.")
         telegram.enviar_documento(chat, nombre, documento, leyenda)
         registro("Listo.")

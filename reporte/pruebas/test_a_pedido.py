@@ -12,7 +12,7 @@ import logging
 import re
 import subprocess
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -34,6 +34,8 @@ Q = Decimal
 D = dp.D
 SECRETO = "secreto-de-prueba-que-no-debe-salir"
 BIEN = {"productos": "1", "categorias": "", "desde": D.isoformat(), "hasta": D.isoformat()}
+AVISOS = [("sendMessage", ADMIN, aviso_pedido.PARA_JULIO),
+          ("sendMessage", DUENOS[0], "No pude generar el PDF. Ya le avisé a Julio.")]
 HACE_UN_MINUTO = firma.escribir_emitido(JUEVES - timedelta(minutes=1))  # la hora del pedido: el flujo corre a JUEVES
 
 
@@ -98,7 +100,8 @@ class Corrida:
         return self.datos
 
     def __call__(self, chat=DUENOS[0], entorno=None, ahora=JUEVES, **entradas) -> int:
-        valores = {**BIEN, "destino_ref": firma.referencia(SECRETO, chat), "emitido": HACE_UN_MINUTO, **entradas}
+        valores = {**BIEN, "destino_ref": firma.referencia(SECRETO, chat),
+                   "emitido": firma.escribir_emitido(ahora - timedelta(minutes=1)), **entradas}
         completo = {**ENTORNO, "PDF_FIRMA_SECRETO": SECRETO, "GITHUB_OUTPUT": str(self.resultado),
                     "ENTRADA_FIRMA": firma.firmar(SECRETO, valores),
                     **{f"ENTRADA_{k.upper()}": v for k, v in valores.items()}, **(entorno or {})}
@@ -160,8 +163,8 @@ def test_ca4_termina_sin_leer_ni_enviar_nada(corrida, chat, entorno, causa):
 ], ids=["16 minutos después", "30 días después", "con la hora adelantada"])
 def test_a4a_01_el_mismo_pedido_no_sirve_mas_tarde(corrida, despues, causa):
     """Las mismas entradas y la misma firma: a su hora llega el PDF; después, nada."""
-    afirmar(corrida() == 0 and len(corrida.enviados) == 1, "a su hora, llega")
-    afirmar(corrida(ahora=JUEVES + despues) == 0, "termina con código 0")
+    afirmar(corrida(emitido=HACE_UN_MINUTO) == 0 and len(corrida.enviados) == 1, "a su hora, llega")
+    afirmar(corrida(emitido=HACE_UN_MINUTO, ahora=JUEVES + despues) == 0, "termina con código 0")
     afirmar(len(corrida.enviados) == 1 and corrida.abierta == 1, "ni otro envío ni otra lectura de la base")
     afirmar_igual(corrida.salida.getvalue().splitlines()[-1], f"[reporte] {causa}. No se envió nada.", "el registro")
 
@@ -192,6 +195,58 @@ def test_entradas_que_si_pasan():
     pedido = validar({**BIEN, "productos": "5,2,5", "desde": "2026-08-19"})
     afirmar_igual((pedido.productos, (pedido.hasta - pedido.desde).days + 1), ((5, 2), 92), "sin repetidos y 92 días")
     afirmar_igual(validar({**BIEN, "productos": "", "categorias": "7,8,9"}).categorias, (7, 8, 9), "tres categorías")
+
+
+# ------------------------------------------------------------------ A4a-03: fechas sin datos
+
+SIN_DATOS = "No hay datos para esas fechas. El primer día con datos es el jueves 1 de enero de 2026."
+CASI_MEDIANOCHE = datetime(2026, 11, 20, 5, 59, tzinfo=timezone.utc)  # en Guatemala todavía es jueves 19
+
+
+@pytest.mark.parametrize("entradas", [
+    {"desde": "2026-11-20", "hasta": "2026-11-20"}, {"desde": "2026-11-16", "hasta": "2026-11-22"},
+    {"desde": "2025-12-31", "hasta": "2025-12-31"}, {"desde": "2025-12-31", "hasta": "2026-01-02"},
+    {"desde": "2000-01-01", "hasta": "2000-01-01"},
+    {"productos": "", "categorias": "7", "desde": "2026-11-20", "hasta": "2026-11-20"},
+    {"productos": "", "desde": "2026-11-20", "hasta": "2026-11-20"},
+    {"productos": "", "desde": "2000-01-01", "hasta": "2000-01-01"},
+], ids=["mañana", "una semana que no ha terminado", "la víspera del primer día", "empieza antes del primer día",
+        "el año 2000", "una categoría, mañana", "el diario de mañana", "el diario del año 2000"])
+def test_a4a_03_un_dia_sin_datos_no_da_un_pdf_en_cero(corrida, entradas):
+    afirmar(corrida(**entradas) == 0, "no es una falla")
+    afirmar_igual(corrida.enviados, [("sendMessage", DUENOS[0], SIN_DATOS)], "un texto fijo y solo al chat; ningún PDF")
+    afirmar(not corrida.datos.pedidas, "no se consulta ninguna cifra")
+    afirmar(not corrida.resultado.exists(), "sin avisos de falla")
+    afirmar_igual(corrida.salida.getvalue().splitlines()[1:], [
+        "[reporte] No hay datos para esas fechas: no se arma el PDF. Paso 2 de 2: decírselo al chat que lo pidió.",
+        "[reporte] Listo."], "el registro, sin fechas")
+
+
+@pytest.mark.parametrize(("dia", "ahora"), [("2026-11-19", JUEVES), ("2026-01-01", JUEVES),
+                                            ("2026-11-19", CASI_MEDIANOCHE)],
+                         ids=["hoy", "el primer día con datos", "hoy, un minuto antes de la medianoche"])
+def test_a4a_03_los_dias_del_borde_si_tienen_pdf(corrida, dia, ahora):
+    afirmar(corrida(desde=dia, hasta=dia, ahora=ahora) == 0, "termina bien")
+    afirmar_igual([m for m, _c, _t in corrida.enviados], ["sendDocument"], "llega el PDF")
+
+
+def test_a4a_03_el_dia_futuro_se_mide_con_la_hora_de_guatemala(corrida):
+    """En UTC ya es viernes 20, pero en el bar todavía es jueves: el viernes no ha empezado."""
+    afirmar(corrida(desde="2026-11-20", hasta="2026-11-20", ahora=CASI_MEDIANOCHE) == 0, "no es una falla")
+    afirmar_igual(corrida.enviados, [("sendMessage", DUENOS[0], SIN_DATOS)], "el texto fijo")
+
+
+def test_a4a_03_una_base_sin_historial(corrida):
+    corrida.datos.primer = None
+    afirmar(corrida() == 0, "no es una falla")
+    afirmar_igual(corrida.enviados, [("sendMessage", DUENOS[0], "No hay datos para esas fechas. Todavía no hay "
+                                      "ningún día con datos.")], "sin inventar una fecha")
+
+
+def test_a4a_03_si_ese_texto_no_sale_es_una_falla(tmp_path):
+    corrida = Corrida(tmp_path, telegram=Simulado((403, {"ok": False})))
+    afirmar(corrida(desde="2026-11-20", hasta="2026-11-20") == 1, "termina con error")
+    afirmar_igual(corrida.enviados[1:], AVISOS, "después del intento, los avisos de R5")
 
 
 # ------------------------------------------------------------------ contenido
@@ -288,9 +343,6 @@ def test_muchas_perdidas_dicen_cuantas_faltan(corrida):
 
 
 # ------------------------------------------------------------------ R5: fallas
-
-AVISOS = [("sendMessage", ADMIN, aviso_pedido.PARA_JULIO),
-          ("sendMessage", DUENOS[0], "No pude generar el PDF. Ya le avisé a Julio.")]
 
 
 @pytest.mark.parametrize("error", [

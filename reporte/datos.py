@@ -24,6 +24,7 @@ import os
 import re
 import time
 from collections.abc import Callable
+from datetime import date
 
 import psycopg
 from psycopg import IsolationLevel
@@ -44,6 +45,14 @@ CONSULTA_PRODUCTOS = (
     "SELECT producto_id, nombre, nombre_busqueda, categoria, activo, es_derivado,"
     " producto_base_id, producto_base, factor"
     " FROM reportes.productos() ORDER BY producto_id"
+)
+
+# El primer día con datos (005, auditoría A4a-03): el más antiguo con ventas o
+# pérdidas, como `con_datos` de `resumen_por_dia.sql` (CONTRATO §3.5). No es una
+# cifra del PDF: es el límite de lo que se puede pedir.
+CONSULTA_PRIMER_DIA = (
+    "SELECT min(r.fecha) AS primer_dia"
+    " FROM reportes.resumen_diario('-infinity'::date, 'infinity'::date) AS r"
 )
 
 
@@ -137,6 +146,14 @@ class Datos:
         with self._con.cursor(row_factory=dict_row) as cur:
             cur.execute(CONSULTA_PRODUCTOS)
             return cur.fetchall()
+
+    def primer_dia(self) -> date | None:
+        """El primer día con ventas o pérdidas. Nada, si la base todavía no tiene ninguno."""
+        if self._con.closed:
+            raise ErrorDatos("La conexión ya se cerró.")
+        with self._con.cursor(row_factory=dict_row) as cur:
+            cur.execute(CONSULTA_PRIMER_DIA)
+            return cur.fetchone()["primer_dia"]
 
     def una(self, nombre: str, **valores: object) -> dict:
         """Para las consultas que devuelven siempre una fila (resumen, corte...)."""

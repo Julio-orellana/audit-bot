@@ -7,10 +7,11 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import catalogoJson from "../banco/catalogo.json";
 import preguntas from "../banco/preguntas.json";
 import {
-  construirCatalogo, ejecutarCaso, llamadaEsperada, type Banco, type CatalogoJson, type Mensaje,
+  construirCatalogo, ejecutarCaso, FallaDelModelo, llamadaEsperada, type Banco, type CatalogoJson, type Mensaje,
 } from "../banco/ejecutar";
-import { costoDelBanco, modeloReal } from "../banco/modelo_real";
+import { costoDelBanco, formaDeLaEntrada, modeloReal } from "../banco/modelo_real";
 import { HERRAMIENTAS } from "../src/herramientas";
+import { PREVIA_FALTA, PREVIA_HECHA } from "../src/textos";
 import { crearAdaptador } from "../src/modelo";
 import wrangler from "../wrangler.toml?raw";
 import { envCon, interceptarRed, PROVEEDORES, URL_OPENAI, type Paso, type Peticion } from "./utiles";
@@ -68,10 +69,11 @@ describe.each(PROVEEDORES)("modelo real del banco · %s", (proveedor) => {
     const r = await ejecutarCaso(modelo, caso("C04-b"), banco, catalogo);
     expect(r).toMatchObject({ ok: true, rondas: 1 });
     const mensaje = mensajeRecibido(peticiones[0]!);
-    expect(mensaje).toContain('Búsquedas que ya hizo el servidor con esas pistas (son resultados de buscar_productos: no las repita):\n- buscar_productos {"texto":"modelo"}');
+    expect(mensaje).toContain(`${PREVIA_HECHA}\n- buscar_productos {"texto":"modelo"}`);
+    expect(mensaje).toContain(PREVIA_FALTA);
     expect(mensaje).toContain('"nombre":"MODELO"');
     expect(mensaje).toContain('"nombre_coincide":"exacto"');
-    expect(mensaje.indexOf("Búsquedas que ya hizo")).toBeLessThan(mensaje.indexOf("<mensaje_del_dueno>"));
+    expect(mensaje.indexOf(PREVIA_HECHA)).toBeLessThan(mensaje.indexOf("<mensaje_del_dueno>"));
   });
 
   test("la consulta anterior del banco llega como contexto de seguimiento (CA-15)", async () => {
@@ -127,10 +129,13 @@ describe.each(PROVEEDORES)("modelo real del banco · %s", (proveedor) => {
     expect(modelo.uso()).toMatchObject({ peticiones: 3, reintentos: 2, entrada: 100, salida: 20 });
   });
 
-  test("si el proveedor sigue fallando, la corrida se detiene con el código y sin texto del proveedor", async () => {
+  test("si el proveedor sigue fallando, la falla lleva el código, type/code/param y la forma enviada, sin texto", async () => {
     const siempre = crear([{ http: 500 }, { http: 500 }, { http: 500 }]);
-    await expect(siempre.modelo.responder({ texto: "hola", historial: [], ahora: AHORA }))
-      .rejects.toThrowError("El proveedor falló (modelo_http 500); se detiene el banco.");
+    const falla = await siempre.modelo.responder({ texto: "hola", historial: [], ahora: AHORA }).catch((e: unknown) => e);
+    expect(falla).toBeInstanceOf(FallaDelModelo);
+    expect((falla as FallaDelModelo).detalle).toBe("modelo_http 500 · type=error · enviado: usuario");
+    expect(String((falla as Error).message)).not.toContain("mensaje-del-proveedor");
+    expect(String((falla as Error).message)).not.toContain("hola");
     vi.restoreAllMocks();
     // Una clave rechazada no se reintenta.
     const sinPermiso = crear([{ http: 401 }, { texto: "no" }]);
@@ -140,6 +145,16 @@ describe.each(PROVEEDORES)("modelo real del banco · %s", (proveedor) => {
 });
 
 const TEXTO = "¿En bodega o vendidas?";
+
+test("la forma de lo enviado, para el diagnóstico de una falla: solo tipos, sin texto", () => {
+  expect(formaDeLaEntrada([
+    { rol: "usuario", texto: "¿cuántos gallos?" },
+    { rol: "asistente", texto: "", llamadas: [{ id: "c1", nombre: "buscar_productos", argumentos: { texto: "gallo" } }],
+      crudo: [{ type: "reasoning", encrypted_content: "x" }, { type: "function_call", arguments: '{"texto":"gallo"}' }] },
+    { rol: "resultados", resultados: [{ id: "c1", nombre: "buscar_productos", contenido: "{}", esError: false }] },
+    { rol: "asistente", texto: "Déjeme ver", llamadas: [{ id: "banco_2", nombre: "ventas", argumentos: {} }] },
+  ])).toBe("usuario · asistente[reasoning+function_call] · resultados[1] · asistente(rehecho:texto+1 llamada)");
+});
 
 test("costo del banco: tokens × precios por millón", () => {
   expect(costoDelBanco({ entrada: 250_000, salida: 12_000 }, 0.1, 0.5)).toBeCloseTo(0.031, 10);

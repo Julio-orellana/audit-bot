@@ -11,7 +11,7 @@
 import type { Definicion } from "../src/herramientas/comun.ts";
 import { ErrorModelo, LIMITES, type Adaptador, type Mensaje as MensajeModelo, type Turno, type Uso } from "../src/modelo/index.ts";
 import { instrucciones, mensajeParaModelo, type ConsultaAnterior, type ConsultaHecha } from "../src/textos.ts";
-import type { EntradaModelo, Modelo, NombreHerramienta, RespuestaModelo } from "./ejecutar.ts";
+import { FallaDelModelo, type EntradaModelo, type Modelo, type NombreHerramienta, type RespuestaModelo } from "./ejecutar.ts";
 
 export interface OpcionesModeloReal {
   adaptador: Adaptador;
@@ -33,6 +33,12 @@ export interface UsoDelBanco extends Uso {
 export interface ModeloReal extends Modelo {
   /** Tokens y peticiones acumulados en toda la corrida. */
   uso(): UsoDelBanco;
+  /**
+   * Cuántos elementos de cada tipo devolvió el proveedor en toda la corrida («function_call»,
+   * «reasoning», «message»…; «reasoning(cifrado)» si traía `encrypted_content`). Solo tipos:
+   * sirve para revisar la forma de lo que se reenvía.
+   */
+  elementos(): Record<string, number>;
 }
 
 const PASAJEROS = new Set(["modelo_red", "modelo_tiempo"]);
@@ -40,6 +46,32 @@ const PASAJEROS = new Set(["modelo_red", "modelo_tiempo"]);
 function esPasajero(error: ErrorModelo): boolean {
   if (PASAJEROS.has(error.codigo)) return true;
   return error.codigo === "modelo_http" && (error.http === 429 || (error.http ?? 0) >= 500);
+}
+
+/**
+ * La forma de lo que se envió, sin nada del texto: el rol de cada mensaje y, en los
+ * turnos del asistente, los tipos de elemento que se reenvían («reasoning», «function_call»…).
+ * Ejemplo: «usuario · asistente[reasoning+function_call] · resultados[1]».
+ */
+export function formaDeLaEntrada(mensajes: readonly MensajeModelo[]): string {
+  return mensajes.map((m) => {
+    if (m.rol === "usuario") return "usuario";
+    if (m.rol === "resultados") return `resultados[${m.resultados.length}]`;
+    if (!Array.isArray(m.crudo)) return `asistente(rehecho:${m.texto ? "texto+" : ""}${m.llamadas.length} llamada${m.llamadas.length === 1 ? "" : "s"})`;
+    const tipos = m.crudo.map((e) => (typeof e === "object" && e !== null && typeof (e as { type?: unknown }).type === "string"
+      ? String((e as { type: string }).type).replace(/[^A-Za-z0-9_]/g, "").slice(0, 30) : "?"));
+    return `asistente[${tipos.join("+")}]`;
+  }).join(" · ");
+}
+
+/** El detalle de una falla: código, HTTP, `type`/`code`/`param` del proveedor y la forma enviada. */
+export function detalleDeLaFalla(error: ErrorModelo, mensajes: readonly MensajeModelo[]): string {
+  const partes = [`${error.codigo}${error.http === undefined ? "" : ` ${error.http}`}`];
+  if (error.detalle?.tipo) partes.push(`type=${error.detalle.tipo}`);
+  if (error.detalle?.codigo) partes.push(`code=${error.detalle.codigo}`);
+  if (error.detalle?.param) partes.push(`param=${error.detalle.param}`);
+  partes.push(`enviado: ${formaDeLaEntrada(mensajes)}`);
+  return partes.join(" · ");
 }
 
 const dormir = (ms: number) => new Promise((resolver) => setTimeout(resolver, ms));
@@ -50,6 +82,16 @@ export function modeloReal(opciones: OpcionesModeloReal): ModeloReal {
   const reintentos = opciones.reintentos ?? 2;
   const esperaMs = opciones.esperaMs ?? 2_000;
   const acumulado: UsoDelBanco = { entrada: 0, salida: 0, peticiones: 0, reintentos: 0 };
+  const elementos: Record<string, number> = {};
+  const contarElementos = (crudo: unknown) => {
+    if (!Array.isArray(crudo)) return;
+    for (const e of crudo) {
+      const objeto = typeof e === "object" && e !== null ? (e as Record<string, unknown>) : {};
+      let tipo = typeof objeto.type === "string" ? objeto.type.replace(/[^A-Za-z0-9_]/g, "").slice(0, 30) : "?";
+      if (tipo === "reasoning" && typeof objeto.encrypted_content === "string" && objeto.encrypted_content) tipo = "reasoning(cifrado)";
+      elementos[tipo] = (elementos[tipo] ?? 0) + 1;
+    }
+  };
 
   // El ejecutor devuelve el historial sin lo que mandó el proveedor (ids, razonamiento).
   // Se recuerda el último turno de cada pregunta para reenviarlo tal cual, como hace el Worker.
@@ -74,8 +116,9 @@ export function modeloReal(opciones: OpcionesModeloReal): ModeloReal {
         acumulado.entrada += error.uso.entrada;
         acumulado.salida += error.uso.salida;
         if (intento >= reintentos || !esPasajero(error)) {
-          // Una corrida con respuestas perdidas mediría mal: se detiene. Solo el código, nunca el texto.
-          throw new Error(`El proveedor falló (${error.codigo}${error.http === undefined ? "" : ` ${error.http}`}); se detiene el banco.`);
+          // Sin respuesta, el caso no se puede medir: el ejecutor detiene el banco o, con
+          // --seguir-si-falla, lo marca como fallado. Nunca va el texto del proveedor ni el de la entrada.
+          throw new FallaDelModelo(detalleDeLaFalla(error, mensajes));
         }
         acumulado.reintentos++;
         await dormir(esperaMs * (intento + 1));
@@ -88,6 +131,7 @@ export function modeloReal(opciones: OpcionesModeloReal): ModeloReal {
   return {
     nombre: adaptador.modelo,
     uso: () => ({ ...acumulado }),
+    elementos: () => ({ ...elementos }),
     async responder(entrada): Promise<RespuestaModelo> {
       const anteriores: ConsultaAnterior[] = [];
       const previas: ConsultaHecha[] = [];
@@ -125,14 +169,16 @@ export function modeloReal(opciones: OpcionesModeloReal): ModeloReal {
       const turno = await pedir(entrada, mensajes);
       acumulado.entrada += turno.uso.entrada;
       acumulado.salida += turno.uso.salida;
+      contarElementos(turno.crudo);
       const llamada = turno.llamadas[0];
       if (llamada === undefined) return { tipo: "texto", texto: turno.texto };
+      const texto = turno.texto ? { texto: turno.texto } : {};
       // Con `paralelas: false` viene una sola; si vinieran más, las demás no se cuentan
       // (y tampoco se reenvían: quedarían sin su resultado).
       recordado.turnos[pasos.length] = turno.llamadas.length === 1 ? turno : { ...turno, llamadas: [llamada], crudo: undefined };
       const argumentos = typeof llamada.argumentos === "object" && llamada.argumentos !== null
         ? (llamada.argumentos as Record<string, unknown>) : {};
-      return { tipo: "herramienta", llamada: { nombre: llamada.nombre as NombreHerramienta, argumentos } };
+      return { tipo: "herramienta", llamada: { nombre: llamada.nombre as NombreHerramienta, argumentos }, ...texto };
     },
   };
 }

@@ -18,6 +18,9 @@
 //                                          Vale con cualquier modelo
 //   npm run banco -- --salida=ruta.md    → dónde escribir el informe (por defecto,
 //                                          resultados-<modelo>.md, o resultados-<modelo>-completo.md)
+//   npm run banco -- --seguir-si-falla   → si el proveedor falla en un caso (y reintentar no sirve),
+//                                          el caso cuenta como fallado y el banco sigue. Sin la opción,
+//                                          se detiene y dice el caso, la ronda y el error (sin texto)
 // Termina con código 1 si no se cumplen los criterios de banco-preguntas.md §8, y con 2 si
 // falta configuración.
 
@@ -26,7 +29,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  CONJUNTOS, construirCatalogo, ejecutarBanco, filtrarConjunto, informeMarkdown, modeloErrado, modeloEsperado,
+  CONJUNTOS, construirCatalogo, ejecutarBanco, FallaDelModelo, filtrarConjunto, informeMarkdown, modeloErrado, modeloEsperado,
   type Banco, type CatalogoJson, type Conjunto,
 } from "./ejecutar.ts";
 import type { ModeloReal } from "./modelo_real.ts";
@@ -138,6 +141,7 @@ function seccionDeCorrida(modelo: ModeloReal, proveedor: string, precios: [numbe
     `- Fecha de la corrida: ${new Date().toISOString().slice(0, 10)}.`,
     `- Peticiones al proveedor: ${uso.peticiones} (${uso.reintentos} reintentos).`,
     `- Tokens: ${uso.entrada} de entrada y ${uso.salida} de salida.`,
+    `- Elementos que devolvió el proveedor: ${Object.entries(modelo.elementos()).map(([t, n]) => `${t} ${n}`).join(", ") || "—"}.`,
   ];
   if (precios) {
     const costo = (uso.entrada * precios[0] + uso.salida * precios[1]) / 1_000_000;
@@ -166,7 +170,15 @@ if (modelo === null) {
   process.exit(2);
 }
 
-const resultado = await ejecutarBanco(modelo, banco, catalogo);
+let resultado: Awaited<ReturnType<typeof ejecutarBanco>>;
+try {
+  resultado = await ejecutarBanco(modelo, banco, catalogo, { seguirSiFalla: argumentos.has("seguir-si-falla") });
+} catch (error) {
+  if (!(error instanceof FallaDelModelo)) throw error;
+  console.error(`${error.message}. Se detiene el banco (use --seguir-si-falla para medir el resto).`);
+  if (real) console.error(`Hasta aquí: ${real.modelo.uso().peticiones} peticiones al proveedor.`);
+  process.exit(1);
+}
 const nombreArchivo = modelo.nombre.replace(/[^A-Za-z0-9._-]+/g, "-");
 const sufijo = conjunto === "nucleo" ? "" : `-${conjunto}`;
 const salida = resolve(argumentos.get("salida") ?? join(carpeta, `resultados-${nombreArchivo}${sufijo}.md`));
@@ -174,5 +186,16 @@ writeFileSync(salida, informeMarkdown(resultado, conjunto) + (real ? `\n${seccio
 
 const m = resultado.metricas;
 console.log(`${modelo.nombre} · conjunto ${conjunto}: ${m.ok}/${m.total} casos correctos · ${m.cumple ? "CUMPLE" : "NO CUMPLE"} §8`);
+for (const c of m.criterios) console.log(`  ${c.cumple ? "ok " : "NO "} ${c.nombre}: ${c.valor.toFixed(1)} % (mín. ${c.minimo} %, ${c.casos} casos)`);
+const fallados = resultado.casos.filter(c => !c.ok);
+if (fallados.length > 0) console.log(`  Fallaron: ${fallados.map(c => `${c.id} (${c.diferencias.join(", ")})`).join(" · ")}`);
+const fallasProveedor = fallados.filter(c => c.salida.tipo === "falla_del_proveedor");
+for (const c of fallasProveedor) console.log(`  Falla del proveedor en ${c.salida.texto}`);
+if (real) {
+  const uso = real.modelo.uso();
+  const costo = real.precios ? (uso.entrada * real.precios[0] + uso.salida * real.precios[1]) / 1_000_000 : null;
+  console.log(`  Elementos del proveedor: ${JSON.stringify(real.modelo.elementos())}`);
+  console.log(`  ${uso.peticiones} peticiones · ${uso.entrada} + ${uso.salida} tokens${costo === null ? "" : ` · US$${costo.toFixed(4)}`}`);
+}
 console.log(`Informe: ${salida}`);
 process.exit(m.cumple ? 0 : 1);

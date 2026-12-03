@@ -3,7 +3,7 @@ import preguntas from "../banco/preguntas.json";
 import catalogoJson from "../banco/catalogo.json";
 import {
   buscarEnCatalogo, calcularMetricas, compararLlamada, construirCatalogo, cuentaEnElGlobal, ejecutarBanco, ejecutarCaso,
-  filtrarConjunto, informeMarkdown, modeloErrado, modeloEsperado,
+  FallaDelModelo, filtrarConjunto, informeMarkdown, modeloErrado, modeloEsperado, salidaDelModelo,
   type Banco, type CatalogoJson, type EntradaModelo, type LlamadaEsperada, type Modelo, type ResultadoCaso,
 } from "../banco/ejecutar";
 
@@ -300,7 +300,8 @@ describe("el informe", () => {
 describe("calcularMetricas", () => {
   const fila = (parcial: Partial<ResultadoCaso>): ResultadoCaso => ({
     id: "V01-a", tipo: "normal", grupo: "V", esperada: "resumen", obtenida: "resumen",
-    funcionOk: true, parametrosOk: true, ok: true, estricto: false, diferencias: [], rondas: 1, ms: 10, ...parcial,
+    funcionOk: true, parametrosOk: true, ok: true, estricto: false, diferencias: [], rondas: 1, ms: 10,
+    salida: { tipo: "llamada", herramientas: ["resumen"], texto: "" }, ...parcial,
   });
 
   test("el 95 % es el global: §4 a §6 más C01, C02, C07 y C09 a C12", async () => {
@@ -407,5 +408,68 @@ describe("lo que el servidor hace antes y después del modelo, como en el Worker
     // Si nunca la corrige, se califica esa llamada y falla por categorias.
     const terco: Modelo = { nombre: "terco", responder: async () => llamada(["aguas"]) };
     expect(await ejecutarCaso(terco, caso("V20-a"), banco, catalogo)).toMatchObject({ ok: false, rondas: 3, diferencias: ["categorias"] });
+  });
+});
+
+// ------------------------------------------------------------------ diagnóstico de los fallos
+
+describe("diagnóstico: qué hizo el modelo", () => {
+  test("clasifica la salida: llamada, aclaración con <opciones>, clave cerrada o texto libre", () => {
+    const ventas = { nombre: "ventas" as const, argumentos: { producto_ids: [101], periodo: null } };
+    expect(salidaDelModelo({ tipo: "herramienta", llamada: ventas }, ["buscar_productos", "ventas"])).toEqual({
+      tipo: "llamada", herramientas: ["buscar_productos", "ventas"], texto: "", argumentos: '{"producto_ids":[101],"periodo":null}',
+    });
+    expect(salidaDelModelo({ tipo: "texto", texto: 'ACLARAR\n<opciones>[{"herramienta":"ventas"}]</opciones>' }, []).tipo)
+      .toBe("aclaracion_con_opciones");
+    expect(salidaDelModelo({ tipo: "texto", texto: "SIN_DATO" }, [])).toMatchObject({ tipo: "clave", clave: "SIN_DATO" });
+    expect(salidaDelModelo({ tipo: "texto", texto: "  Se vendieron\n17.  " }, [])).toEqual({
+      tipo: "texto_libre", herramientas: [], texto: "Se vendieron 17.",
+    });
+    expect(salidaDelModelo({ tipo: "texto", texto: "x".repeat(500) }, []).texto).toHaveLength(160);
+    expect(salidaDelModelo(null, [])).toMatchObject({ tipo: "sin_respuesta" });
+  });
+
+  test("el informe lo pone en una tabla por caso fallado, sin romper la tabla con | ni saltos", async () => {
+    const conBarra: Modelo = { nombre: "falso-barra", responder: async () => ({ tipo: "texto", texto: "a | b\nc" }) };
+    const uno = { ...banco, casos: [caso("V01-a")] };
+    const informe = informeMarkdown(await ejecutarBanco(conBarra, uno, catalogo, { reloj: () => 0 }));
+    expect(informe).toContain("### Lo que respondió en cada caso que falló");
+    expect(informe).toContain("| V01-a | texto libre | — | — | a \\| b c |");
+  });
+});
+
+describe("falla del proveedor", () => {
+  const falla = (detalle = "modelo_http 400 · type=invalid_request_error · param=input"): Modelo => {
+    let n = 0;
+    return {
+      nombre: "falso-falla",
+      async responder({ historial }) {
+        n++;
+        // Primero busca; en la segunda ronda, el proveedor falla.
+        if (!historial.some(m => m.rol === "resultado")) return { tipo: "herramienta", llamada: { nombre: "buscar_productos", argumentos: { texto: "gallos" } } };
+        throw new FallaDelModelo(`${detalle} (#${n})`);
+      },
+    };
+  };
+  const dos = { ...banco, casos: [caso("V12-a"), caso("C01-a")] };
+
+  test("sin --seguir-si-falla se detiene y dice el caso y la ronda", async () => {
+    await expect(ejecutarBanco(falla(), dos, catalogo)).rejects.toThrowError(
+      "El proveedor falló (V12-a, ronda 2: modelo_http 400 · type=invalid_request_error · param=input (#2))",
+    );
+  });
+
+  test("con --seguir-si-falla el caso falla y el banco sigue", async () => {
+    const r = await ejecutarBanco(falla(), dos, catalogo, { seguirSiFalla: true, reloj: () => 0 });
+    expect(r.casos.map(c => c.id)).toEqual(["V12-a", "C01-a"]);
+    expect(r.casos[0]).toMatchObject({
+      ok: false, diferencias: ["falla_del_proveedor"],
+      salida: { tipo: "falla_del_proveedor", herramientas: ["buscar_productos"], texto: expect.stringContaining("V12-a, ronda 2: modelo_http 400") },
+    });
+  });
+
+  test("cualquier otro error no se disimula: detiene el banco", async () => {
+    const roto: Modelo = { nombre: "roto", responder: async () => { throw new TypeError("x"); } };
+    await expect(ejecutarBanco(roto, dos, catalogo, { seguirSiFalla: true })).rejects.toThrowError(TypeError);
   });
 });

@@ -65,6 +65,28 @@ Quitar la «s» final de los plurales («gallos» → «gallo») es trabajo de q
 - `jornada` acompaña a `fecha`: con `hora_corte_jornada = 0` (hoy) es igual a `fecha`; con una hora de corte `h > 0` sería el día en `America/Guatemala` de `ocurrido_en` menos `h` horas. Pasar a filtrar por `jornada` (D1 = B) sube la versión mayor.
 - El día de un **evento** (corrección, resolución de un faltante, confirmación) es el día calendario en `America/Guatemala` de su hora en el servidor.
 
+### 1.5 Límites de calendario y la vía del historial (1.3.0, A18)
+
+Dos entradas trabajan sobre un **calendario** y validan sus límites antes de leer nada: la consulta `resumen_por_dia.sql` (§3.5), que genera una fila por día, y la función `reportes.para_revisar()` (§2.7), y con ella `para_revisar.sql` (§3.12). En las dos:
+
+- `desde` y `hasta` son dos días de verdad: ni nulos ni `infinity` ni `-infinity`;
+- `desde ≤ hasta`;
+- como mucho **366 días** contando los dos extremos (`hasta − desde ≤ 365`), el mismo tope que el bot aplica a todo `periodo` (§4.4).
+
+Si no se cumple, fallan con **SQLSTATE `22023`** (`invalid_parameter_value`) antes de restar las fechas, de generar la serie y de abrir ninguna tabla. El mensaje contiene siempre el texto fijo `reportes, rango de fechas no válido (días finitos, desde <= hasta y 366 días como máximo)` y **nunca** los valores recibidos ni datos de la base. Quien llama reconoce el error por el SQLSTATE; el texto es para quien lea el registro.
+
+> Las funciones son `LANGUAGE sql` y las consultas, una sola sentencia: en SQL no existe `RAISE`. El error lo produce `pg_size_bytes()`, que rechaza con ese SQLSTATE un texto que no es un tamaño, por lo que Postgres antepone su propia frase (`invalid size: "…"`, o su traducción según el idioma del servidor) al texto fijo. Con un rango válido recibe `'0'` y no pasa nada.
+
+Antes de la 1.3.0: con un límite nulo, `resumen_por_dia.sql` devolvía cero filas y `para_revisar()` solo lo abierto; con el rango al revés, cero filas; con más de 366 días, una fila por día sin tope; y con una fecha infinita, `resumen_por_dia.sql` fallaba con el error de la resta (SQLSTATE 22008).
+
+**La vía del historial.** Lo que de verdad necesita «desde siempre» lo pide a las funciones que **no** generan un calendario, y que por eso siguen aceptando `-infinity` e `infinity`:
+
+- `reportes.ventas()` y `reportes.perdidas()` con `desde = '-infinity'`: `registros_tardios.sql` (§3.15) y `confirmadas_despues.sql` (§3.10), porque un registro atrasado puede ser de cualquier día anterior. Desde la 1.3.0 la ventana de llegada va también a la función (§2.3), así que ya no arman toda la historia.
+- `reportes.resumen_diario('-infinity', 'infinity')`: el primer día con datos del PDF a pedido (`reporte/datos.py`, `primer_dia()`). Devuelve una fila por día **con** movimientos, no un calendario.
+- `reportes.compras('-infinity')`: todos los lotes (la comprobación final de `db/reportes.sql` y de las migraciones).
+
+`resumen.sql`, `resumen_comparado.sql`, `perdidas.sql` y las consultas de ventas tampoco generan un calendario propio ni validan el tamaño del rango: lo limita quien llama (§4.4). `ventas_por_dia.sql` (§3.16) sí genera una serie y **no** se cambió en la 1.3.0 (la usa solo el PDF a pedido, que no deja pasar de 92 días).
+
 ## 2. Funciones del esquema `reportes` (lo que leen las consultas)
 
 Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_catalog, pg_temp`, cuerpo en texto y dueño `reportes_definidor`. El lector (`reportes_lector`) solo tiene `EXECUTE`, dado función por función.
@@ -202,6 +224,8 @@ Misma regla que `Producto.stock_teorico()` sin argumentos (todo lo registrado ha
 ### 2.7 `para_revisar(desde, hasta, incluir_abiertos)`
 
 Devuelve los elementos cuyo `dia` está entre `desde` y `hasta` y, si `incluir_abiertos`, además todos los que tienen `abierto = true`, sin importar su día.
+
+**Límites (1.3.0, A18).** `desde` y `hasta` cumplen §1.5 o la función falla con SQLSTATE `22023` antes de leer nada, también cuando solo se piden los abiertos. `incluir_abiertos` nulo sigue valiendo `true`.
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
@@ -350,7 +374,7 @@ Además: `desde`, `hasta`, `desde_ant`, `hasta_ant` (`date`), `perdida_mermas`, 
 | --- | --- |
 | `:desde`, `:hasta` | `date` |
 
-Una fila por **cada día calendario** del rango, en orden de `fecha`.
+Una fila por **cada día calendario** del rango, en orden de `fecha`. **1.3.0 (A18):** `:desde` y `:hasta` cumplen §1.5 (dos días finitos, `desde ≤ hasta`, 366 días como máximo) o la consulta falla con SQLSTATE `22023`.
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
@@ -513,7 +537,7 @@ Faltantes confirmados cuyo **día de confirmación** (Guatemala) cae en la venta
 | --- | --- |
 | `:desde`, `:hasta` | `date` |
 
-Elementos con `dia` en el rango **y** todos los que siguen abiertos. El PDF diario pasa el mismo día en los dos; el bot, los últimos 7 días.
+Elementos con `dia` en el rango **y** todos los que siguen abiertos. El PDF diario pasa el mismo día en los dos; el bot, los últimos 7 días. `:desde` y `:hasta` cumplen §1.5 (1.3.0, A18): si no, falla con SQLSTATE `22023`.
 
 Columnas: las 11 de §2.7, más:
 

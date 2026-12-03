@@ -20,9 +20,10 @@ deshace al terminar.
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
+import psycopg
 import pytest
 
 import reportes_ayudas as ay
@@ -668,3 +669,169 @@ def test_solo_quedan_las_firmas_nuevas_y_el_lector_las_ejecuta(lector):
     """).fetchone()
     assert f == {"sin_ventas_vieja": True, "sin_perdidas_vieja": True, "ventas": True, "perdidas": True,
                  "lee_la_tabla": False}
+
+
+# ---------------------------------------------------------------- A18 · límites del calendario
+
+MENSAJE_RANGO = "reportes, rango de fechas no válido"
+HOY = date(2026, 11, 18)  # el día D de los casos de referencia
+
+# (desde, hasta): lo que no es un rango de calendario.
+RANGOS_INVALIDOS = {
+    "desde nulo": (None, HOY),
+    "hasta nulo": (HOY, None),
+    "los dos nulos": (None, None),
+    "desde menos infinito": ("-infinity", HOY),
+    "hasta infinito": (HOY, "infinity"),
+    "todo el historial": ("-infinity", "infinity"),
+    "desde infinito": ("infinity", "infinity"),
+    "al revés": (HOY, date(2026, 11, 17)),
+    "367 días": (date(2025, 11, 17), HOY),
+    "diez años": (date(2016, 11, 18), HOY),
+}
+
+MODOS_DE_PLAN = ["auto", "force_custom_plan", "force_generic_plan"]
+
+
+def _error_de_rango(con, ejecutar_algo) -> psycopg.Error:
+    """Ejecuta algo que debe fallar por el rango y devuelve el error. La conexión sigue sirviendo."""
+    with pytest.raises(psycopg.Error) as error:
+        with con.transaction():
+            ejecutar_algo()
+    return error.value
+
+
+def _es_el_error_propio(error, *valores) -> None:
+    assert error.sqlstate == "22023", (error.sqlstate, str(error))
+    assert isinstance(error, psycopg.errors.InvalidParameterValue)
+    assert MENSAJE_RANGO in error.diag.message_primary
+    # Un mensaje sin datos: ni los valores recibidos ni nada de la base.
+    texto = str(error)
+    for valor in valores:
+        if valor is not None:
+            assert str(valor) not in texto, valor
+    assert not re.search(r"\d{4}-\d{2}-\d{2}|infinity", texto)
+    assert error.diag.message_detail is None and error.diag.message_hint is None
+
+
+def _lecturas_de_tablas(con) -> int:
+    """Cuántas veces se ha empezado a leer una tabla de Audit App en esta transacción."""
+    return con.execute("""
+        SELECT COALESCE(sum(COALESCE(seq_scan, 0) + COALESCE(idx_scan, 0)), 0)::bigint AS n
+          FROM pg_stat_xact_user_tables WHERE schemaname = 'public'
+    """).fetchone()["n"]
+
+
+@pytest.mark.parametrize("caso", sorted(RANGOS_INVALIDOS))
+@pytest.mark.parametrize("consulta", ["resumen_por_dia", "para_revisar"])
+def test_calendario_con_parametros_fuera_del_contrato(lector, consulta, caso):
+    """La prueba del informe, con lo acordado: antes daba cero filas, 367 filas o un error ajeno
+    (22008, al restar fechas infinitas). Ahora, siempre el mismo error propio."""
+    desde, hasta = RANGOS_INVALIDOS[caso]
+    error = _error_de_rango(lector, lambda: ejecutar(lector, consulta, desde=desde, hasta=hasta))
+    _es_el_error_propio(error, desde, hasta)
+
+
+@pytest.mark.parametrize("caso", sorted(RANGOS_INVALIDOS))
+@pytest.mark.parametrize("abiertos", [True, False, None])
+def test_la_funcion_para_revisar_rechaza_los_mismos_limites(lector, caso, abiertos):
+    desde, hasta = RANGOS_INVALIDOS[caso]
+    error = _error_de_rango(lector, lambda: lector.execute(
+        "SELECT * FROM reportes.para_revisar(%s, %s, %s)", (desde, hasta, abiertos)).fetchall())
+    _es_el_error_propio(error, desde, hasta)
+
+
+@pytest.mark.parametrize("modo", MODOS_DE_PLAN)
+def test_los_limites_se_validan_antes_de_leer_ninguna_tabla(dueno, modo):
+    """Con el plan hecho para esos valores, Postgres rechaza el rango al planificar; con el plan
+    genérico, al empezar a ejecutar. En los dos casos, antes de abrir una sola tabla."""
+    dueno.execute(psycopg.sql.SQL("SET LOCAL plan_cache_mode = {}").format(psycopg.sql.Identifier(modo)))
+    ay.salida(dueno, 1, HOY, "venta", 1, precio="1.00")
+    assert len(ejecutar(dueno, "resumen_por_dia", desde=HOY, hasta=HOY)) == 1  # deja el plan en la sesión
+    assert ejecutar(dueno, "para_revisar", desde=HOY, hasta=HOY)
+    leidas = _lecturas_de_tablas(dueno)
+    assert leidas > 0  # el contador cuenta
+    por_dia = consultas.cargar("resumen_por_dia")
+    revisar = consultas.cargar("para_revisar")
+    for desde, hasta in RANGOS_INVALIDOS.values():
+        valores = dict(desde=desde, hasta=hasta)
+        for _ in range(7):  # psycopg prepara la sentencia a la quinta; con plan genérico, ya no se replanifica
+            for consulta in (por_dia, revisar):
+                error = _error_de_rango(dueno, lambda: dueno.execute(consulta.sql, valores, prepare=True))
+                _es_el_error_propio(error, desde, hasta)
+        error = _error_de_rango(dueno, lambda: dueno.execute(
+            "SELECT * FROM reportes.para_revisar(%s, %s)", (desde, hasta)))
+        _es_el_error_propio(error, desde, hasta)
+    assert _lecturas_de_tablas(dueno) == leidas
+    # Y un rango válido sigue leyendo, con el mismo plan.
+    assert len(dueno.execute(por_dia.sql, dict(desde=HOY, hasta=HOY), prepare=True).fetchall()) == 1
+    assert _lecturas_de_tablas(dueno) > leidas
+
+
+@pytest.mark.parametrize("modo", MODOS_DE_PLAN)
+def test_un_rango_valido_no_tropieza_con_la_validacion(dueno, modo):
+    """El texto del error no se evalúa al planificar: con cualquier modo de plan y repitiendo la
+    misma sentencia preparada, los rangos válidos responden."""
+    dueno.execute(psycopg.sql.SQL("SET LOCAL plan_cache_mode = {}").format(psycopg.sql.Identifier(modo)))
+    por_dia = consultas.cargar("resumen_por_dia")
+    revisar = consultas.cargar("para_revisar")
+    for dias in (1, 2, 7, 31, 365, 366, 1, 366, 1, 30):
+        valores = dict(desde=HOY - timedelta(days=dias - 1), hasta=HOY)
+        filas = dueno.execute(por_dia.sql, valores, prepare=True).fetchall()
+        assert [f["fecha"] for f in filas] == [
+            valores["desde"] + timedelta(days=n) for n in range(dias)]
+        assert sum(f["con_datos"] for f in filas) == 1 and filas[-1]["vendio"] == Decimal("575.00")
+        assert len(dueno.execute(revisar.sql, valores, prepare=True).fetchall()) == 4
+        assert len(dueno.execute("SELECT 1 FROM reportes.para_revisar(%s, %s, false)",
+                                 (valores["desde"], valores["hasta"]), prepare=True).fetchall()) >= 4
+
+
+def test_el_limite_son_366_dias_contando_los_dos_extremos(lector):
+    un_anio_bisiesto = dict(desde=date(2028, 1, 1), hasta=date(2028, 12, 31))
+    assert len(ejecutar(lector, "resumen_por_dia", **un_anio_bisiesto)) == 366
+    assert ejecutar(lector, "para_revisar", **un_anio_bisiesto) is not None
+    uno_mas = dict(desde=date(2027, 12, 31), hasta=date(2028, 12, 31))
+    for consulta in ("resumen_por_dia", "para_revisar"):
+        _es_el_error_propio(_error_de_rango(lector, lambda: ejecutar(lector, consulta, **uno_mas)))
+
+
+def test_para_revisar_falla_aunque_no_haya_nada_que_devolver(dueno):
+    """El error no depende de los datos: sin una sola fila que mirar, el rango se rechaza igual."""
+    for tabla in ("inventario_discrepanciainventario", "inventario_conteofisico", "inventario_correccionhistorial",
+                  "inventario_movimientosalida", "inventario_lotecompra"):
+        dueno.execute(psycopg.sql.SQL("DELETE FROM public.{}").format(psycopg.sql.Identifier(tabla)))
+    assert dueno.execute("SELECT count(*) AS n FROM reportes.para_revisar(%s, %s)", (HOY, HOY)).fetchone()["n"] == 0
+    for desde, hasta in RANGOS_INVALIDOS.values():
+        error = _error_de_rango(dueno, lambda: dueno.execute(
+            "SELECT * FROM reportes.para_revisar(%s, %s, false)", (desde, hasta)))
+        _es_el_error_propio(error, desde, hasta)
+        _es_el_error_propio(_error_de_rango(dueno, lambda: ejecutar(dueno, "resumen_por_dia", desde=desde, hasta=hasta)))
+
+
+def test_la_via_del_historial_sigue_abierta_donde_hace_falta(lector):
+    """`ventas`, `perdidas`, `resumen_diario` y `compras` no generan un calendario: aceptan infinitos,
+    y es lo que usan el primer día con datos del PDF a pedido, los registros atrasados, las
+    pérdidas confirmadas después y la comprobación de la migración."""
+    from reporte.datos import CONSULTA_PRIMER_DIA
+
+    assert lector.execute(CONSULTA_PRIMER_DIA).fetchone()["primer_dia"] == HOY
+    todo = lector.execute("SELECT count(*) AS n FROM reportes.resumen_diario('-infinity', 'infinity')").fetchone()["n"]
+    assert todo == 1
+    assert lector.execute("SELECT count(*) AS n FROM reportes.ventas('-infinity', 'infinity')").fetchone()["n"] > 0
+    assert lector.execute("SELECT count(*) AS n FROM reportes.perdidas('-infinity', %s::date - 1)",
+                          (HOY,)).fetchone()["n"] == 0
+    assert lector.execute("SELECT count(*) AS n FROM reportes.compras('-infinity')").fetchone()["n"] == 2
+    assert ejecutar(lector, "registros_tardios", antes_de=HOY, desde_registro="2026-11-18 06:45-06",
+                    hasta_registro="2026-11-19 06:45-06") == []
+    assert ejecutar(lector, "confirmadas_despues", desde_evento=HOY, hasta_evento=HOY) == []
+    # Más de 366 días con nombre y apellido también: son rangos, no calendarios.
+    assert len(ejecutar(lector, "resumen", desde=date(2020, 1, 1), hasta=date(2030, 12, 31))) == 1
+
+
+def test_el_texto_del_error_es_el_mismo_en_la_funcion_y_en_la_consulta():
+    """Un solo texto fijo, que no empieza por un número (pg_size_bytes lo tomaría por un tamaño)."""
+    patron = re.compile(r"'(reportes, rango de fechas no válido[^']*)'")
+    en_funcion = patron.findall(REPORTES.read_text(encoding="utf-8"))
+    en_consulta = patron.findall(consultas.cargar("resumen_por_dia").texto)
+    assert len(en_funcion) == 1 and en_funcion == en_consulta
+    assert en_funcion[0].startswith(MENSAJE_RANGO) and ":" not in en_funcion[0] and "%" not in en_funcion[0]

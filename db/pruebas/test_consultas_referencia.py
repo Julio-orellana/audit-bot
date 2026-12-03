@@ -134,8 +134,9 @@ def test_resumen_por_dia_de_un_mes_completo(lector):
     assert sum(f["con_datos"] for f in filas) == 1
 
 
-def test_resumen_por_dia_con_el_rango_al_reves_no_da_filas(lector):
-    assert lector.consulta("resumen_por_dia", desde=D, hasta=D - UN_DIA) == []
+# Con el rango al revés ya no devuelve cero filas: desde la 1.3.0 es un error con SQLSTATE 22023
+# (A18). Está en `test_reportes_auditoria_a1_1_3_0.py`, con su propia conexión: aquí el error
+# dejaría sin transacción a las pruebas que siguen.
 
 
 # ------------------------------------------------------------------ §3.6 a §3.8

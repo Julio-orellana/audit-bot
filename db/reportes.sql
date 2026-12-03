@@ -677,6 +677,19 @@ $cuerpo$;
 --     redondea a centavos «mitad al par» (el redondeo por defecto de
 --     Decimal en Python), no «mitad hacia arriba» como round() de
 --     Postgres, así que se hace con enteros para que dé idéntico.
+--
+--     Límites del calendario (1.3.0, A18). `desde` y `hasta` tienen que
+--     ser dos días de verdad (ni nulos ni infinitos), con desde <= hasta
+--     y como mucho 366 días contando los dos. Si no, la función falla con
+--     SQLSTATE 22023 (parámetro no válido) antes de leer ninguna tabla, y
+--     el mensaje lleva un texto fijo que empieza por «reportes, rango de
+--     fechas no válido»: nunca los valores recibidos. Antes, con un nulo
+--     devolvía solo lo abierto y con cualquier rango recorría todo.
+--     En una función LANGUAGE sql no existe RAISE. El error lo da
+--     pg_size_bytes(), que rechaza con ese SQLSTATE un texto que no es
+--     un tamaño; con un rango válido recibe '0' y no pasa nada. El texto
+--     va dentro de un CASE que depende de los parámetros para que
+--     Postgres no lo evalúe al planificar.
 CREATE OR REPLACE FUNCTION reportes.para_revisar(
   desde            date,
   hasta            date,
@@ -1089,8 +1102,21 @@ AS $cuerpo$
          t.referencia::text,
          t.abierto
     FROM todo t
-   WHERE (t.dia >= para_revisar.desde AND t.dia <= para_revisar.hasta)
-      OR (COALESCE(para_revisar.incluir_abiertos, true) AND t.abierto)
+   -- Los límites se validan antes de leer nada (ver arriba, A18). Esta
+   -- condición no mira ninguna fila: Postgres la evalúa una sola vez, al
+   -- empezar, y si no se cumple no llega a leer `todo`.
+   WHERE pg_size_bytes(
+           CASE WHEN CASE
+                       WHEN para_revisar.desde IS NULL OR para_revisar.hasta IS NULL THEN false
+                       WHEN NOT (isfinite(para_revisar.desde) AND isfinite(para_revisar.hasta)) THEN false
+                       WHEN para_revisar.desde > para_revisar.hasta THEN false
+                       ELSE para_revisar.hasta - para_revisar.desde <= 365
+                     END
+                THEN '0'
+                ELSE 'reportes, rango de fechas no válido (días finitos, desde <= hasta y 366 días como máximo)'
+           END) = 0
+     AND (   (t.dia >= para_revisar.desde AND t.dia <= para_revisar.hasta)
+          OR (COALESCE(para_revisar.incluir_abiertos, true) AND t.abierto))
    ORDER BY t.dia, t.momento, t.referencia, t.tipo
 $cuerpo$;
 

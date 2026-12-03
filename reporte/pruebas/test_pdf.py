@@ -23,7 +23,7 @@ from reporte.periodos import periodo
 from reporte.pruebas import datos_prueba as dp
 from reporte.pruebas.ayudas_texto import (
     afirmar, afirmar_contiene, afirmar_cuatro_paginas_dentro_de_margenes, afirmar_igual, afirmar_no_contiene,
-    afirmar_sin_prohibidas, contenido_crudo, cuenta_del_pdf, lineas_pdf, operador_color, texto_pagina, texto_pdf,
+    afirmar_sin_comillas_angulares, afirmar_sin_prohibidas, contenido_crudo, cuenta_del_pdf, lineas_pdf, operador_color, texto_pagina, texto_pdf,
 )
 
 D = dp.D
@@ -85,9 +85,9 @@ def test_ca2_lo_que_mide_pdf_py_tambien_queda_dentro(escenario):
 
 
 SECCIONES = {
-    1: ["Así se calculó la ganancia", "Lo más importante"],
-    2: ["VENTAS", "Lo que más se vendió", "Lo que menos se vendió", "Ventas por categoría"],
-    3: ["INVENTARIO Y PÉRDIDAS", "Se está acabando", "Lo que se perdió"],
+    1: ["ASÍ SE CALCULÓ LA GANANCIA", "LO MÁS IMPORTANTE"],
+    2: ["VENTAS", "LO QUE MÁS SE VENDIÓ", "LO QUE MENOS SE VENDIÓ", "VENTAS POR CATEGORÍA"],
+    3: ["INVENTARIO Y PÉRDIDAS", "SE ESTÁ ACABANDO", "LO QUE SE PERDIÓ"],
     4: ["PARA REVISAR"],
 }
 
@@ -107,7 +107,7 @@ def test_ca2_las_tablas_del_extremo_quedan_enteras_en_su_pagina():
     # La última fila de cada tabla está en la misma página que su título.
     afirmar("Q50.50" in pagina2, "la fila 10 de lo más vendido está en la página 2")
     afirmar(f"{MENOS}3" in pagina3 and "49 (lunes 9)" in pagina3, "las 10 filas de «Se está acabando», en la página 3")
-    afirmar(all("Lo que se perdió (Q" not in texto_pagina(documento, n) for n in (1, 2, 4)),
+    afirmar(all("LO QUE SE PERDIÓ (Q" not in texto_pagina(documento, n) for n in (1, 2, 4)),
             "la tabla de pérdidas no sigue en otra página")
 
 
@@ -148,10 +148,10 @@ def test_las_ondas_no_cruzan_el_titulo_grande_ni_su_linea():
         afirmar(derecha < pdf.ONDAS_X0, "el título grande termina antes de la esquina")
 
 
-def test_las_fuentes_tienen_signo_menos_tildes_enie_comillas_y_flechas():
+def test_las_fuentes_tienen_signo_menos_tildes_enie_y_flechas():
     for nombre in (pdf.LIGERA, pdf.NORMAL, pdf.SEMI):
         cara = pdfmetrics.getFont(nombre).face
-        for letra in "−áéíóúÁÉÍÓÚñÑüÜ«»·…¿¡" + textos.ESPACIO_FIJO + textos.SUBE + textos.BAJA:
+        for letra in "−áéíóúÁÉÍÓÚñÑüÜ·…¿¡" + textos.ESPACIO_FIJO + textos.SUBE + textos.BAJA:
             afirmar(ord(letra) in cara.charToGlyph, f"{nombre} tiene U+{ord(letra):04X}")
 
 
@@ -167,6 +167,22 @@ def test_el_signo_menos_y_las_tildes_salen_en_el_texto():
 def test_ca3_sin_palabras_prohibidas(escenario):
     nombre, documento = escenario
     afirmar_sin_prohibidas(texto_pdf(documento), nombre)
+
+
+def test_ningun_texto_lleva_comillas_angulares(escenario):
+    """Decisión de Julio del 2/12/2026 (005 spec, «Estilo de los PDF»)."""
+    nombre, documento = escenario
+    afirmar_sin_comillas_angulares(texto_pdf(documento), nombre)
+
+
+def test_las_comillas_angulares_escritas_en_la_base_tampoco_salen():
+    leido = dp.referencia()
+    for fila in leido["revisar"]:
+        fila.update(producto="«Gallo»", motivo="dijo «se quebró»", quien="«Ana»")
+    for nombre in ("mas_vendido", "menos_vendido", "categorias", "existencias", "perdidas"):
+        for fila in leido[nombre]:
+            fila.update({c: f"«{v}»" for c, v in fila.items() if isinstance(v, str) and c != "origen"})
+    afirmar_sin_comillas_angulares(texto_pdf(_pdf(leido)), "con comillas en los nombres y los motivos")
 
 
 def test_ca4_frases_fijas_y_pie_en_cada_pagina(escenario):
@@ -259,13 +275,13 @@ def test_pagina_1_del_semanal_y_del_mensual():
     semanal = texto_pagina(_pdf(dp.resumen("semanal", SEMANA.desde, SEMANA.hasta), SEMANA), 1)
     afirmar_contiene(semanal, {
         "título": "REPORTE DE LA SEMANA", "período": "Del lunes 16 al domingo 22 de noviembre de 2026",
-        "tarjeta": "Ganancia de la semana", "comparación": "que la semana anterior (+12%)",
+        "cuenta": "VENDIÓ COSTÓ PÉRDIDAS GANANCIA", "comparación": "que la semana anterior (+12%)",
         "mejor día": "Mejor día:", "peor día": "Peor día:", "días sin ventas": "sin ventas registradas",
         "barras": "Lun 16 Q300.50 Mar 17 Q337.50 Mié 18 Q0.00 Jue 19 Q411.50",
     })
     mensual = texto_pagina(_pdf(dp.resumen("mensual", MES.desde, MES.hasta), MES), 1)
     afirmar_contiene(mensual, {
-        "título": "REPORTE DEL MES", "período": "Noviembre de 2026", "tarjeta": "Pérdida del mes",
+        "título": "REPORTE DEL MES", "período": "Noviembre de 2026", "cuenta": "VENDIÓ COSTÓ PÉRDIDAS GANANCIA",
         "comparación": "que en octubre (+12%)", "mejor día": "Mejor día:",
         "solo algunos días abajo": "1 8 15 22 29",
     })
@@ -282,7 +298,7 @@ def test_pagina_1_del_diario_tiene_los_ultimos_7_dias_sin_mejor_ni_peor():
 def test_pagina_2_categorias_con_los_montos_de_la_consulta_y_sin_porcentajes():
     pagina2 = texto_pagina(_pdf(dp.referencia()), 2)
     afirmar_contiene(pagina2, {"categoría 1": "Cubetazos Q300", "categoría 2": "Cervezas Q275",
-                               "encabezados": "Producto Cantidad Vendió"})
+                               "encabezados": "PRODUCTO CANTIDAD VENDIÓ"})
     afirmar("%" not in pagina2, "R1: ningún porcentaje calculado en Python")
 
 
@@ -301,18 +317,67 @@ def test_paginas_sin_contenido_dicen_que_no_hubo():
 # ------------------------------------------------------------------ colores
 
 
-def test_ganancia_negativa_y_perdida_en_rojo():
-    rojo = operador_color(pdf.ROJO)
-    positivo = contenido_crudo(_pdf(dp.referencia()), 1)
-    negativo = contenido_crudo(_pdf(dp.extremo()), 1)
-    sin_perdida = contenido_crudo(_pdf(dp.sin_perdidas_ni_categorias()), 1)
-    afirmar(negativo.count(rojo) > positivo.count(rojo) > sin_perdida.count(rojo),
-            "rojo: ganancia negativa y pérdida; sin pérdida ni ganancia negativa, nada rojo en las cifras")
+def _en_rojo(leido) -> list[str]:
+    """Los textos escritos en rojo en las 4 páginas."""
+    k = _contenido(leido)
+    lienzo = pdf._Lienzo(None)
+    rojos = []
+    original = lienzo.texto
+
+    def anotar(x, y, s, size=9.5, font=pdf.NORMAL, color=pdf.NAVY, *a, **kw):
+        if color == pdf.ROJO:
+            rojos.append(s)
+        return original(x, y, s, size, font, color, *a, **kw)
+
+    lienzo.texto = anotar
+    for pagina in pdf._PAGINAS:
+        pagina(lienzo, k, pdf.disponer(k))
+    return rojos
 
 
-def test_dia_sin_ventas_en_franja_roja_suave():
-    afirmar(operador_color(pdf.ROJO_SUAVE) in contenido_crudo(_pdf(dp.sin_ventas()), 1), "franja roja suave")
-    afirmar(operador_color(pdf.ROJO_SUAVE) not in contenido_crudo(_pdf(dp.referencia()), 1), "solo sin ventas")
+def _sin_nada_rojo() -> dict:
+    """Un día sin pérdidas, sin nada para revisar y sin bajas."""
+    return {**dp.referencia(), "comparado": dp.comparado("575.00", "309.00", "0.00", "266.00"),
+            "perdidas": [], "confirmadas": [], "revisar": [], "tardios": []}
+
+
+def test_el_rojo_es_el_de_la_decision_de_julio():
+    afirmar_igual(pdf.ROJO.hexval(), "0xd92d20", "rojo de los PDF (005 spec)")
+
+
+def test_sin_perdidas_ni_avisos_no_hay_nada_en_rojo():
+    documento = _pdf(_sin_nada_rojo())
+    for numero in range(1, 5):
+        crudo = contenido_crudo(documento, numero)
+        for color in (pdf.ROJO, pdf.ROJO_SUAVE):
+            afirmar(operador_color(color) not in crudo, f"página {numero}: nada en rojo")
+
+
+def test_en_rojo_solo_perdidas_y_cosas_para_revisar():
+    """El monto y el rótulo de las pérdidas, su tabla y el título de PARA REVISAR; nada más."""
+    afirmar_igual(_en_rojo(dp.referencia()),
+                  ["PÉRDIDAS", "Q120", "PÉRDIDAS", "Q120", "LO QUE SE PERDIÓ (Q120)", "Q72", "Q48",
+                   "PARA REVISAR (4)"], "textos en rojo de un día con pérdidas")
+    for numero, cuantos in ((1, 3), (4, 4)):
+        crudo = contenido_crudo(_pdf(dp.referencia()), numero)
+        afirmar(crudo.count(operador_color(pdf.ROJO)) >= cuantos, f"página {numero}: un círculo rojo por frase")
+
+
+def test_la_ganancia_negativa_y_el_dia_sin_ventas_son_avisos():
+    negativa = _en_rojo(dp.extremo())
+    afirmar("GANANCIA" in negativa and f"{MENOS}Q1,245.75" in negativa, "ganancia negativa, en rojo")
+    afirmar("GANANCIA" not in _en_rojo(dp.referencia()), "la ganancia positiva, no")
+    afirmar(textos.SIN_VENTAS in _en_rojo(dp.sin_ventas()), "el título del aviso de día sin ventas, en rojo")
+
+
+def test_los_titulos_y_rotulos_van_en_mayusculas_y_los_parrafos_no():
+    k = _contenido(dp.extremo())
+    for rotulo in [t.titulo for t in k.tarjetas] + [e for e, _ in k.calculo] + [
+            k.titulo, k.grafico_titulo, k.perdidas_titulo, textos.NADA_PENDIENTE, textos.SIN_VENTAS,
+            *(c.titulo for c in (*pdf.COLUMNAS_VENTAS, *pdf.COLUMNAS_SE_ACABA, *pdf.COLUMNAS_PERDIDAS))]:
+        afirmar(rotulo == rotulo.upper(), "títulos y rótulos en mayúsculas")
+    for parrafo in (*k.revisar, k.gastos, k.pie, k.perdidas_nota, _contenido(dp.sin_ventas()).sin_ventas):
+        afirmar(parrafo != parrafo.upper(), "los párrafos van en minúsculas")
 
 
 def test_dia_del_reporte_resaltado_en_menta_y_colores_de_la_plantilla():

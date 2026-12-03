@@ -39,7 +39,7 @@ from reporte.pruebas import datos_prueba as dp
 from reporte.periodos import periodo
 from reporte.pruebas.ayudas_texto import (
     afirmar, afirmar_contiene, afirmar_cuatro_paginas_dentro_de_margenes, afirmar_igual, afirmar_no_contiene,
-    afirmar_sin_prohibidas, cuenta_del_pdf, texto_pagina, texto_pdf,
+    afirmar_sin_comillas_angulares, afirmar_sin_prohibidas, cuenta_del_pdf, texto_pagina, texto_pdf,
 )
 from reporte.pruebas.telegram_simulado import Simulado
 from reportes_base import DIA_D, LECTOR, RAIZ
@@ -57,8 +57,8 @@ LIMITE_VISTA = 300 * 1024  # cada PNG de reporte/muestras/vista/
 TOKEN = "123456:token-de-prueba-que-no-debe-salir"
 ADMIN, DUENOS = "111111111", ["222222222", "333333333"]
 
-CIFRAS_CA1 = {"cuenta": "Q575 − Q309 − Q120 = Q146", "tarjeta de vendió": "Vendió en total Q575",
-              "tarjeta de ganancia": "Ganancia del día Q146", "tarjeta de pérdida": "Pérdida del día Q120"}
+CIFRAS_CA1 = {"cuenta": "Q575 − Q309 − Q120 = Q146", "tarjeta de vendió": "VENDIÓ Q575",
+              "tarjeta de ganancia": "GANANCIA Q146", "tarjeta de pérdida": "PÉRDIDAS Q120"}
 FRASES_FIJAS = {"gastos no incluidos": "No incluye sueldos, alquiler, luz ni otros gastos del negocio.",
                 "línea del corte": "Datos registrados en el sistema hasta las"}
 
@@ -217,9 +217,10 @@ def test_ca2_ca11_cuatro_paginas_dentro_de_los_margenes_y_menos_de_400_kb(escena
     afirmar(len(documento) < LIMITE_BYTES, f"{nombre}: menos de 400 KB")
 
 
-def test_ca3_sin_palabras_prohibidas(escenario):
+def test_ca3_sin_palabras_prohibidas_ni_comillas_angulares(escenario):
     nombre, documento = escenario
     afirmar_sin_prohibidas(texto_pdf(documento), nombre)
+    afirmar_sin_comillas_angulares(texto_pdf(documento), nombre)
 
 
 def test_ca4_frases_fijas(escenario):

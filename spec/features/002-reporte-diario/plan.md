@@ -37,7 +37,7 @@ Dependencias fijadas en `reporte/requirements.txt`: `psycopg[binary]`, `reportla
 
 ## 3. PDF
 
-- **Diseño del 29/11/2026** (spec §3): A4 vertical (`reportlab.lib.pagesizes.A4`), márgenes de 40 pt, 4 páginas, Montserrat incrustada como subconjunto (reportlab lo hace solo con `TTFont`). El «−» (U+2212), las tildes, la «ñ» y las comillas «» están en las tres variantes de Montserrat; lo comprueba una prueba.
+- **Diseño del 29/11/2026** (spec §3): A4 vertical (`reportlab.lib.pagesizes.A4`), márgenes de 40 pt, 4 páginas, Montserrat incrustada como subconjunto (reportlab lo hace solo con `TTFont`). El «−» (U+2212), las tildes y la «ñ» están en las tres variantes de Montserrat; lo comprueba una prueba.
 - **Dibujo propio con el `canvas`**, no platypus: cada página tiene un lugar fijo y no se pasa contenido de una a otra, así que basta medir antes de dibujar. Cada bloque recibe la `y` y devuelve la nueva. Un `_Lienzo` sin canvas mide sin pintar y anota la caja de todo lo dibujado por página.
 - **Qué cabe:**
   - Página 1: tarjetas, franja de la cuenta, «Lo más importante» y pie van primero; el gráfico toma el alto que queda (como mínimo 110 pt).
@@ -49,7 +49,7 @@ Dependencias fijadas en `reporte/requirements.txt`: `psycopg[binary]`, `reportla
   - Días del mensual: columnas; arriba, una franja de dos líneas para el monto y la fecha del mejor y del peor día. Si quedan encimados se separan, sin salirse de los márgenes. Abajo, los días 1, 8, 15, 22 y 29.
   - Categorías: una barra por categoría con el nombre encima, en el recuadro de 212 pt junto a «Lo que menos se vendió».
   - `textos.py` decide qué día se resalta y cuáles llevan nota (el mejor y el peor día, con la misma regla de «Lo más importante») y escribe cada monto con el formato de §5 del spec. `pdf.py` solo mide el largo de las barras.
-  - Las flechas ▲ y ▼ de la tarjeta «Vendió en total» son glifos de Montserrat (las tres variantes los tienen; lo comprueba una prueba). Se dibujan a 14 pt porque a 9.5 pt miden 4 pt de alto.
+  - Las flechas ▲ y ▼ de la tarjeta VENDIÓ son glifos de Montserrat (las tres variantes los tienen; lo comprueba una prueba). Se dibujan a 14 pt porque a 9.5 pt miden 4 pt de alto.
 - Las líneas onduladas son curvas calculadas en `pdf.py` (sin imágenes). Lo que se ve queda en la esquina de arriba a la derecha: desde x = 428 pt y por encima de la línea fina del título; debajo de ellas solo está «Página N de 4», con fondo blanco. Lo comprueba una prueba.
 - `pdf.dibujar(contenido)` devuelve los bytes del PDF: mismo contenido → mismos bytes (`invariant=1`).
 
@@ -57,11 +57,11 @@ Dependencias fijadas en `reporte/requirements.txt`: `psycopg[binary]`, `reportla
 
 | `tipo` | Frase |
 | --- | --- |
-| `venta_eliminada` | Se borró una venta de 3 micheladas (Q105). La borró Ana López a las 11:48 p. m. y escribió: «se registró dos veces». |
-| `registro_editado` | Se cambió una venta de Gallo: de 10 a 6 unidades. Lo hizo Ana López a las 9:02 p. m.: «me equivoqué». |
+| `venta_eliminada` | Se borró una venta de 3 micheladas (Q105). La borró Ana López a las 11:48 p. m. y escribió: se registró dos veces. |
+| `registro_editado` | Se cambió una venta de Gallo: de 10 a 6 unidades. Lo hizo Ana López a las 9:02 p. m.: me equivoqué. |
 | `faltante_sin_revisar` | En el conteo del lunes 16 faltan 3 botellas de Gallo (Q36). Todavía no se ha revisado, por eso no está sumado en la pérdida. |
 | `sobrante_sin_revisar` | En el conteo del lunes 16 sobran 2 botellas de Gallo. Todavía no se ha revisado. |
-| `faltante_descartado` | Se revisó un faltante de 1 Gallo lata del lunes 16 y se decidió no contarlo. Lo hizo Ana López: «(nota)». |
+| `faltante_descartado` | Se revisó un faltante de 1 Gallo lata del lunes 16 y se decidió no contarlo. Lo hizo Ana López: (nota). |
 | `faltante_reducido` | En el conteo del lunes 16 faltaban 6 Gallo; al cerrarlo se confirmaron 2. Lo cerró Ana López. **Cambio (29/11/2026, auditoría A1 · A09):** antes decía «pero solo se confirmaron 2. Lo hizo Ana López», que atribuía la diferencia a la persona; puede venir del recálculo por registros atrasados y la base no los distingue. |
 | `revisar_de_nuevo` | El faltante de Gallo del lunes 16 cambió porque llegaron registros atrasados. Hay que volver a revisarlo. |
 | `reloj_mal_puesto` | 2 ventas se registraron con la hora de la computadora mal puesta. |

@@ -21,6 +21,12 @@ puede crecer se ajusta a lo que cabe (plan §3):
 * página 4: hasta 25 frases de «Para revisar», las que quepan, con «Y N más: …».
 
 Ninguna tabla se parte entre páginas: cada una se dibuja entera en la suya.
+
+**Rojo y mayúsculas** (005 spec, «Estilo de los PDF», 2/12/2026; valen para
+este reporte y para el PDF a pedido de `pdf_pedido.py`): el rojo es solo para
+pérdidas, faltantes, avisos, cosas para revisar y la flecha ▼. Si no hay nada
+de eso, la página no tiene nada en rojo. Los títulos, los rótulos de las
+cifras y los avisos van en mayúsculas; los párrafos, nunca.
 """
 
 from __future__ import annotations
@@ -30,6 +36,7 @@ import math
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
+from typing import Sequence
 
 from reportlab.lib.colors import Color, HexColor, white
 from reportlab.lib.pagesizes import A4
@@ -38,7 +45,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
-from reporte.textos import BAJA, MENOS, SUBE, Contenido, Fila, resto
+from reporte.textos import BAJA, MENOS, SIN_VENTAS, SUBE, Contenido, Fila, Punto, resto
 
 W, H = A4  # 595.28 × 841.89 pt
 M = 40  # margen en los cuatro lados (CA-2)
@@ -51,8 +58,8 @@ MENTA = HexColor("#00F4B2")
 AZUL = HexColor("#2D8BBA")
 GRIS = HexColor("#EDEDED")
 GRIS_CLARO = HexColor("#F4F4F4")
-ROJO = HexColor("#C0392B")
-ROJO_SUAVE = HexColor("#FBEAE8")
+ROJO = HexColor("#D92D20")  # solo pérdidas, faltantes, avisos, para revisar y ▼
+ROJO_SUAVE = HexColor("#FDECEA")  # el fondo de esos mismos casos
 TENUE = HexColor("#585A8C")  # texto secundario, azul marino apagado
 REJILLA = HexColor("#D9DAEC")
 AMBAR = HexColor("#B7791F")  # solo el sello de «MUESTRA»
@@ -295,7 +302,7 @@ def _ondas(c: canvas.Canvas | None) -> None:
 # ------------------------------------------------------------------ encabezado y pie (todas las páginas)
 
 
-def _encabezado(l: _Lienzo, k: Contenido, numero: int) -> float:
+def _encabezado(l: _Lienzo, k: Contenido, numero: int, paginas: int = PAGINAS) -> float:
     _ondas(l.c)
     l.texto(M, Y_MARCA, "AY LUPITA", 14, SEMI, NAVY, espaciado=1.6)
     x = M + _ancho("AY LUPITA", SEMI, 14) + 1.6 * 8 + 14
@@ -303,7 +310,7 @@ def _encabezado(l: _Lienzo, k: Contenido, numero: int) -> float:
         ancho = _ancho(k.muestra, SEMI, 9) + 16
         l.rect(x, Y_MARCA - 4, ancho, 17, AMBAR, radio=4)
         l.texto(x + ancho / 2, Y_MARCA + 1, k.muestra, 9, SEMI, white, "center")
-    pagina = f"Página {numero} de {PAGINAS}"
+    pagina = f"Página {numero} de {paginas}"
     ancho = _ancho(pagina, SEMI, 9) + 16
     l.rect(W - M - ancho, Y_MARCA - 4, ancho, 17, white, radio=8)  # para que se lea sobre las líneas
     l.texto(W - M - ancho / 2, Y_MARCA + 1, pagina, 9, SEMI, NAVY, "center")
@@ -340,15 +347,15 @@ def _piso(k: Contenido) -> float:
     return lienzo.pisos[-1]
 
 
-def _titulo_seccion(l: _Lienzo, y: float, titulo: str) -> float:
+def _titulo_seccion(l: _Lienzo, y: float, titulo: str, color: Color = NAVY) -> float:
     """«VENTAS», en mayúsculas finas con una raya debajo, como en la plantilla."""
-    l.texto(M, y, titulo.upper(), 20, LIGERA, NAVY, espaciado=0.6)
+    l.texto(M, y, titulo, 20, LIGERA, color, espaciado=0.6)
     l.raya(M, y - 10, W - M, y - 10, NAVY, 0.9)
     return y - 34
 
 
-def _subtitulo(l: _Lienzo, y: float, titulo: str, nota: str = "") -> float:
-    l.texto(M, y, titulo, 12, SEMI, NAVY)
+def _subtitulo(l: _Lienzo, y: float, titulo: str, nota: str = "", color: Color = NAVY) -> float:
+    l.texto(M, y, titulo, 12, SEMI, color)
     if nota:
         l.texto(M + _ancho(titulo, SEMI, 12) + 10, y, nota, 9, NORMAL, TENUE)
     return y - 12
@@ -411,7 +418,7 @@ def _tabla(l: _Lienzo, x: float, y: float, ancho_total: float, columnas: list[Co
             yy = y - 15
             for linea in texto_lineas:
                 color = TENUE if fila.tono == "gris" else NAVY
-                if (col.rojo and fila.tono != "gris") or linea.startswith(MENOS):  # pérdidas y negativos
+                if col.rojo or linea.startswith(MENOS):  # pérdidas, y existencias en negativo (un aviso)
                     color = ROJO
                 fuente = SEMI if col.alinear == "right" and fila.tono != "gris" else NORMAL
                 if col.alinear == "right":
@@ -451,14 +458,20 @@ def _titulo_grande(l: _Lienzo, k: Contenido, y: float) -> float:
 def _franja_sin_ventas(l: _Lienzo, k: Contenido, y: float) -> float:
     if not k.sin_ventas:
         return y
-    lineas = _lineas(k.sin_ventas, ANCHO - 28, 10, SEMI)
-    alto = 14 + len(lineas) * 13
+    return _aviso(l, y, SIN_VENTAS, k.sin_ventas) - 14
+
+
+def _aviso(l: _Lienzo, y: float, titulo: str, texto: str) -> float:
+    """Franja roja suave: el título del aviso en mayúsculas rojas y su explicación en azul marino."""
+    lineas = _lineas(texto, ANCHO - 28, 9.5)
+    alto = 28 + len(lineas) * 12.5
     l.rect(M, y - alto, ANCHO, alto, ROJO_SUAVE, radio=6)
-    yy = y - 17
+    l.texto(M + 14, y - 17, titulo, 10, SEMI, ROJO)
+    yy = y - 31
     for linea in lineas:
-        l.texto(M + 14, yy, linea, 10, SEMI, ROJO)
-        yy -= 13
-    return y - alto - 14
+        l.texto(M + 14, yy, linea, 9.5, NORMAL, NAVY)
+        yy -= 12.5
+    return y - alto
 
 
 # ▲ y ▼ de Montserrat miden 0.43 em de alto: al tamaño del texto casi no se ven.
@@ -486,11 +499,12 @@ def _tarjetas(l: _Lienzo, k: Contenido, y: float) -> float:
     for i, t in enumerate(k.tarjetas):
         x = M + i * (cw + hueco)
         # Barra: cuadro azul marino con un símbolo y el título sobre menta.
-        l.rect(x, y - 30, 30, 30, NAVY)
+        # Con pérdidas o ganancia negativa, la barra va en rojo suave: el rótulo rojo no se lee sobre menta.
+        l.rect(x, y - 30, 30, 30, ROJO if t.rojo else NAVY)
         l.texto(x + 15, y - 20.5, t.simbolo, 15, SEMI, white, "center")
-        l.rect(x + 30, y - 30, cw - 30, 30, MENTA)
-        size = _tamano_que_cabe(t.titulo, NORMAL, 10.5, cw - 42)
-        l.texto(x + 30 + (cw - 30) / 2, y - 18.5, t.titulo, size, NORMAL, NAVY, "center")
+        l.rect(x + 30, y - 30, cw - 30, 30, ROJO_SUAVE if t.rojo else MENTA)
+        size = _tamano_que_cabe(t.titulo, SEMI, 10.5, cw - 42)
+        l.texto(x + 30 + (cw - 30) / 2, y - 18.5, t.titulo, size, SEMI, ROJO if t.rojo else NAVY, "center")
         # Cifra grande sobre gris.
         l.rect(x, y - 92, cw, 62, GRIS_CLARO)
         size = _tamano_que_cabe(t.valor, NORMAL, 25, cw - 20, 14)
@@ -505,19 +519,19 @@ def _tarjetas(l: _Lienzo, k: Contenido, y: float) -> float:
 
 
 def _cuenta(l: _Lienzo, k: Contenido, y: float) -> float:
-    """Franja «Así se calculó la ganancia»: vendió − costó − perdido = ganancia, en una línea."""
+    """Franja ASÍ SE CALCULÓ LA GANANCIA: vendió − costó − perdido = ganancia, en una línea."""
     alto = 76
     l.rect(M, y - alto, ANCHO, alto, GRIS)
-    l.texto(M + 14, y - 20, "Así se calculó la ganancia", 10.5, SEMI, NAVY)
+    l.texto(M + 14, y - 20, "ASÍ SE CALCULÓ LA GANANCIA", 10.5, SEMI, NAVY)
     operadores = [MENOS, MENOS, "="]
     hueco = 26
     ancho_cifra = (ANCHO - 28 - 3 * hueco) / 4
     centros = [M + 14 + i * (ancho_cifra + hueco) + ancho_cifra / 2 for i in range(4)]
     # Primero las cuatro etiquetas y después la línea de cifras, de izquierda a
     # derecha: así el texto del PDF trae la cuenta en una sola línea (CA-5).
-    for centro, (etiqueta, _valor) in zip(centros, k.calculo):
-        l.texto(centro, y - 40, _cortar(etiqueta, ancho_cifra, 9), 9, NORMAL, TENUE, "center")
     rojos = (False, False, k.perdida_rojo, k.ganancia_negativa)
+    for centro, (etiqueta, _valor), rojo in zip(centros, k.calculo, rojos):
+        l.texto(centro, y - 40, _cortar(etiqueta, ancho_cifra, 9), 9, NORMAL, ROJO if rojo else TENUE, "center")
     for i, (centro, (_etiqueta, valor)) in enumerate(zip(centros, k.calculo)):
         size = _tamano_que_cabe(valor, SEMI, 15, ancho_cifra, 10)
         l.texto(centro, y - 60, valor, size, SEMI, ROJO if rojos[i] else NAVY, "center")
@@ -541,19 +555,20 @@ def _encabezado_grafico(l: _Lienzo, x: float, y: float, ancho: float, titulo: st
     return y - 26
 
 
-def _barras_dias(l: _Lienzo, k: Contenido, arriba: float, abajo: float) -> None:
+def _barras_dias(l: _Lienzo, puntos: Sequence[Punto], arriba: float, abajo: float,
+                 maximo: Decimal | None = None) -> None:
     """Diario y semanal: una barra horizontal por día, sin ejes, cuadrícula ni leyenda.
 
     El día a la izquierda («Mié 18») y lo que vendió al final de la barra. El
-    día del reporte (diario) o el mejor día (semanal) va en menta.
+    día del reporte (diario) o el mejor día (semanal) va en menta. `maximo` es
+    la barra más larga cuando los días siguen en otra página (PDF a pedido).
     """
-    puntos = k.grafico
     alto_fila = min((arriba - abajo - 8) / len(puntos), 24)
     grueso = min(alto_fila * 0.62, 14)
     x_barra = M + max(_ancho(p.etiqueta, SEMI, 9.5) for p in puntos) + 10
     ancho_monto = max(_ancho(p.monto, SEMI, 9.5) for p in puntos) + 8
     largo_total = W - M - ancho_monto - x_barra
-    maximo = max(p.vendio for p in puntos)
+    maximo = max(p.vendio for p in puntos) if maximo is None else maximo
     y = arriba - 8
     for p in puntos:
         centro = y - alto_fila / 2
@@ -617,7 +632,7 @@ def _grafico(l: _Lienzo, k: Contenido, arriba: float, abajo: float) -> None:
     if k.tipo == "mensual":
         _columnas_mes(l, k, arriba, abajo)
     else:
-        _barras_dias(l, k, arriba, abajo)
+        _barras_dias(l, k.grafico, arriba, abajo)
 
 
 def _contenido_importante(k: Contenido, n: int) -> list[tuple[str, str]]:
@@ -643,12 +658,12 @@ def _alto_importante(k: Contenido, n: int) -> float:
 def _importante(l: _Lienzo, k: Contenido, y: float, n: int) -> float:
     alto = _alto_importante(k, n)
     l.rect(M, y - alto, ANCHO, alto, GRIS)
-    l.texto(M + 14, y - 22, "Lo más importante", 11.5, SEMI, NAVY)
+    l.texto(M + 14, y - 22, "LO MÁS IMPORTANTE", 11.5, SEMI, NAVY)
     yy = y - 42
     for i, (tipo, texto) in enumerate(_contenido_importante(k, n)):
         if tipo == "frase":
             numero = k.revisar.index(texto) + 1 if texto in k.revisar else i + 1
-            l.circulo(M + 22, yy + 3.2, 7.5, NAVY)
+            l.circulo(M + 22, yy + 3.2, 7.5, ROJO)
             l.texto(M + 22, yy + 0.1, str(numero), 9, SEMI, white, "center")
             yy = l.parrafo(M + 40, yy, texto, ANCHO - 54, 9.5, NORMAL, NAVY, leading=12.2)
         elif tipo == "destacado":
@@ -675,7 +690,7 @@ def _pagina_resumen(l: _Lienzo, k: Contenido, d: Disposicion) -> None:
 # ------------------------------------------------------------------ página 2 · Ventas
 
 
-COLUMNAS_VENTAS = [Columna("Producto", None), Columna("Cantidad", 78, "right", 1), Columna("Vendió", 96, "right", 1)]
+COLUMNAS_VENTAS = [Columna("PRODUCTO", None), Columna("CANTIDAD", 78, "right", 1), Columna("VENDIÓ", 96, "right", 1)]
 
 
 def _categorias(l: _Lienzo, k: Contenido, x: float, y: float, ancho: float) -> float:
@@ -685,7 +700,7 @@ def _categorias(l: _Lienzo, k: Contenido, x: float, y: float, ancho: float) -> f
     monto al final.
     """
     l.rect(x, y - 28, ancho, 28, MENTA)
-    l.texto(x + ancho / 2, y - 18, "Ventas por categoría", 10.5, NORMAL, NAVY, "center")
+    l.texto(x + ancho / 2, y - 18, "VENTAS POR CATEGORÍA", 10.5, NORMAL, NAVY, "center")
     porciones = k.categorias
     if not porciones or porciones[0].valor <= 0:
         alto = 28 + 50
@@ -716,13 +731,13 @@ def _categorias(l: _Lienzo, k: Contenido, x: float, y: float, ancho: float) -> f
 
 def _pagina_ventas(l: _Lienzo, k: Contenido, _d: Disposicion) -> None:
     y = _encabezado(l, k, 2) - 46
-    y = _titulo_seccion(l, y, "Ventas")
-    y = _subtitulo(l, y, "Lo que más se vendió") - 8
+    y = _titulo_seccion(l, y, "VENTAS")
+    y = _subtitulo(l, y, "LO QUE MÁS SE VENDIÓ") - 8
     y = _tabla(l, M, y, ANCHO, COLUMNAS_VENTAS, k.mas_vendido[:MAX_MAS_VENDIDO], k.mas_vendido_vacio) - 26
     ancho_cajon = 212
     ancho_tabla = ANCHO - ancho_cajon - 20
-    yy = _subtitulo(l, y, "Lo que menos se vendió") - 8
-    columnas = [Columna("Producto", None), Columna("Cantidad", 70, "right", 1), Columna("Vendió", 78, "right", 1)]
+    yy = _subtitulo(l, y, "LO QUE MENOS SE VENDIÓ") - 8
+    columnas = [Columna("PRODUCTO", None), Columna("CANTIDAD", 78, "right", 1), Columna("VENDIÓ", 78, "right", 1)]
     _tabla(l, M, yy, ancho_tabla, columnas, k.menos_vendido[:MAX_MENOS_VENDIDO], k.menos_vendido_vacio)
     _categorias(l, k, W - M - ancho_cajon, y + 12, ancho_cajon)
     _pie(l, k)
@@ -731,18 +746,18 @@ def _pagina_ventas(l: _Lienzo, k: Contenido, _d: Disposicion) -> None:
 # ------------------------------------------------------------------ página 3 · Inventario y pérdidas
 
 
-COLUMNAS_SE_ACABA = [Columna("Producto", None), Columna("Quedan", 78, "right", 1),
-                     Columna("Último conteo", 170, "left", 1)]
-COLUMNAS_PERDIDAS = [Columna("Producto", 150), Columna("Motivo", None, max_lineas=3),
-                     Columna("Cantidad", 70, "right", 1), Columna("Costo", 82, "right", 1, rojo=True)]
+COLUMNAS_SE_ACABA = [Columna("PRODUCTO", None), Columna("QUEDAN", 78, "right", 1),
+                     Columna("ÚLTIMO CONTEO", 170, "left", 1)]
+COLUMNAS_PERDIDAS = [Columna("PRODUCTO", 150), Columna("MOTIVO", None, max_lineas=3),
+                     Columna("CANTIDAD", 78, "right", 1), Columna("COSTO", 82, "right", 1, rojo=True)]
 
 
 def _pagina_inventario(l: _Lienzo, k: Contenido, d: Disposicion) -> None:
     y = _encabezado(l, k, 3) - 46
-    y = _titulo_seccion(l, y, "Inventario y pérdidas")
-    y = _subtitulo(l, y, "Se está acabando", k.se_acaba_nota) - 8
+    y = _titulo_seccion(l, y, "INVENTARIO Y PÉRDIDAS")
+    y = _subtitulo(l, y, "SE ESTÁ ACABANDO", k.se_acaba_nota) - 8
     y = _tabla(l, M, y, ANCHO, COLUMNAS_SE_ACABA, k.se_acaba[:MAX_SE_ACABA], k.se_acaba_vacio) - 26
-    y = _subtitulo(l, y, k.perdidas_titulo) - 8
+    y = _subtitulo(l, y, k.perdidas_titulo, color=ROJO if k.perdida_rojo else NAVY) - 8
     y = _tabla(l, M, y, ANCHO, COLUMNAS_PERDIDAS, k.perdidas[:d.perdidas], k.perdidas_vacio) - 16
     mas = resto(len(k.perdidas), d.perdidas)
     if mas:
@@ -757,12 +772,12 @@ def _pagina_inventario(l: _Lienzo, k: Contenido, d: Disposicion) -> None:
 
 def _pagina_revisar(l: _Lienzo, k: Contenido, d: Disposicion) -> None:
     y = _encabezado(l, k, 4) - 46
-    y = _titulo_seccion(l, y, f"Para revisar ({len(k.revisar)})")
+    y = _titulo_seccion(l, y, f"PARA REVISAR ({len(k.revisar)})", ROJO if k.revisar else NAVY)
     if not k.revisar:
         l.rect(M, y - 40, ANCHO, 40, GRIS)
         l.texto(M + 14, y - 24, k.importante()[0], 10.5, SEMI, NAVY)
     for i, frase in enumerate(k.revisar[:d.revisar], 1):
-        l.circulo(M + 9, y + 3.2, 8.5, NAVY)
+        l.circulo(M + 9, y + 3.2, 8.5, ROJO)
         l.texto(M + 9, y + 0.1, str(i), 9, SEMI, white, "center")
         y = l.parrafo(M + 28, y, frase, ANCHO - 28, 9.5, NORMAL, NAVY, leading=11.8) - 5
     mas = resto(len(k.revisar), d.revisar)

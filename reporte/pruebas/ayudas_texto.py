@@ -74,6 +74,13 @@ def afirmar_sin_prohibidas(texto: str, que: str) -> None:
         _fallar(f"{que}: tiene palabras prohibidas: {', '.join(encontradas)}.", texto)
 
 
+def afirmar_sin_comillas_angulares(texto: str, que: str) -> None:
+    """Ningún texto de un PDF lleva « ni » (005 spec, «Estilo de los PDF», 2/12/2026)."""
+    __tracebackhide__ = True
+    if "«" in texto or "»" in texto:
+        _fallar(f"{que}: tiene comillas angulares.", texto)
+
+
 # ------------------------------------------------------------------ leer el PDF
 
 
@@ -184,12 +191,12 @@ def _cifra(texto: str) -> Decimal:
 
 
 def cuenta_del_pdf(documento: bytes) -> dict[str, Decimal]:
-    """Las 4 cifras de la franja «Así se calculó la ganancia», leídas del texto (CA-5).
+    """Las 4 cifras de la franja ASÍ SE CALCULÓ LA GANANCIA, leídas del texto (CA-5).
 
     La franja se lee en una línea: «Q575 − Q309 − Q120 = Q146».
     """
     lineas = lineas_pdf(documento, 1)
-    inicio = lineas.index("Así se calculó la ganancia")
+    inicio = lineas.index("ASÍ SE CALCULÓ LA GANANCIA")
     patron = re.compile(rf"{_CIFRA} {textos.MENOS} {_CIFRA} {textos.MENOS} {_CIFRA} = {_CIFRA}")
     coincide = next((patron.fullmatch(l) for l in lineas[inicio:] if patron.fullmatch(l)), None)
     afirmar(coincide is not None, "la franja de la cuenta se lee en una línea: vendió − costó − perdido = ganancia")

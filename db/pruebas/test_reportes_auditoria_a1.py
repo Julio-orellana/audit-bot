@@ -61,7 +61,7 @@ def test_una_tabla_temporal_con_nombre_de_tipo_del_sistema_no_cambia_nada(entorn
         for tipo in ("text", "date", "jsonb", "numeric", "int4", "int8", "bool", "timestamptz"):
             con.execute(psycopg.sql.SQL("CREATE TEMP TABLE {} (x integer)").format(psycopg.sql.Identifier(tipo)))
         con.execute("SET search_path = pg_temp, reportes, public")
-        assert con.execute("SELECT version, zona FROM reportes.info()").fetchone() == ("1.2.0", "America/Guatemala")
+        assert con.execute("SELECT version, zona FROM reportes.info()").fetchone() == ("1.3.0", "America/Guatemala")
         assert con.execute("SELECT reportes.normalizar('Ron Zacapà')").fetchone()[0] == "ron zacapa"
         assert str(con.execute(
             "SELECT vendio FROM reportes.resumen_diario('2026-11-18', '2026-11-18')").fetchone()[0]) == "575.00"
@@ -595,7 +595,7 @@ def test_parte_a_quita_las_tablas_temporales_al_lector_y_no_al_dueno(admin):
     # Las funciones no necesitan TEMP, y el archivo del lector deja de avisarlo.
     with admin.transaction():
         admin.execute("SET LOCAL ROLE reportes_lector")
-        assert admin.execute("SELECT version FROM reportes.info()").fetchone()["version"] == "1.2.0"
+        assert admin.execute("SELECT version FROM reportes.info()").fetchone()["version"] == "1.3.0"
     avisos = _instalar_lector_como_dueno(admin)
     assert not any("tablas temporales" in a for a in avisos)
     admin.execute("RESET ROLE")

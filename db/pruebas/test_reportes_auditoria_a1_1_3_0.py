@@ -19,6 +19,7 @@ deshace al terminar.
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import date, timedelta
 from decimal import Decimal
@@ -30,6 +31,7 @@ import reportes_ayudas as ay
 from reporte import consultas
 from reporte.datos import ejecutar
 from reportes_base import REPORTES
+from reportes_migraciones import a_la_1_2_0, migrar_a_1_3_0
 
 D = date(2026, 10, 1)
 E = date(2026, 10, 2)
@@ -835,3 +837,146 @@ def test_el_texto_del_error_es_el_mismo_en_la_funcion_y_en_la_consulta():
     en_consulta = patron.findall(consultas.cargar("resumen_por_dia").texto)
     assert len(en_funcion) == 1 and en_funcion == en_consulta
     assert en_funcion[0].startswith(MENSAJE_RANGO) and ":" not in en_funcion[0] and "%" not in en_funcion[0]
+
+
+# ---------------------------------------------------------------- con la 1.2.0, cada hallazgo seguía ahí
+#
+# Las pruebas de arriba fallan con la 1.2.0. Aquí queda escrito cómo: se vuelve a ella con la
+# reversión, dentro de la transacción de la prueba, y se ve lo que encontró el informe. A10 y la
+# parte de A18 de `resumen_por_dia.sql` son solo de las consultas (no dependen de la versión de
+# las funciones): se comprobaron corriendo este archivo contra el código de la 1.2.0.
+
+
+@pytest.mark.parametrize("origen", ["venta", "merma", "correccion"])
+def test_con_la_1_2_0_un_importe_grande_tumbaba_el_rango(dueno, origen):
+    """A11."""
+    a_la_1_2_0(dueno)
+    unidades, precio = 2_000_000, "500000.00"
+    if origen == "correccion":
+        cid = ay.correccion(dueno, "MovimientoSalida", 9, "eliminacion",
+                            {"tipo": "venta", "cantidad": unidades, "precio_venta_unitario": precio}, None, "Prueba", GT)
+        leer = lambda: revision(dueno, f"correccion:{cid}")  # noqa: E731
+    else:
+        ay.salida(dueno, 1, D, origen, unidades, precio=precio, costo=precio)
+        leer = lambda: dueno.execute("SELECT * FROM reportes.resumen_diario(%s, %s)", (D, D)).fetchall()  # noqa: E731
+    with pytest.raises(psycopg.errors.NumericValueOutOfRange):
+        with dueno.transaction():
+            leer()
+    migrar_a_1_3_0(dueno)
+    assert leer()
+
+
+def test_con_la_1_2_0_seis_niveles_y_un_ciclo_se_valoraban_mal(dueno):
+    """A14: a seis niveles, Q0.00 aunque la raíz tuviera lotes; en un ciclo, con las compras del
+    propio producto, como si fuera una raíz."""
+    lejano = _faltante(dueno, _cadena(dueno, 6))
+    a, _ = _ciclo(dueno)
+    en_ciclo = _faltante(dueno, a)
+    a_la_1_2_0(dueno)
+    assert revision(dueno, lejano)["monto"] == Decimal("0.00")
+    assert revision(dueno, en_ciclo)["monto"] == Decimal("4.00")
+    migrar_a_1_3_0(dueno)
+    assert revision(dueno, lejano)["monto"] == Decimal("4.00")
+    assert revision(dueno, en_ciclo)["monto"] is None
+
+
+def test_con_la_1_2_0_los_limites_de_llegada_no_existian(dueno):
+    """A15: sin esos parámetros, la única forma de acotar por llegada era filtrar afuera."""
+    a_la_1_2_0(dueno)
+    for funcion in ("ventas", "perdidas"):
+        with pytest.raises(psycopg.errors.UndefinedFunction):
+            with dueno.transaction():
+                dueno.execute(f"SELECT * FROM reportes.{funcion}('-infinity', 'infinity', now(), now())")
+
+
+@pytest.mark.parametrize("caso", sorted(RANGOS_INVALIDOS))
+def test_con_la_1_2_0_para_revisar_aceptaba_cualquier_rango(dueno, caso):
+    """A18: ningún límite se rechazaba. Con un nulo devolvía lo abierto; con el historial, todo."""
+    desde, hasta = RANGOS_INVALIDOS[caso]
+    a_la_1_2_0(dueno)
+    filas = dueno.execute("SELECT * FROM reportes.para_revisar(%s, %s, true)", (desde, hasta)).fetchall()
+    assert len(filas) >= 1  # como poco, el faltante sin revisar de los casos de referencia
+    migrar_a_1_3_0(dueno)
+    error = _error_de_rango(dueno, lambda: dueno.execute(
+        "SELECT * FROM reportes.para_revisar(%s, %s, true)", (desde, hasta)))
+    _es_el_error_propio(error, desde, hasta)
+
+
+# ---------------------------------------------------------------- A15 · la medición (a pedido)
+
+
+@pytest.mark.skipif(os.environ.get("MEDIR_A15") != "1",
+                    reason="Medición de A15 sobre 200 000 movimientos: se corre a mano con MEDIR_A15=1 y -s.")
+def test_medicion_de_las_ventanas_cortas_sobre_un_historico_grande(dueno):
+    """EXPLAIN (ANALYZE, BUFFERS) de las dos consultas, antes (1.2.0, leyendo la función entera) y
+    después (1.3.0), sobre un histórico sintético de 200 000 movimientos en dos años. Imprime la
+    tabla; lo único que exige es que las filas sean las mismas y que la función arme muchas menos."""
+    import json
+
+    dueno.execute("SET LOCAL statement_timeout = 0")
+    # Tres usuarios para el nombre de quien registró. Dos años de movimientos: 80 % ventas, 12 % mermas
+    # y 8 % ajustes (faltantes confirmados). Casi todo llega el mismo día; 3 de cada 50 (una venta, una
+    # merma y un ajuste), de uno a seis días tarde.
+    dueno.execute("""
+        INSERT INTO public.inventario_movimientosalida
+               (id, fecha, tipo, cantidad, precio_venta_unitario, costo_unitario_snapshot, motivo,
+                creado_en, registrado_por_id, producto_id, uuid, ocurrido_en, reloj_sospechoso)
+        SELECT 1000000 + n,
+               (DATE '2025-01-01' + (n / 274))::date,
+               CASE WHEN n % 25 < 20 THEN 'venta' WHEN n % 25 < 23 THEN 'merma' ELSE 'ajuste' END,
+               1 + n % 6,
+               20.00 + (n % 40),
+               8.00 + (n % 15),
+               CASE WHEN n % 25 BETWEEN 20 AND 22 THEN 'A15' END,
+               (DATE '2025-01-01' + (n / 274))::timestamp AT TIME ZONE 'America/Guatemala'
+                 + make_interval(hours => 12 + n % 11, mins => n % 60)
+                 + CASE WHEN n % 50 IN (7, 21, 23) THEN make_interval(days => 1 + n % 6) ELSE interval '0' END,
+               1 + n % 3,
+               1 + n % 3,
+               gen_random_uuid(),
+               (DATE '2025-01-01' + (n / 274))::timestamp AT TIME ZONE 'America/Guatemala'
+                 + make_interval(hours => 12 + n % 11, mins => n % 60),
+               false
+          FROM generate_series(0, 199999) AS g(n)
+    """)
+    dueno.execute("ANALYZE public.inventario_movimientosalida")
+    total = dueno.execute("SELECT count(*) AS n FROM public.inventario_movimientosalida").fetchone()["n"]
+    assert total >= 200_000
+
+    tardios = dict(antes_de=date(2026, 12, 1), desde_registro="2026-12-01 06:45-06",
+                   hasta_registro="2026-12-02 06:45-06")
+    confirmadas = dict(desde_evento=date(2026, 12, 1), hasta_evento=date(2026, 12, 1))
+    casos = [("registros_tardios", TARDIOS_ANTES, tardios, ("ventas", "perdidas")),
+             ("confirmadas_despues", CONFIRMADAS_ANTES, confirmadas, ("perdidas",))]
+
+    def medir(consulta: str, valores: dict, funciones) -> dict:
+        mejor = None
+        for _ in range(5):  # la mejor de cinco, con los datos ya en memoria
+            raiz = dueno.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + consulta, valores).fetchone()["QUERY PLAN"][0]
+            plan = raiz["Plan"]
+            lecturas = [n for n in _nodos(plan) if n.get("Function Name") in funciones]
+            m = {
+                "ms": raiz["Execution Time"],
+                "filas_que_arma_la_funcion": sum(_entrego(n) for n in lecturas),
+                "filas_descartadas_despues": sum(n.get("Rows Removed by Filter", 0) for n in lecturas),
+                "buffers": plan.get("Shared Hit Blocks", 0) + plan.get("Shared Read Blocks", 0),
+                "temporales": plan.get("Temp Written Blocks", 0),
+            }
+            mejor = m if mejor is None or m["ms"] < mejor["ms"] else mejor
+        return mejor
+
+    from reporte import consultas as cs
+
+    a_la_1_2_0(dueno)
+    antes = {n: (medir(sql, v, f), dueno.execute(sql, v).fetchall()) for n, sql, v, f in casos}
+    migrar_a_1_3_0(dueno)
+    ahora = {n: (medir(cs.cargar(n).sql, v, f), ejecutar(dueno, n, **v)) for n, _, v, f in casos}
+
+    print(f"\nA15 · {total} movimientos en public.inventario_movimientosalida")
+    for nombre, _, _, _ in casos:
+        (m_antes, filas_antes), (m_ahora, filas_ahora) = antes[nombre], ahora[nombre]
+        assert filas_ahora == filas_antes and filas_ahora, nombre
+        assert m_ahora["filas_que_arma_la_funcion"] * 20 < m_antes["filas_que_arma_la_funcion"], nombre
+        print(f"  {nombre}: {len(filas_ahora)} filas de resultado, las mismas antes y después")
+        print("    antes   (1.2.0): " + json.dumps(m_antes, ensure_ascii=False))
+        print("    después (1.3.0): " + json.dumps(m_ahora, ensure_ascii=False))

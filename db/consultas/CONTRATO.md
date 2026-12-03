@@ -2,7 +2,7 @@
 
 | Campo | Valor |
 | --- | --- |
-| Versión del contrato | **1.2.0** (la que devuelve `reportes.info()`). Historial en §7. |
+| Versión del contrato | **1.3.0** (la que devuelve `reportes.info()`). Historial en §7. |
 | Estado | Propuesto el 25/11/2026 para congelar. Después se cambia solo con un PR propio (`roadmap.md`). |
 | Fuentes | 001 `plan.md` §3 y §4 · 003 `spec.md` §4 · `banco-preguntas.md` §10 |
 | Lo cumplen | `db/reportes.sql` (funciones), `db/consultas/*.sql` (día 2), `reporte/` y `bot/src/herramientas/` |
@@ -110,7 +110,7 @@ Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_cata
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
-| `version` | `text` | Semver del contrato: `1.2.0` |
+| `version` | `text` | Semver del contrato: `1.3.0` |
 | `zona` | `text` | `America/Guatemala` |
 | `hora_corte_jornada` | `integer` | `0` (D1 = A) |
 
@@ -972,8 +972,11 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 - `reportes.info().version` es la versión de este contrato. El PDF y el bot comprueban que la versión **mayor** sea `1` antes de leer y se detienen si no lo es.
 - Quitar o renombrar una función, un parámetro o una columna, o cambiar su tipo o su significado: versión **mayor**.
 - Agregar una columna al final, una función o una consulta: versión **menor**.
+- Agregar a una función un parámetro **opcional al final**, con un valor por defecto con el que devuelve lo mismo que antes: versión **menor** (1.3.0: `llegada_desde` y `llegada_hasta` en `ventas()` y `perdidas()`). Las llamadas que ya existían no cambian ni una letra. Para Postgres es otra función, así que la migración borra la anterior y crea la nueva en la misma transacción, y le repone dueño, ruta, permisos y el `EXECUTE` del lector.
+- Rechazar con un error una entrada que el contrato nunca admitió (un rango de calendario nulo, infinito, al revés o de más de 366 días, §1.5), o devolver nulo donde antes la consulta entera fallaba (§3.4): versión **menor**. Lo que se pedía dentro del contrato devuelve lo mismo.
 - Las consultas piden las columnas por nombre (nunca `SELECT *` de una función), para que una columna nueva no rompa a nadie.
-- **Orden al subir de versión menor.** El código anterior funciona con la base nueva, pero una consulta que usa una columna nueva no funciona con la base anterior (`existencias.sql` 1.1.0 lee `con_compras`). Por eso primero se migra la base (`db/migraciones/<versión>.sql`) y después se publica el código; al revertir, al revés. Las piezas solo comprueban la versión mayor.
+- **Orden al subir de versión menor.** El código anterior funciona con la base nueva, pero una consulta que usa una columna nueva no funciona con la base anterior (`existencias.sql` 1.1.0 lee `con_compras`; `registros_tardios.sql` y `confirmadas_despues.sql` 1.3.0 llaman a `ventas()` y `perdidas()` con cuatro argumentos). Por eso primero se migra la base (`db/migraciones/<versión>.sql`) y después se publica el código; al revertir, al revés. Las piezas solo comprueban la versión mayor.
+- **Qué versión necesita cada pieza desde la 1.3.0.** `reporte/` (el PDF diario) necesita **1.3.0**: usa las dos consultas de arriba. El bot sigue necesitando **1.2.0**: ninguna de sus consultas pide algo que la 1.2.0 no tenga.
 
 ## 6. Cambios respecto a las specs (para que Julio los apruebe al congelar)
 
@@ -995,6 +998,7 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 | 14 | `ventas` acepta en `producto_ids` cualquier id de `buscar_productos` y lo pasa a su producto base; motivo `presentacion_cambiada_por_su_base` en `ajustes` (§4.4, §4.5; 29/11/2026). Cambia la descripción de `producto_ids` en `ventas` (§4.3) | En el banco, el modelo barato confundía `producto_base_id` (ventas) con `producto_id` (existencias). Quitar la distinción en el servidor sale más barato que subir de modelo. No cambia ninguna función ni ninguna consulta |
 | 15 | Consulta nueva `ventas_por_dia.sql` (§3.16; 2/12/2026) | 005: las ventas por día del PDF a pedido de un producto o una categoría. Es solo un archivo de consulta sobre `reportes.ventas()`: no cambia ninguna función ni la versión de `reportes` |
 | 16 | Función nueva `reportes.compras(desde)` y consulta nueva `compras_desde.sql` (§2.9 y §3.17; 3/12/2026). Contrato 1.2.0 | 006: el aviso de inventario bajo toma como referencia lo que había justo después de cada carga, y esa cuenta tiene que salir de la misma regla que `existencias()`. Versión menor (§5): se agrega una función; las nueve que había no cambian (en `info()`, solo el número de versión) |
+| 17 | Contrato 1.3.0 (3/12/2026): cinco hallazgos de la auditoría A1 que habían quedado para después. **A11:** el dinero es `numeric` sin precisión fija, con `round(…, 2)` (§1.2). **A10:** un porcentaje que no cabe en `integer` sale nulo, «no comparable» (§1.2 y §3.4). **A14:** la cadena de derivados sube hasta 32 niveles y detecta ciclos; sin producto base resuelto, el `monto` de la discrepancia sale nulo (§2.7). **A15:** `ventas()` y `perdidas()` reciben `llegada_desde` y `llegada_hasta`, opcionales, y `registros_tardios.sql` y `confirmadas_despues.sql` los usan (§2.3, §2.4, §3.10 y §3.15). **A18:** `resumen_por_dia.sql` y `para_revisar()` validan los límites del calendario y fallan con SQLSTATE 22023 (§1.5) | Decisiones de Julio del 3/12/2026 sobre cada hallazgo. Lo que reciben el PDF y el bot no cambia: mismas columnas, mismos nombres, mismos tipos (el dinero sigue siendo `numeric` con dos decimales) y mismos valores para todo lo que ya funcionaba. Versión menor (§5): nada se quita ni se renombra, y los parámetros nuevos son opcionales |
 
 ## 7. Historial de versiones
 
@@ -1003,3 +1007,4 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 | 1.0.0 | 25/11/2026 | Primera versión, en producción desde ese día. |
 | 1.1.0 | 29/11/2026 | Correcciones de la auditoría A1 (`spec/features/001-vistas-reportes/auditoria-a1.md`). **Columna nueva:** `existencias().con_compras`, al final (A05). **Endurecimiento sin cambio de firmas:** ruta `pg_catalog, pg_temp` en las nueve funciones (A01); en `para_revisar`, la cantidad de los conteos corregidos (A06), la clase de valor de cada clave del detalle (A07) y las cantidades de diez dígitos (A12); `corte_datos().ultimo_en_servidor` cuenta `resuelta_en` (A08); `alcanza_para` con cociente entero exacto (A13). `existencias.sql` toma `con_inventario` de `con_compras`. Se aplica con `db/migraciones/1.1.0.sql`. Versión menor (§5): ninguna función, parámetro ni columna se quita, se renombra ni cambia de tipo. |
 | 1.2.0 | 3/12/2026 | Lo que necesita el aviso de inventario bajo (006). **Función nueva:** `compras(desde timestamptz)`, con `existencias_despues` (§2.9), y su consulta `compras_desde.sql` (§3.17). `info()` dice `1.2.0`. Las otras ocho funciones no cambian ni una letra (mismo md5 del cuerpo que en la 1.1.0). El lector gana `EXECUTE` en `compras`. Se aplica con `db/migraciones/1.2.0.sql`. Versión menor (§5): nada se quita, se renombra ni cambia de tipo. |
+| 1.3.0 | 3/12/2026 | Cinco hallazgos de la auditoría A1 que habían quedado para después. **Sin tope en el dinero (A11):** `numeric` sin precisión fija y `round(…, 2)` en `ventas`, `perdidas`, `resumen_diario`, `para_revisar` y diez consultas. **Porcentajes extremos (A10):** en `resumen_comparado.sql`, nulo si no cabe en `integer`. **Derivados (A14):** en `para_revisar`, hasta 32 niveles y con detección de ciclos; sin producto base resuelto, `monto` y `detalle.costo_unitario` nulos. **Ventanas cortas (A15):** `ventas()` y `perdidas()` ganan dos parámetros opcionales, `llegada_desde` y `llegada_hasta`; `registros_tardios.sql` y `confirmadas_despues.sql` los usan y ya no arman toda la historia. **Calendario (A18):** `resumen_por_dia.sql` y `para_revisar()` rechazan con SQLSTATE 22023 un rango nulo, infinito, al revés o de más de 366 días (§1.5). `info()` dice `1.3.0`. Cambian cinco cuerpos (`info`, `ventas`, `perdidas`, `resumen_diario`, `para_revisar`) y cinco no (mismo md5 que en la 1.2.0). `ventas` y `perdidas` se borran y se vuelven a crear con su dueño, su ruta, sin `EXECUTE` para PUBLIC y con el del lector. Se aplica con `db/migraciones/1.3.0.sql`. Versión menor (§5). |

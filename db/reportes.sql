@@ -1,5 +1,5 @@
 -- =====================================================================
--- audit-bot · db/reportes.sql · versión 1.2.0
+-- audit-bot · db/reportes.sql · versión 1.3.0
 --
 -- Crea el esquema `reportes`: las funciones de SOLO LECTURA que definen
 -- en un solo lugar todos los números del PDF diario y del bot.
@@ -66,10 +66,10 @@
 --   * Después se ejecuta db/rol-solo-lectura.sql.
 --   * Se puede ejecutar las veces que haga falta: el resultado es el mismo.
 --   * Sobre una base que ya tiene una versión anterior, en producción se
---     usa su migración: db/migraciones/1.1.0.sql sobre la 1.0.0 y
---     db/migraciones/1.2.0.sql sobre la 1.1.0 (mismas funciones, con
---     comprobación de la versión de partida y sin tocar roles ni permisos
---     de tablas).
+--     usa su migración: db/migraciones/1.1.0.sql sobre la 1.0.0,
+--     db/migraciones/1.2.0.sql sobre la 1.1.0 y db/migraciones/1.3.0.sql
+--     sobre la 1.2.0 (mismas funciones, con comprobación de la versión
+--     de partida y sin tocar roles ni permisos de tablas).
 --   * Todo va en una transacción. Si algo falla, no queda nada a medias.
 --
 -- REVERSIÓN: al final del archivo.
@@ -184,7 +184,7 @@ TO reportes_definidor;
 GRANT SELECT (id, username, first_name, last_name) ON public.auth_user TO reportes_definidor;
 
 -- ---------------------------------------------------------------------
--- 4. Las funciones (contrato 1.2.0)
+-- 4. Las funciones (contrato 1.3.0)
 -- ---------------------------------------------------------------------
 
 -- 4.1 info: versión del contrato, zona horaria y hora de corte de jornada.
@@ -200,7 +200,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 ROWS 1
 AS $cuerpo$
-  SELECT '1.2.0'::text,
+  SELECT '1.3.0'::text,
          'America/Guatemala'::text,
          0::integer   -- D1 = A: el día es la columna `fecha`
 $cuerpo$;
@@ -1440,8 +1440,8 @@ BEGIN
     RAISE EXCEPTION 'reportes.normalizar() no da lo esperado: este archivo se leyó con una codificación que no es UTF-8.';
   END IF;
 
-  IF (SELECT i.version FROM reportes.info() i) IS DISTINCT FROM '1.2.0' THEN
-    RAISE EXCEPTION 'reportes.info() no devuelve la versión 1.2.0.';
+  IF (SELECT i.version FROM reportes.info() i) IS DISTINCT FROM '1.3.0' THEN
+    RAISE EXCEPTION 'reportes.info() no devuelve la versión 1.3.0.';
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
@@ -1463,6 +1463,21 @@ BEGIN
   PERFORM 1 FROM reportes.corte_datos();
   -- Con todos los lotes: recorre la historia completa de cada producto.
   PERFORM 1 FROM reportes.compras('-infinity');
+  -- La vía del historial: todos los días con movimientos, y ventas y
+  -- pérdidas con sus cuatro parámetros (A15). Con la historia entera
+  -- también se comprueba que ningún importe desborda (A11).
+  PERFORM 1 FROM reportes.resumen_diario('-infinity', 'infinity');
+  PERFORM 1 FROM reportes.ventas('-infinity', 'infinity', '-infinity', 'infinity');
+  PERFORM 1 FROM reportes.perdidas('-infinity', 'infinity', '-infinity', 'infinity');
+
+  -- Los límites del calendario (A18): en este servidor, un rango que no
+  -- cumple se rechaza con SQLSTATE 22023 y no con otro error.
+  BEGIN
+    PERFORM 1 FROM reportes.para_revisar('-infinity', 'infinity', true);
+    RAISE EXCEPTION 'reportes.para_revisar() aceptó un rango sin límites.';
+  EXCEPTION
+    WHEN invalid_parameter_value THEN NULL;
+  END;
 
   RAISE NOTICE 'reportes % aplicado: % funciones a nombre de reportes_definidor.',
     (SELECT i.version FROM reportes.info() i), pg_catalog.cardinality(encontradas);

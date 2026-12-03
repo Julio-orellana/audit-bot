@@ -1,11 +1,11 @@
 """Ayudas comunes de las pruebas de `db/migraciones/`.
 
-La base de pruebas se instala de cero con `db/reportes.sql` (hoy, la 1.2.0).
+La base de pruebas se instala de cero con `db/reportes.sql` (hoy, la 1.3.0).
 Para probar una migración hay que estar en la versión anterior, y a ella se
 llega con las propias reversiones, que terminan comparando el md5 de cada
 cuerpo con el de la versión publicada:
 
-    1.2.0 ──reversión 1.2.0──▶ 1.1.0 ──reversión 1.1.0──▶ 1.0.0
+    1.3.0 ──reversión 1.3.0──▶ 1.2.0 ──reversión 1.2.0──▶ 1.1.0 ──reversión 1.1.0──▶ 1.0.0
 
 Todo se ensaya dentro de la transacción de la prueba, que se deshace.
 """
@@ -15,7 +15,8 @@ from __future__ import annotations
 import re
 
 from reportes_base import (
-    HUELLA, MIGRACION, MIGRACION_1_2_0, PERMISOS, REVERSION_1_2_0, REVERSION_MIGRACION, lineas, transacciones,
+    HUELLA, MIGRACION, MIGRACION_1_2_0, MIGRACION_1_3_0, PERMISOS, REVERSION_1_2_0, REVERSION_1_3_0,
+    REVERSION_MIGRACION, lineas, transacciones,
 )
 
 RAYA = "-- " + "-" * 69 + "\n"
@@ -42,10 +43,20 @@ HUELLAS_1_1_0 = HUELLAS_1_0_0 | {
     "para_revisar": "48d18544ba2aedf1b9930958457c1ddb",
 }
 
-# La 1.2.0: cambia `info` (solo el número de versión) y se agrega `compras`.
+# La 1.2.0 (db/reportes.sql del commit c97ef93), en producción desde el 3/12/2026: cambia `info`
+# (solo el número de versión) y se agrega `compras`.
 HUELLAS_1_2_0 = HUELLAS_1_1_0 | {
     "compras": "1b8289458ac993de40e7f899e40b4c33",
     "info": "ae0e5199c7ca5b65253169a96e3c7991",
+}
+
+# La 1.3.0 (auditoría A1: A11, A14, A15 y A18): cambian cinco cuerpos y los otros cinco no.
+HUELLAS_1_3_0 = HUELLAS_1_2_0 | {
+    "info": "f5f9870595f39b667c4be94c52a45091",
+    "para_revisar": "766a15d6fd1df62f7dfbfe0a46cbf5cd",
+    "perdidas": "672fd206c9797288ed23dd88f0587aa5",
+    "resumen_diario": "e9c9e00c614abeedd14cddc5beffc7e7",
+    "ventas": "b71f88a4541c95e53fd1f69a415a44f2",
 }
 
 
@@ -106,12 +117,23 @@ def _aplicar(con, ruta) -> None:
     con.execute(cuerpo)
 
 
+def revertir_la_1_3_0(con) -> None:
+    _aplicar(con, REVERSION_1_3_0)
+
+
+def a_la_1_2_0(con) -> None:
+    """De la 1.3.0 instalada de cero a la 1.2.0 publicada. Si la base ya no está en la 1.3.0, no hace nada."""
+    if version(con) == "1.3.0":
+        revertir_la_1_3_0(con)
+
+
 def revertir_la_1_2_0(con) -> None:
     _aplicar(con, REVERSION_1_2_0)
 
 
 def a_la_1_1_0(con) -> None:
-    """De la 1.2.0 instalada de cero a la 1.1.0 publicada. Si la base ya no está en la 1.2.0, no hace nada."""
+    """A la 1.1.0 publicada, pasando por la 1.2.0. Si la base ya está en la 1.1.0 o antes, no hace nada."""
+    a_la_1_2_0(con)
     if version(con) == "1.2.0":
         revertir_la_1_2_0(con)
 
@@ -128,6 +150,10 @@ def migrar_a_1_1_0(con) -> None:
 
 def migrar_a_1_2_0(con) -> None:
     _aplicar(con, MIGRACION_1_2_0)
+
+
+def migrar_a_1_3_0(con) -> None:
+    _aplicar(con, MIGRACION_1_3_0)
 
 
 def entre(texto: str, titulo: str) -> str:

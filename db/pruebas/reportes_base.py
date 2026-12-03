@@ -24,6 +24,8 @@ MIGRACION = DB / "migraciones" / "1.1.0.sql"
 REVERSION_MIGRACION = DB / "migraciones" / "1.1.0-reversion.sql"
 MIGRACION_1_2_0 = DB / "migraciones" / "1.2.0.sql"
 REVERSION_1_2_0 = DB / "migraciones" / "1.2.0-reversion.sql"
+MIGRACION_1_3_0 = DB / "migraciones" / "1.3.0.sql"
+REVERSION_1_3_0 = DB / "migraciones" / "1.3.0-reversion.sql"
 ENDURECER = DB / "endurecer-public.sql"
 
 BASE = "reportes_pruebas"
@@ -35,7 +37,7 @@ DEFINIDOR = "reportes_definidor"
 DIA_D = "2026-11-18"
 
 # La versión del contrato que instala db/reportes.sql.
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 # Los dos parámetros opcionales que `ventas` y `perdidas` ganaron en la 1.3.0 (A15).
 LLEGADA = "llegada_desde timestamp with time zone, llegada_hasta timestamp with time zone"

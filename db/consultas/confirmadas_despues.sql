@@ -31,7 +31,7 @@ SELECT x.movimiento_id,
        x.registrado_por,
        x.cantidad,
        x.costo,
-       (sum(x.costo) OVER ())::numeric(14,2) AS total_costo
+       round(sum(x.costo) OVER (), 2) AS total_costo
   FROM x
  WHERE x.dia_confirmado >= :desde_evento::date
    AND x.dia_confirmado <= :hasta_evento::date

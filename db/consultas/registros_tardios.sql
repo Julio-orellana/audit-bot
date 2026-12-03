@@ -35,7 +35,7 @@ SELECT a.tipo,
        a.registrado_por,
        count(*)::bigint              AS registros,
        sum(a.cantidad)::bigint       AS cantidad,
-       sum(a.monto)::numeric(14,2)   AS monto,
+       round(sum(a.monto), 2)        AS monto,
        min(a.creado_en)              AS primero,
        max(a.creado_en)              AS ultimo
   FROM atrasados AS a

@@ -15,9 +15,9 @@ SELECT p.movimiento_id,
        p.costo_unitario,
        p.costo,
        p.confirmado_en,
-       (COALESCE(sum(p.costo) FILTER (WHERE p.origen = 'merma') OVER (), 0))::numeric(14,2)               AS total_mermas,
-       (COALESCE(sum(p.costo) FILTER (WHERE p.origen = 'faltante_confirmado') OVER (), 0))::numeric(14,2) AS total_faltantes,
-       (sum(p.costo) OVER ())::numeric(14,2)                                                              AS total_perdida,
+       round(COALESCE(sum(p.costo) FILTER (WHERE p.origen = 'merma') OVER (), 0), 2)                      AS total_mermas,
+       round(COALESCE(sum(p.costo) FILTER (WHERE p.origen = 'faltante_confirmado') OVER (), 0), 2)        AS total_faltantes,
+       round(sum(p.costo) OVER (), 2)                                                                     AS total_perdida,
        (count(*) OVER ())::bigint                                                                         AS total_filas
   FROM reportes.perdidas(:desde::date, :hasta::date) AS p
  ORDER BY p.costo DESC, p.movimiento_id

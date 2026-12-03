@@ -9,7 +9,7 @@ WITH vendido AS (
   SELECT v.producto_id,
          sum(v.cantidad)::bigint        AS cantidad,
          sum(v.unidades_base)::bigint   AS unidades_base,
-         sum(v.importe)::numeric(14,2)  AS importe
+         round(sum(v.importe), 2)       AS importe
     FROM reportes.ventas(:desde::date, :hasta::date) AS v
    GROUP BY v.producto_id
 ),
@@ -42,11 +42,11 @@ SELECT f.categoria_id,
        f.importe,
        (sum(f.cantidad) OVER (PARTITION BY f.categoria_id))::bigint             AS categoria_cantidad,
        (sum(f.unidades_base) OVER (PARTITION BY f.categoria_id))::bigint        AS categoria_unidades_base,
-       (sum(f.importe) OVER (PARTITION BY f.categoria_id))::numeric(14,2)       AS categoria_importe,
+       round(sum(f.importe) OVER (PARTITION BY f.categoria_id), 2)              AS categoria_importe,
        (sum(f.cantidad) OVER ())::bigint                                        AS total_cantidad,
        (sum(f.unidades_base) OVER ())::bigint                                   AS total_unidades_base,
        (count(*) OVER ())::bigint                                               AS total_productos,
-       (sum(f.importe) OVER ())::numeric(14,2)                                  AS total_importe
+       round(sum(f.importe) OVER (), 2)                                         AS total_importe
   FROM filas AS f
  ORDER BY f.importe DESC, f.producto, f.producto_id
  LIMIT :limite::integer

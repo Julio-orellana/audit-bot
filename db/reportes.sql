@@ -270,6 +270,10 @@ $cuerpo$;
 --     Mismas sumas que services.resumen_general() de Audit App:
 --       vendió = Σ cantidad × precio_venta_unitario
 --       costo  = Σ cantidad × costo_unitario_snapshot
+--     El dinero es `numeric` exacto redondeado a centavos con round(…, 2),
+--     aquí y en todas las funciones. Hasta la 1.2.0 se convertía a
+--     numeric(14,2), y un importe que las columnas de Audit App sí admiten
+--     (o la suma de varios) desbordaba y hacía fallar el rango entero (A11).
 CREATE OR REPLACE FUNCTION reportes.ventas(desde date, hasta date)
 RETURNS TABLE (
   movimiento_id    bigint,
@@ -312,9 +316,9 @@ AS $cuerpo$
          m.cantidad,
          m.precio_venta_unitario,
          -- Sin precio, la venta suma 0: Sum() de Django ignora los nulos.
-         COALESCE(m.cantidad * m.precio_venta_unitario, 0)::numeric(14,2),
+         round(COALESCE(m.cantidad * m.precio_venta_unitario, 0), 2),
          m.costo_unitario_snapshot,
-         (m.cantidad * m.costo_unitario_snapshot)::numeric(14,2),
+         round(m.cantidad * m.costo_unitario_snapshot, 2),
          m.cantidad::bigint
            * CASE WHEN p.producto_base_id IS NULL THEN 1 ELSE p.factor_equivalencia END,
          COALESCE(NULLIF(btrim(u.first_name || ' ' || u.last_name), ''), u.username)::text,
@@ -373,7 +377,7 @@ AS $cuerpo$
          COALESCE(p.producto_base_id, p.id),
          m.cantidad,
          m.costo_unitario_snapshot,
-         (m.cantidad * m.costo_unitario_snapshot)::numeric(14,2),
+         round(m.cantidad * m.costo_unitario_snapshot, 2),
          m.motivo::text,
          COALESCE(NULLIF(btrim(u.first_name || ' ' || u.last_name), ''), u.username)::text,
          d.id,
@@ -430,14 +434,14 @@ AS $cuerpo$
      GROUP BY x.fecha
   )
   SELECT COALESCE(v.fecha, p.fecha),
-         COALESCE(v.vendio, 0)::numeric(14,2),
+         round(COALESCE(v.vendio, 0), 2),
          COALESCE(v.productos_vendidos, 0)::bigint,
-         COALESCE(v.costo, 0)::numeric(14,2),
-         COALESCE(p.mermas, 0)::numeric(14,2),
-         COALESCE(p.faltantes, 0)::numeric(14,2),
-         (COALESCE(p.mermas, 0) + COALESCE(p.faltantes, 0))::numeric(14,2),
-         (COALESCE(v.vendio, 0) - COALESCE(v.costo, 0)
-            - COALESCE(p.mermas, 0) - COALESCE(p.faltantes, 0))::numeric(14,2),
+         round(COALESCE(v.costo, 0), 2),
+         round(COALESCE(p.mermas, 0), 2),
+         round(COALESCE(p.faltantes, 0), 2),
+         round(COALESCE(p.mermas, 0) + COALESCE(p.faltantes, 0), 2),
+         round(COALESCE(v.vendio, 0) - COALESCE(v.costo, 0)
+                 - COALESCE(p.mermas, 0) - COALESCE(p.faltantes, 0), 2),
          COALESCE(v.lineas_venta, 0)::bigint
     FROM v
     FULL JOIN p ON p.fecha = v.fecha
@@ -776,7 +780,7 @@ AS $cuerpo$
            p.nombre::text       AS producto,
            -- Costo promedio del producto base hasta la fecha del conteo,
            -- a centavos con «mitad al par», por su factor si es derivado.
-           (CASE
+           round(CASE
               WHEN lot.unidades IS NULL OR lot.unidades = 0 THEN 0
               ELSE sign(lot.centavos)
                    * ( div(abs(lot.centavos), lot.unidades)
@@ -787,7 +791,7 @@ AS $cuerpo$
                            ELSE 0
                          END )
                    / 100
-            END * COALESCE(cad.factor, 1))::numeric(14,2) AS costo_unitario
+            END * COALESCE(cad.factor, 1), 2) AS costo_unitario
       FROM public.inventario_discrepanciainventario d
       JOIN public.inventario_conteofisico cf ON cf.id = d.conteo_id
       JOIN public.inventario_producto p ON p.id = d.producto_id
@@ -978,7 +982,7 @@ AS $cuerpo$
          t.momento,
          t.producto::text,
          t.cantidad::integer,
-         t.monto::numeric(14,2),
+         round(t.monto, 2),
          t.quien::text,
          t.motivo::text,
          t.detalle,

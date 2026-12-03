@@ -36,6 +36,7 @@ Lo que cambia respecto a las specs está marcado con **«Cambio»** y resumido e
 | `text`, `boolean`, `jsonb` | — | `str`, `bool`, `dict` | `string`, `boolean`, objeto |
 
 - Dinero: quetzales con 2 decimales exactos. Ninguna pieza redondea ni suma dinero por su cuenta.
+  - **Sin tope de tamaño (1.3.0, A11).** Es `numeric` sin precisión fija, redondeado a centavos con `round(…, 2)` (la mitad, hacia afuera). Hasta la 1.2.0 las funciones y las consultas lo convertían a `numeric(14,2)`: un importe de más de Q999 999 999 999.99, o un total que lo pasara al sumar, hacía fallar la consulta entera. Los valores que cabían salen idénticos, con sus dos decimales.
 - Porcentajes: `integer`, redondeado en SQL (mitad hacia afuera). Nulo cuando el período anterior vale 0.
 - Los totales que necesita una respuesta vienen **ya calculados** en columnas `total_*`, aunque el cliente recorte filas.
 

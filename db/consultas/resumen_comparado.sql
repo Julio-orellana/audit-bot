@@ -4,23 +4,23 @@
 -- los calcula. Porcentaje = round(100 × dif ÷ abs(anterior)), mitad
 -- hacia afuera (round() de numeric), y nulo si el anterior vale 0.
 WITH actual AS (
-  SELECT COALESCE(sum(r.vendio), 0)::numeric(14,2)            AS vendio,
+  SELECT round(COALESCE(sum(r.vendio), 0), 2)                 AS vendio,
          COALESCE(sum(r.productos_vendidos), 0)::bigint       AS productos_vendidos,
-         COALESCE(sum(r.costo), 0)::numeric(14,2)             AS costo,
-         COALESCE(sum(r.perdida_mermas), 0)::numeric(14,2)    AS perdida_mermas,
-         COALESCE(sum(r.perdida_faltantes), 0)::numeric(14,2) AS perdida_faltantes,
-         COALESCE(sum(r.perdida), 0)::numeric(14,2)           AS perdida,
-         COALESCE(sum(r.ganancia), 0)::numeric(14,2)          AS ganancia,
+         round(COALESCE(sum(r.costo), 0), 2)                  AS costo,
+         round(COALESCE(sum(r.perdida_mermas), 0), 2)         AS perdida_mermas,
+         round(COALESCE(sum(r.perdida_faltantes), 0), 2)      AS perdida_faltantes,
+         round(COALESCE(sum(r.perdida), 0), 2)                AS perdida,
+         round(COALESCE(sum(r.ganancia), 0), 2)               AS ganancia,
          COALESCE(sum(r.lineas_venta), 0)::bigint             AS lineas_venta,
          count(r.fecha)::integer                              AS dias_con_datos
     FROM reportes.resumen_diario(:desde::date, :hasta::date) AS r
 ),
 anterior AS (
-  SELECT COALESCE(sum(r.vendio), 0)::numeric(14,2)            AS vendio,
+  SELECT round(COALESCE(sum(r.vendio), 0), 2)                 AS vendio,
          COALESCE(sum(r.productos_vendidos), 0)::bigint       AS productos_vendidos,
-         COALESCE(sum(r.costo), 0)::numeric(14,2)             AS costo,
-         COALESCE(sum(r.perdida), 0)::numeric(14,2)           AS perdida,
-         COALESCE(sum(r.ganancia), 0)::numeric(14,2)          AS ganancia,
+         round(COALESCE(sum(r.costo), 0), 2)                  AS costo,
+         round(COALESCE(sum(r.perdida), 0), 2)                AS perdida,
+         round(COALESCE(sum(r.ganancia), 0), 2)               AS ganancia,
          count(r.fecha)::integer                              AS dias_con_datos
     FROM reportes.resumen_diario(:desde_ant::date, :hasta_ant::date) AS r
 )
@@ -31,7 +31,7 @@ SELECT :desde::date     AS desde,
 
        a.vendio,
        b.vendio                                   AS vendio_ant,
-       (a.vendio - b.vendio)::numeric(14,2)       AS vendio_dif,
+       round(a.vendio - b.vendio, 2)              AS vendio_dif,
        round(100 * (a.vendio - b.vendio) / NULLIF(abs(b.vendio), 0))::integer AS vendio_pct,
 
        a.productos_vendidos,
@@ -42,17 +42,17 @@ SELECT :desde::date     AS desde,
 
        a.costo,
        b.costo                                    AS costo_ant,
-       (a.costo - b.costo)::numeric(14,2)         AS costo_dif,
+       round(a.costo - b.costo, 2)                AS costo_dif,
        round(100 * (a.costo - b.costo) / NULLIF(abs(b.costo), 0))::integer AS costo_pct,
 
        a.perdida,
        b.perdida                                  AS perdida_ant,
-       (a.perdida - b.perdida)::numeric(14,2)     AS perdida_dif,
+       round(a.perdida - b.perdida, 2)            AS perdida_dif,
        round(100 * (a.perdida - b.perdida) / NULLIF(abs(b.perdida), 0))::integer AS perdida_pct,
 
        a.ganancia,
        b.ganancia                                 AS ganancia_ant,
-       (a.ganancia - b.ganancia)::numeric(14,2)   AS ganancia_dif,
+       round(a.ganancia - b.ganancia, 2)          AS ganancia_dif,
        round(100 * (a.ganancia - b.ganancia) / NULLIF(abs(b.ganancia), 0))::integer AS ganancia_pct,
 
        a.perdida_mermas,

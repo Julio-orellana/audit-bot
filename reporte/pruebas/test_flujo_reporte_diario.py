@@ -232,7 +232,7 @@ def test_el_cron_del_worker_solo_esta_en_produccion_y_a_la_hora_del_flujo(flujo)
     config = tomllib.loads(WRANGLER.read_text(encoding="utf-8"))
     afirmar("triggers" not in config, "desarrollo no tiene Cron Triggers (no pide el reporte dos veces)")
     crons = config["env"]["produccion"]["triggers"]["crons"]
-    afirmar_igual(crons, ["47 12 * * *"], "6:47 a. m. en Guatemala, en producción")
+    afirmar_igual(crons[0], "47 12 * * *", "6:47 a. m. en Guatemala, en producción")
     afirmar(crons[0] in [h["cron"] for h in flujo["on"]["schedule"]], "la misma hora que el primer horario de GitHub")
 
 

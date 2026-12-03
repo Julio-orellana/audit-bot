@@ -30,6 +30,10 @@ Ejemplo: había 0 y se cargan 100, así que la referencia es 100 y el umbral, 20
 - **R6.** Estilo: sin comillas angulares, MAYÚSCULAS en el rótulo (INVENTARIO BAJO, AGOTADO) y un renglón por producto. Si en la misma revisión hay varios productos, van en un solo mensaje.
 - **R7.** La base no recibe escrituras: se lee con `reportes_lector`, y el estado (referencia, avisos enviados, cursor) vive en KV.
 
+## Limitación conocida
+
+- Si se edita en Audit App la cantidad de una carga que el bot ya revisó, la referencia se corrige con la siguiente carga del producto (decisión de Julio, 3/12/2026).
+
 ## Mensajes
 
 - «⚠️ INVENTARIO BAJO\nGallo: quedan 16 de 100 (16 %).\nRecomiendo comprar más mercancía.»

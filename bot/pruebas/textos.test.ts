@@ -14,9 +14,7 @@ import {
   preguntaEntreProductos,
   sinMarkdown, sinPalabrasProhibidas, TEXTOS,
 } from "../src/textos";
-
-// Con límites de palabra que entienden las tildes: «teórico» no es «te».
-const TUTEO = /(?<!\p{L})(tus?|te|ti|puedes|quieres|tienes|escribe|escríbeme|pregúntame|dime)(?!\p{L})/iu;
+import { TUTEO } from "./utiles";
 
 describe("respuestas fijas", () => {
   test.each(Object.entries(TEXTOS))("%s no tutea", (_clave, texto) => {
@@ -86,7 +84,7 @@ describe("instrucciones del modelo (plan §3)", () => {
 
   test("las definiciones de CONTEXTO §4 y las palabras prohibidas de 002 §5", () => {
     expect(texto).toContain("Ganancia = lo que vendió − lo que le costó ese producto − lo que se perdió");
-    expect(texto).toContain("No incluye sueldos, alquiler, luz ni otros gastos");
+    expect(texto).toContain("No incluye sueldos, alquiler, luz ni otros gastos: junto a la ganancia escriba «(antes de gastos fijos)»");
     expect(texto).toMatch(/Pérdida = producto quebrado o vencido, más los faltantes ya confirmados/);
     expect(texto).toContain("no al precio de venta");
     expect(texto).toContain("Un faltante sin revisar todavía no es pérdida: va en «Para revisar»");
@@ -110,7 +108,7 @@ describe("instrucciones del modelo (plan §3)", () => {
   });
 
   test("trato de usted, sin markdown y unos 600 caracteres", () => {
-    expect(texto).toContain("Trate de usted");
+    expect(texto).toContain("Trate siempre de usted al dueño");
     expect(texto).toContain("sin markdown");
     expect(texto).toContain("Unos 600 caracteres como máximo");
     expect(texto).toContain("Q1,234 o Q1,234.50");

@@ -20,6 +20,7 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
 
 - Usa los mismos términos y las mismas palabras prohibidas que el PDF (002 §5).
 - **Estilo (2/12/2026).** La primera línea es la respuesta, con su cifra («Ayer se vendieron 115 Gallo.»). Como máximo 4 renglones, salvo las listas que pidió el dueño; el desglose, solo con lo mayor que cero. Para separar datos en un renglón se usa « | ».
+- **Trato:** siempre de usted («Ayer vendió Q575 y ganó Q146 (antes de gastos fijos).»), en plantillas, textos fijos y lo que redacta el modelo. Junto a la ganancia va siempre «(antes de gastos fijos)».
 - Cada respuesta con cifras dice el período con palabras cortas («hoy», «ayer», «el lunes 30», «esta semana»), sin el año si es el actual. Solo si el período incluye hoy agrega «Datos hasta las 7:30 p. m.».
 - **Pedidos de archivos** (PDF, Excel, archivo, imagen o gráfica): «No tengo la capacidad de generar PDF con el plan mensual adquirido para este bot.», con el nombre de lo que pidió, sin datos y sin llamar a ninguna función ni al modelo.
 - **Producto ambiguo:** si la búsqueda da varios productos base (por ejemplo `Gallo` y `Gallo lata`), los muestra por separado o pregunta cuál. Nunca suma productos base distintos.

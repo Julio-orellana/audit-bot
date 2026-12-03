@@ -8,6 +8,7 @@ import { resolverPeriodo, type Periodo } from "../src/fechas";
 import { camposSinTipo, cifrasConRespaldo, extraerCifras, numeroCanonico, numerosEnPalabras, revisarCifras } from "../src/guarda_cifras";
 import { armarPlantilla } from "../src/plantilla";
 import { PALABRAS_PROHIBIDAS } from "../src/textos";
+import { TUTEO } from "./utiles";
 
 // Resultados con la forma real de las herramientas (los valores del día D de 001 §6).
 const PERIODO = { desde: "2026-11-18", hasta: "2026-11-18", etiqueta: "miércoles 18 de noviembre de 2026" };
@@ -530,7 +531,7 @@ describe("plantilla de respaldo", () => {
     expect(con("ventas", deProducto("Gallo", [["Gallo", 115], ["Michelada Gallo", 5], ["cubetazo Gallo", 0]])))
       .toBe("Ayer se vendieron 120 Gallo:\n• 115 normales\n• 5 en michelada");
     const r = { ...RESUMEN, vendio: { actual: "2010.00" }, costo: { actual: "1140.31" }, perdida: { actual: "0.00" }, ganancia: { actual: "869.69" } };
-    expect(con("resumen", r)).toBe("Ayer vendiste Q2,010 y ganaste Q869.69.\nCosto: Q1,140.31 | Pérdidas: Q0");
+    expect(con("resumen", r)).toBe("Ayer vendió Q2,010 y ganó Q869.69 (antes de gastos fijos).\nCosto: Q1,140.31 | Pérdidas: Q0");
     expect(con("existencias", { ...EXISTENCIAS, productos: [{ ...EXISTENCIAS.productos[0], existencias: 48 }] })).toBe("Quedan 48 Gallo.");
   });
 
@@ -569,8 +570,8 @@ describe("plantilla de respaldo", () => {
   });
 
   test("resumen: una pérdida se dice como ganancia negativa; comparando, el período anterior; con «el reporte», el PDF", () => {
-    expect(con("resumen", { ...RESUMEN, ganancia: { actual: "-50.00" } })).toMatch(/^Ayer vendiste Q575 y la ganancia fue −Q50\.\n/);
-    expect(con("resumen", RESUMEN, HOY, { comparar: true })).toContain("\nEl miércoles 11 vendiste Q500 | Diferencia: +Q75 (+15%)");
+    expect(con("resumen", { ...RESUMEN, ganancia: { actual: "-50.00" } })).toMatch(/^Ayer vendió Q575 y la ganancia fue −Q50 \(antes de gastos fijos\)\.\n/);
+    expect(con("resumen", RESUMEN, HOY, { comparar: true })).toContain("\nEl miércoles 11 vendió Q500 | Diferencia: +Q75 (+15%)");
     expect(con("resumen", RESUMEN, HOY, { reporte: true })).toMatch(/\nEl reporte en PDF llega cada mañana a las 6:47\.$/);
   });
 
@@ -614,13 +615,13 @@ describe("plantilla de respaldo", () => {
   });
 
   test("«datos hasta» solo si el período incluye hoy", () => {
-    expect(con("resumen", RESUMEN, "2026-11-18")).toMatch(/^Hoy vendiste .*\nCosto: .*\nDatos hasta las 11:48 p\. m\.$/);
+    expect(con("resumen", RESUMEN, "2026-11-18")).toMatch(/^Hoy vendió .*\nCosto: .*\nDatos hasta las 11:48 p\. m\.$/);
     expect(con("resumen", RESUMEN, "2026-11-19")).not.toContain("Datos hasta");
     expect(con("resumen", RESUMEN, "2026-11-25")).not.toContain("Datos hasta");
     expect(con("existencias", EXISTENCIAS)).not.toContain("Datos hasta");
     // El período sigue abierto, pero lo último que se registró es de ayer: se dice.
     const abierto = { ...RESUMEN, periodo_resuelto: { desde: "2026-11-16", hasta: HOY } };
-    expect(con("resumen", abierto)).toMatch(/^Esta semana vendiste .*\n.*\nDatos hasta las 11:48 p\. m\. de ayer\.$/);
+    expect(con("resumen", abierto)).toMatch(/^Esta semana vendió .*\n.*\nDatos hasta las 11:48 p\. m\. de ayer\.$/);
   });
 
   test("ni jerga, ni el punto medio, ni el año, ni más de 4 renglones", () => {
@@ -628,6 +629,20 @@ describe("plantilla de respaldo", () => {
       const texto = con(nombre, resultado);
       expect(texto, nombre).not.toMatch(/·|unidades base|presentaci|per[ií]odo|2026/i);
       expect(texto.split("\n").length, nombre).toBeLessThanOrEqual(4);
+    }
+  });
+
+  test("ninguna plantilla tutea, con ningún detalle ni período", () => {
+    for (const frase of ["Ayer vendiste Q575.", "y ganaste Q146", "te quedan 5", "tu ganancia"]) expect(frase).toMatch(TUTEO);
+    const detalles = [{}, { lista: true }, { dinero: true }, { comparar: true }, { reporte: true }, { fueraDeTiempo: true }];
+    const perdida: [string, Record<string, unknown>] = ["resumen", { ...RESUMEN, ganancia: { actual: "-50.00" } }];
+    for (const [nombre, resultado] of [...CASOS, perdida]) {
+      for (const detalle of detalles) {
+        for (const hoy of ["2026-11-18", HOY, "2027-01-05"]) {
+          // Fuera de tiempo, una búsqueda sola no tiene plantilla (`null`).
+          expect(con(nombre, resultado, hoy, detalle) ?? "", nombre).not.toMatch(TUTEO);
+        }
+      }
     }
   });
 

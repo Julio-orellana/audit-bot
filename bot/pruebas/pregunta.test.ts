@@ -438,7 +438,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
       { llamadas: [RESUMEN_AYER] }, { texto: "Ayer vendió Q575 y perdió Q120: en total movió Q695." },
     ], { entorno });
     expect(registros.map((r) => r.evento)).toContain("cifra_sin_respaldo");
-    expect(textos[0]).toBe("Ayer vendiste Q575 y ganaste Q146.\nCosto: Q309 | Pérdidas: Q120");
+    expect(textos[0]).toBe("Ayer vendió Q575 y ganó Q146 (antes de gastos fijos).\nCosto: Q309 | Pérdidas: Q120");
     expect(textos[0]).not.toContain("695");
   });
 
@@ -686,7 +686,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
       { llamadas: [RESUMEN_AYER] }, { texto: "tarde", demoraMs: 8_000 },
     ], { entorno, limites });
     expect(textos).toEqual([[
-      "Ayer vendiste Q575 y ganaste Q146.",
+      "Ayer vendió Q575 y ganó Q146 (antes de gastos fijos).",
       "Costo: Q309 | Pérdidas: Q120",
       "Esto es lo que alcancé a consultar; puede faltar información.",
     ].join("\n")]);
@@ -704,7 +704,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     const { textos } = await preguntar("¿cómo nos fue el 11?", [{ llamadas: [viejo] }, { texto: "tarde", demoraMs: 8_000 }], {
       entorno, limites: { porLlamadaMs: 300, totalMs: 10_000 },
     });
-    expect(textos[0]).toMatch(/^El miércoles 11 vendiste Q0/);
+    expect(textos[0]).toMatch(/^El miércoles 11 vendió Q0/);
     expect(textos[0]!.endsWith(`\n${TEXTOS.fueraDeTiempo}`)).toBe(true);
     vi.restoreAllMocks();
 
@@ -834,9 +834,9 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("respuesta directa, sin segunda pet
     ["¿cuántos gallos se vendieron ayer?", VENTAS_GALLO, "Ayer se vendieron 22 Gallo:\n• 10 normales\n• 12 en cubetazo (2 vendidos)"],
     ["¿cuánto se vendió de gallo ayer?", VENTAS_GALLO, "Ayer se vendieron 22 Gallo por Q500:\n• 10 normales\n• 12 en cubetazo (2 vendidos)"],
     ["¿cuántos gallos quedan?", EXISTENCIAS_GALLO, "Quedan 70 Gallo."],
-    ["hola, ¿cómo nos fue ayer?", RESUMEN_AYER, "Ayer vendiste Q575 y ganaste Q146.\nCosto: Q309 | Pérdidas: Q120"],
+    ["hola, ¿cómo nos fue ayer?", RESUMEN_AYER, "Ayer vendió Q575 y ganó Q146 (antes de gastos fijos).\nCosto: Q309 | Pérdidas: Q120"],
     ["mandame el reporte de ayer", RESUMEN_AYER,
-      "Ayer vendiste Q575 y ganaste Q146.\nCosto: Q309 | Pérdidas: Q120\nEl reporte en PDF llega cada mañana a las 6:47."],
+      "Ayer vendió Q575 y ganó Q146 (antes de gastos fijos).\nCosto: Q309 | Pérdidas: Q120\nEl reporte en PDF llega cada mañana a las 6:47."],
     ["¿qué se perdió ayer?", { nombre: "perdidas", argumentos: { periodo: periodo("ayer") } },
       "Ayer se perdieron Q120:\n• 6 Gallo | Q72 | faltó en el conteo\n• 4 Gallo | Q48 | «quebradas»"],
     ["¿qué se vendió más ayer?", { nombre: "ventas", argumentos: { producto_ids: null, categorias: null, periodo: periodo("ayer"), orden: "mas", limite: null } },

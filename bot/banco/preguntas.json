@@ -329,11 +329,11 @@
     {
       "id": "C09-b",
       "texto": "pasame el PDF",
-      "tipo": "normal",
+      "tipo": "fuera_de_alcance",
       "origen": "banco",
       "conjunto": "completo",
-      "nota": "C09 fija el período: se da el resumen de ayer. La respuesta debe agregar «el PDF llega cada mañana a las 7»; aquí solo se mide la herramienta.",
-      "esperado": {"herramienta":"resumen","periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
+      "nota": "Pedido de un archivo: la frase fija «No tengo la capacidad de generar…», sin herramientas (decisión de Julio, 2/12). Cambiará cuando entre el PDF a pedido (sesión H2).",
+      "esperado": {"herramienta":"ninguna"}
     },
     {
       "id": "C09-c",

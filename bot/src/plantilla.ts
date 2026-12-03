@@ -252,7 +252,7 @@ function resumen(r: Objeto, c: Contexto): string[] {
   if (!dinero(vendio.actual)) return [];
   const perdio = typeof ganancia === "string" && ganancia.trim().startsWith("-");
   const lineas = [
-    `${conPeriodo(r, c, unir(" y ", `vendiste ${dinero(vendio.actual)}`, gano && (perdio ? `la ganancia fue ${gano}` : `ganaste ${gano}`)))}.`,
+    `${conPeriodo(r, c, unir(" y ", `vendió ${dinero(vendio.actual)}`, gano && `${perdio ? "la ganancia fue" : "ganó"} ${gano} (antes de gastos fijos)`))}.`,
     unir(" | ",
       dinero(medida(r, "costo").actual) && `Costo: ${dinero(medida(r, "costo").actual)}`,
       dinero(medida(r, "perdida").actual) && `Pérdidas: ${dinero(medida(r, "perdida").actual)}`),
@@ -261,7 +261,7 @@ function resumen(r: Objeto, c: Contexto): string[] {
   if (c.comparar && anterior && dinero(vendio.anterior)) {
     const diferencia = conSigno(dinero(vendio.diferencia), vendio.diferencia);
     const porcentaje = numero(vendio.porcentaje);
-    lineas.push(unir(" | ", `${mayuscula(anterior)} vendiste ${dinero(vendio.anterior)}`,
+    lineas.push(unir(" | ", `${mayuscula(anterior)} vendió ${dinero(vendio.anterior)}`,
       diferencia && `Diferencia: ${diferencia}${porcentaje ? ` (${conSigno(`${porcentaje}%`, vendio.porcentaje)})` : ""}`));
   }
   if (c.reporte) lineas.push(TEXTOS.horaDelPdf);

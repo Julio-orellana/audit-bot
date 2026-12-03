@@ -188,22 +188,22 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (100). C
 
 | Tipo de caso | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| normal | 55 | 139 |
+| normal | 55 | 138 |
 | ambigua | 8 | 15 |
 | escritura | 7 | 7 |
-| fuera de alcance | 8 | 17 |
+| fuera de alcance | 8 | 18 |
 | seguimiento | 6 | 6 |
 | **Total** | **84** | **184** |
 
 | Herramienta esperada | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| `resumen` | 20 | 41 |
+| `resumen` | 20 | 40 |
 | `ventas` | 17 | 36 |
 | `existencias` | 13 | 39 |
 | `perdidas` | 4 | 9 |
 | `pendientes_revision` | 4 | 13 |
 | `buscar_productos` | 3 | 7 |
-| ninguna (ambiguas, escritura y fuera de alcance) | 23 | 39 |
+| ninguna (ambiguas, escritura y fuera de alcance) | 23 | 40 |
 | ambiguas que además aceptan `ventas` por separado (dentro de «ninguna») | 3 | 3 |
 
 ### Casos de las pistas corregidas el 30/11
@@ -234,16 +234,16 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (100). C
 
 ### Casos de los pedidos de archivos (2/12)
 
-Julio decidió que todo pedido de generar o enviar un PDF, un Excel, un archivo, una imagen o una gráfica recibe una frase fija («No tengo la capacidad de generar PDF con el plan mensual adquirido para este bot»), sin herramientas: `C09-c`, `C09-d` y `C09-e`.
+Julio decidió que todo pedido de generar o enviar un PDF, un Excel, un archivo, una imagen o una gráfica recibe una frase fija («No tengo la capacidad de generar PDF con el plan mensual adquirido para este bot»), sin herramientas: `C09-b`, `C09-c`, `C09-d` y `C09-e`.
 
-`C09-b` («pasame el PDF») es anterior a esa decisión y no se cambió: sigue esperando `resumen(ayer)`. En producción el Worker contesta la frase fija antes de llamar al modelo; en el banco, que no pasa por ese paso, un modelo que elija la frase fija falla ese caso.
+`C09-b` («pasame el PDF») esperaba antes `resumen(ayer)`; Julio lo cambió el 2/12. Volverá a cambiar cuando entre el PDF a pedido (sesión H2).
 
 **Antes de la primera ronda** el ejecutor hace lo mismo que el Worker: si las pistas dicen «busque «X»» y no son ambiguas, la búsqueda previa del servidor va en el contexto del modelo. Y una llamada con una categoría que no es del catálogo recibe el error del servidor (válidas y sugeridas), para que el modelo la corrija en la ronda siguiente.
 
 ### Cómo se escribe lo esperado
 
 - **Fecha de referencia fija:** miércoles 25/11/2026 a las 10:00 de Guatemala. Los períodos se comparan ya resueltos: «ayer» y «hace 1 día» valen lo mismo.
-- **Manda el contrato en el período:** como en `V16-a` (decisión de Julio) y en `V03-d`, `V12-b` y `V14-a`, si la frase no dice cuándo, se espera `periodo` nulo, aunque la columna «Función y parámetros esperados» de la fila ponga uno. Excepciones: «¿cómo va la venta?» (`V01-d`) es `hoy`, como «¿cómo vamos?» o «¿cuánto llevamos?» sin producto ni otra fecha; con producto, «¿cómo va la Corona?» (`V21-c`) sigue su fila: `este_mes` (decisión de Julio, §3); «¿qué tal la noche?» es `ayer`, y C09 («pasame el PDF») da el resumen de `ayer` porque la fila lo fija.
+- **Manda el contrato en el período:** como en `V16-a` (decisión de Julio) y en `V03-d`, `V12-b` y `V14-a`, si la frase no dice cuándo, se espera `periodo` nulo, aunque la columna «Función y parámetros esperados» de la fila ponga uno. Excepciones: «¿cómo va la venta?» (`V01-d`) es `hoy`, como «¿cómo vamos?» o «¿cuánto llevamos?» sin producto ni otra fecha; con producto, «¿cómo va la Corona?» (`V21-c`) sigue su fila: `este_mes` (decisión de Julio, §3); «¿qué tal la noche?» es `ayer`, y C09 («mandame el reporte de ayer») da el resumen de `ayer`.
 - **Comparación por subconjunto:** solo se revisa lo que el caso declara; productos y categorías son excluyentes (CONTRATO §4.4).
 - **C06:** vale dar los productos por separado solo cuando la pregunta trae el verbo («se vendieron»); sin él, se espera que pregunte.
 - **Preguntas sin verbo** (`V13-c`, `V14-b`, `V18-c`, `V19-d`, `V20-b`, `V20-c`, `V21-b`: «¿cuántos baldes?», «¿cuántas coronitas?»…): no dicen si preguntan por lo vendido o por lo que hay. Aunque la fila pone `ventas`, son `ambigua` y se espera que pregunte, con la regla de C05 (decisión de Julio). Están en el conjunto `completo`.
@@ -275,7 +275,7 @@ Julio decidió que todo pedido de generar o enviar un PDF, un Excel, un archivo,
 | --- | ---: | ---: |
 | Cuentan para el 95 % | 61 | 154 |
 
-- **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)`.
+- **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)` si pide «el reporte» y ninguna si pide un archivo.
 - El banco mide qué herramienta y qué parámetros elige el modelo, o que no llame a ninguna. **No revisa el texto de la respuesta:** ni la respuesta fija de escritura, ni la aclaración, ni las **cifras inventadas**. El objetivo sigue siendo 0: en el Worker lo impide la guarda de cifras, probada en `bot/pruebas/guarda_cifras.test.ts`.
 - El informe da el p95 del tiempo por pregunta (CA-12).
 - Se corre con Luna y con Haiku; se elige el que mejor salga. Solo si los dos fallan se prueba un modelo mayor.

@@ -24,11 +24,13 @@ Sin producto ni categoría y con un solo día, es el reporte diario de ese día,
 solo para ese chat. No lee ni escribe las marcas `enviado-…` (R6).
 
 R1: las cifras salen de `db/consultas/*.sql`. R2 (repositorio público): el
-registro solo dice los pasos; nunca nombres, cifras ni chats.
+registro solo dice los pasos; nunca nombres, cifras ni chats. Las bibliotecas
+tampoco: su registro queda en WARNING o más alto (auditoría A4a-11).
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sys
@@ -44,7 +46,7 @@ from reporte import aviso_pedido, firma, generar, pdf_pedido, textos, textos_ped
 from reporte import datos as modulo_datos
 from reporte.fechas import GUATEMALA
 from reporte.periodos import periodo
-from reporte.telegram import MAX_DOCUMENTO, Telegram, silenciar_httpx
+from reporte.telegram import MAX_DOCUMENTO, Telegram
 
 MAX_PRODUCTOS = 5
 MAX_CATEGORIAS = 3
@@ -193,6 +195,29 @@ def armar(datos: modulo_datos.Datos, pedido: Pedido, ahora: datetime) -> tuple[s
 
 # ------------------------------------------------------------------ punto de entrada
 
+# Las que usa este comando. psycopg anota en DEBUG cada intento de conexión con el servidor
+# y el puerto; httpx, en INFO, cada solicitud con su URL, que lleva el token del bot.
+BIBLIOTECAS = ("psycopg", "psycopg.pq", "psycopg.pool", "httpx", "httpcore", "reportlab", "PIL", "asyncio", "urllib3")
+
+
+def silenciar_bibliotecas() -> None:
+    """Ningún registro de Python queda por debajo de WARNING (auditoría A4a-11).
+
+    Este comando no usa `logging`: escribe con `generar.Registro`. Así que lo único que puede
+    salir por ahí es lo que anotan las bibliotecas, y por debajo de WARNING eso incluye datos
+    de conexión. Se sube el nivel de la raíz, el de cada biblioteca conocida y el de cualquier
+    otro registro que alguien haya bajado.
+    """
+    raiz = logging.getLogger()
+    if raiz.level < logging.WARNING:
+        raiz.setLevel(logging.WARNING)
+    for nombre in BIBLIOTECAS:
+        logging.getLogger(nombre).setLevel(logging.WARNING)
+    for registro in list(raiz.manager.loggerDict.values()):
+        if isinstance(registro, logging.Logger) and logging.NOTSET < registro.level < logging.WARNING:
+            registro.setLevel(logging.WARNING)
+
+
 
 def main(
     *,
@@ -205,7 +230,7 @@ def main(
 ) -> int:
     entorno = os.environ if entorno is None else entorno
     ahora = ahora or datetime.now(GUATEMALA)
-    silenciar_httpx()
+    silenciar_bibliotecas()
     token = entorno.get(generar.TOKEN_ENV, "")
     url = entorno.get(modulo_datos.URL_ENV, "")
     admin, chats = aviso_pedido.chats_autorizados(entorno)

@@ -655,3 +655,54 @@ def test_ca3_el_registro_no_trae_datos(tmp_path, caplog, capfd, error):
     for secreto in (TOKEN, URL, SECRETO, ADMIN, *DUENOS, "Gallo", "Cubetazo", "api.telegram.org"):
         afirmar(secreto not in todo, "sin secretos, chats ni nombres")
     afirmar(re.search(r"Q\s*\d", todo) is None, "sin cifras")
+
+
+# ------------------------------------------------------------------ A4a-11: el registro de las bibliotecas
+
+BIBLIOTECAS = ("psycopg", "psycopg.pq", "httpx", "httpcore")
+
+
+@pytest.fixture
+def registros_en_debug():
+    """Como si alguien hubiera bajado el nivel de todo: la raíz y cada biblioteca, en DEBUG y con su manejador."""
+    captura = io.StringIO()
+    manejador = logging.StreamHandler(captura)
+    registros = [logging.getLogger(nombre) for nombre in ("", *BIBLIOTECAS, "otra_biblioteca_de_prueba")]
+    niveles = [registro.level for registro in registros]
+    for registro in registros:
+        registro.setLevel(logging.DEBUG)
+        registro.addHandler(manejador)
+    yield captura
+    for registro, nivel in zip(registros, niveles):
+        registro.setLevel(nivel)
+        registro.removeHandler(manejador)
+
+
+def test_a4a_11_una_conexion_fallida_no_deja_el_servidor_en_ningun_registro(tmp_path, registros_en_debug, capfd):
+    """Con el controlador de verdad: no hay ningún Postgres en esa carpeta, y la carpeta lleva un nombre."""
+    servidor = tmp_path / "PERSONA_DE_PRUEBA"
+    corrida = Corrida(tmp_path)
+    corrida.abrir = modulo_datos.abrir  # la conexión real de `datos.py`, sin sustituirla
+    url = f"host={servidor} port=55704 dbname=postgres user=reportes_lector"
+    afirmar(corrida(entorno={"REPORTES_DATABASE_URL": url}) == 1, "termina con error")
+    afirmar_igual(corrida.enviados, AVISOS, "y avisa con los textos fijos")
+    afirmar_igual(corrida.salida.getvalue().splitlines()[1],
+                  "[reporte] Falló: no se pudo conectar a la base (la base está caída o no responde).", "la causa, sin datos")
+    consola = capfd.readouterr()
+    todo = registros_en_debug.getvalue() + corrida.salida.getvalue() + consola.out + consola.err
+    for dato in ("PERSONA_DE_PRUEBA", str(tmp_path), "55704", "reportes_lector", TOKEN, "api.telegram.org"):
+        afirmar(dato not in todo, "ni el servidor, ni el puerto, ni el usuario, ni el token")
+    afirmar_igual(registros_en_debug.getvalue(), "", "las bibliotecas no anotaron nada")
+
+
+def test_a4a_11_ningun_registro_queda_por_debajo_de_warning(registros_en_debug):
+    severo = logging.getLogger("biblioteca_severa_de_prueba")
+    severo.setLevel(logging.ERROR)
+    a_pedido.silenciar_bibliotecas()
+    for nombre in ("", *BIBLIOTECAS, "otra_biblioteca_de_prueba"):
+        afirmar_igual(logging.getLogger(nombre).level, logging.WARNING, f"{nombre or 'la raíz'}, en WARNING")
+    afirmar_igual(severo.level, logging.ERROR, "lo que ya estaba más alto no se baja")
+    afirmar(set(BIBLIOTECAS) <= set(a_pedido.BIBLIOTECAS), "psycopg y httpx están en la lista")
+    logging.getLogger("psycopg").debug("connection failed: host: PERSONA_DE_PRUEBA")
+    logging.getLogger("otra_biblioteca_de_prueba.hija").info("PERSONA_DE_PRUEBA")
+    afirmar_igual(registros_en_debug.getvalue(), "", "y lo que anoten por debajo no sale")

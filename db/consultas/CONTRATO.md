@@ -590,6 +590,7 @@ Columnas, en este orden:
 `total_importe` cuadra al centavo con la suma de `base_importe` de los mismos productos (§3.7) o con `total_importe` de las mismas categorías (§3.8). Con varios productos base, las unidades de la fila suman productos distintos: ahí solo se muestra `importe` (§3.7).
 
 > Van descritas en una lista y no en una tabla a propósito, como `con_compras` en §2.6: `bot/pruebas/campos.test.ts` exige que cada columna de estas tablas tenga un tipo en `bot/src/campos.ts`, y el PR de 005 (H1) no toca `bot/`. Los siete nombres ya tienen ahí el tipo que les toca. Hoy la usa solo el PDF a pedido; si el bot la llega a usar, la lista pasa a ser una tabla y la consulta se agrega a `bot/src/consultas.ts`.
+
 ### 3.17 `compras_desde.sql` — **Cambio: nueva (3/12/2026, contrato 1.2.0)**
 
 | Parámetro | Tipo | Regla |

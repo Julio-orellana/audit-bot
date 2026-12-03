@@ -17,6 +17,7 @@ import sys
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta, timezone
 from typing import TextIO
 
 from reporte import firma
@@ -24,6 +25,10 @@ from reporte import firma
 PARA_JULIO = "Falló un PDF a pedido. El detalle está en el registro del flujo PDF a pedido, en GitHub."
 PARA_EL_CHAT = "No pude generar el PDF. Ya le avisé a Julio."
 SIN_AVISO_A_JULIO = "No pude generar el PDF."  # si el aviso a Julio no salió, no se dice que sí
+
+# El respaldo corre al final del flujo, que ya aceptó el pedido cuando era
+# reciente: se le suma lo que puede durar el flujo (su `timeout-minutes`).
+GRACIA = timedelta(minutes=10)
 
 API = "https://api.telegram.org"
 TIEMPO_LIMITE_S = 15
@@ -53,13 +58,15 @@ def avisar(enviar: Callable[[str, str], object], admin: str, chat: str | None) -
 def main(
     *,
     entorno: Mapping[str, str] | None = None,
+    ahora: datetime | None = None,
     abrir_url: Callable[..., object] = urllib.request.urlopen,
     salida: TextIO | None = None,
 ) -> int:
     entorno = os.environ if entorno is None else entorno
+    ahora = ahora or datetime.now(timezone.utc)
     admin, chats = chats_autorizados(entorno)
     try:
-        chat = firma.chat_del_pedido(entorno, chats)
+        chat = firma.chat_del_pedido(entorno, chats, ahora, gracia=GRACIA)
     except firma.PedidoAjeno as error:
         print(f"[reporte] No se avisó a nadie: {error}.", file=salida or sys.stderr)
         return 0

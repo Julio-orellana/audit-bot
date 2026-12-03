@@ -143,7 +143,7 @@ def test_un_id_que_no_existe_no_da_un_pdf_vacio(dueno, pedido):
 
 def _entorno(url: str, productos: str, chat: str) -> dict:
     entradas = {"productos": productos, "categorias": "", "desde": D.isoformat(), "hasta": D.isoformat(),
-                "destino_ref": firma.referencia(SECRETO, chat)}
+                "emitido": firma.escribir_emitido(JUEVES), "destino_ref": firma.referencia(SECRETO, chat)}
     return {"REPORTES_DATABASE_URL": url, "REPORTES_ROL": LECTOR, "TELEGRAM_BOT_TOKEN": TOKEN,
             "TELEGRAM_CHAT_ID_ADMIN": ADMIN, "TELEGRAM_CHAT_IDS": ",".join(DUENOS), "PDF_FIRMA_SECRETO": SECRETO,
             "ENTRADA_FIRMA": firma.firmar(SECRETO, entradas),

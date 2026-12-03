@@ -4,6 +4,10 @@ El repositorio es público y las entradas del flujo se ven, así que el chat no
 viaja: viaja `destino_ref`, que solo se puede resolver con el secreto y la
 lista de chats autorizados. `firma` cubre todas las entradas.
 
+Un pedido vale poco tiempo: `emitido` es la hora en que el bot lo firmó, y el
+flujo no atiende uno de más de 15 minutos ni uno con la hora adelantada más
+de 2 (auditoría A4a-01). Así, volver a ejecutar un pedido viejo no envía nada.
+
 El bot calcula lo mismo en `bot/`: el formato exacto y los vectores de prueba
 están en `spec/features/005-pdf-a-pedido/plan.md` §1.1. Si algo cambia aquí,
 cambia allá.
@@ -17,14 +21,22 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import re
 from collections.abc import Iterable, Mapping
+from datetime import datetime, timedelta, timezone
 
 SECRETO_ENV = "PDF_FIRMA_SECRETO"
 SECRETO_MINIMO = 32  # caracteres
 LARGO_REF = 22  # 132 bits del HMAC: no se adivina ni se prueba chat por chat sin el secreto
 
 # Las entradas que se firman, en orden alfabético: el orden del mensaje.
-ENTRADAS = ("categorias", "desde", "destino_ref", "hasta", "productos")
+ENTRADAS = ("categorias", "desde", "destino_ref", "emitido", "hasta", "productos")
+
+# `emitido`: UTC, ISO 8601 al segundo y con «Z». Ni milisegundos ni «+00:00».
+FORMATO_EMITIDO = "%Y-%m-%dT%H:%M:%SZ"
+_EMITIDO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+MAX_ANTIGUEDAD = timedelta(minutes=15)
+MAX_ADELANTO = timedelta(minutes=2)  # por si el reloj del bot va un poco adelantado
 
 
 class ErrorSecreto(RuntimeError):
@@ -61,6 +73,21 @@ def referencia(secreto: str, chat: str) -> str:
     return _hmac(secreto, _bytes(chat))[:LARGO_REF]
 
 
+def escribir_emitido(instante: datetime) -> str:
+    """La hora de un pedido tal como se firma: `2026-12-02T15:04:05Z`."""
+    return instante.astimezone(timezone.utc).strftime(FORMATO_EMITIDO)
+
+
+def leer_emitido(valor: str) -> datetime | None:
+    """El instante de `emitido`, o nada si no tiene exactamente ese formato."""
+    if not _EMITIDO.fullmatch(valor):
+        return None
+    try:
+        return datetime.strptime(valor, FORMATO_EMITIDO).replace(tzinfo=timezone.utc)
+    except ValueError:  # el mes 13, el día 31 de un mes de 30…
+        return None
+
+
 def secreto_de(entorno: Mapping[str, str]) -> str:
     secreto = entorno.get(SECRETO_ENV, "").strip()
     if len(secreto) < SECRETO_MINIMO:
@@ -73,12 +100,26 @@ def entradas_de(entorno: Mapping[str, str]) -> dict[str, str]:
     return {clave: entorno.get(f"ENTRADA_{clave.upper()}", "") for clave in ENTRADAS}
 
 
-def chat_del_pedido(entorno: Mapping[str, str], chats: Iterable[str]) -> str:
-    """El chat que hizo el pedido. Primero la firma y después el destino, los dos en tiempo constante."""
+def chat_del_pedido(entorno: Mapping[str, str], chats: Iterable[str], ahora: datetime, *,
+                    gracia: timedelta = timedelta(0)) -> str:
+    """El chat que hizo el pedido.
+
+    Primero la firma, después la hora del pedido y al final el destino. La
+    firma y el destino se comparan en tiempo constante. `ahora` lleva su zona.
+    `gracia` alarga la antigüedad permitida: la usa el aviso de respaldo, que
+    corre al final de un flujo que ya aceptó el pedido.
+    """
     secreto = secreto_de(entorno)
     entradas = entradas_de(entorno)
     if not hmac.compare_digest(_bytes(firmar(secreto, entradas)), _bytes(entorno.get("ENTRADA_FIRMA", ""))):
         raise PedidoAjeno("firma inválida")
+    emitido = leer_emitido(entradas["emitido"])
+    if emitido is None:
+        raise PedidoAjeno("hora del pedido inválida")
+    if ahora - emitido > MAX_ANTIGUEDAD + gracia:
+        raise PedidoAjeno("pedido vencido")
+    if emitido - ahora > MAX_ADELANTO:
+        raise PedidoAjeno("pedido con la hora adelantada")
     recibida = _bytes(entradas["destino_ref"])
     encontrado = None
     for chat in chats:  # sin salir antes: tarda igual esté donde esté

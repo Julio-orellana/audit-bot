@@ -12,7 +12,7 @@ import logging
 import re
 import subprocess
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -34,6 +34,7 @@ Q = Decimal
 D = dp.D
 SECRETO = "secreto-de-prueba-que-no-debe-salir"
 BIEN = {"productos": "1", "categorias": "", "desde": D.isoformat(), "hasta": D.isoformat()}
+HACE_UN_MINUTO = firma.escribir_emitido(JUEVES - timedelta(minutes=1))  # la hora del pedido: el flujo corre a JUEVES
 
 
 def _inventario(producto_id, nombre, base, existencias=None, alcanza=None, **cambios) -> dict:
@@ -97,7 +98,7 @@ class Corrida:
         return self.datos
 
     def __call__(self, chat=DUENOS[0], entorno=None, ahora=JUEVES, **entradas) -> int:
-        valores = {**BIEN, "destino_ref": firma.referencia(SECRETO, chat), **entradas}
+        valores = {**BIEN, "destino_ref": firma.referencia(SECRETO, chat), "emitido": HACE_UN_MINUTO, **entradas}
         completo = {**ENTORNO, "PDF_FIRMA_SECRETO": SECRETO, "GITHUB_OUTPUT": str(self.resultado),
                     "ENTRADA_FIRMA": firma.firmar(SECRETO, valores),
                     **{f"ENTRADA_{k.upper()}": v for k, v in valores.items()}, **(entorno or {})}
@@ -151,6 +152,18 @@ def test_ca4_termina_sin_leer_ni_enviar_nada(corrida, chat, entorno, causa):
     afirmar(corrida(chat, entorno=entorno) == 0, "termina con código 0")
     afirmar(not corrida.telegram.llamadas and not corrida.abierta, "ni Telegram ni la base")
     afirmar_igual(corrida.salida.getvalue(), f"[reporte] {causa}. No se envió nada.\n", "una sola línea en el registro")
+
+
+@pytest.mark.parametrize(("despues", "causa"), [
+    (timedelta(minutes=16), "Pedido vencido"), (timedelta(days=30), "Pedido vencido"),
+    (-timedelta(minutes=4), "Pedido con la hora adelantada"),
+], ids=["16 minutos después", "30 días después", "con la hora adelantada"])
+def test_a4a_01_el_mismo_pedido_no_sirve_mas_tarde(corrida, despues, causa):
+    """Las mismas entradas y la misma firma: a su hora llega el PDF; después, nada."""
+    afirmar(corrida() == 0 and len(corrida.enviados) == 1, "a su hora, llega")
+    afirmar(corrida(ahora=JUEVES + despues) == 0, "termina con código 0")
+    afirmar(len(corrida.enviados) == 1 and corrida.abierta == 1, "ni otro envío ni otra lectura de la base")
+    afirmar_igual(corrida.salida.getvalue().splitlines()[-1], f"[reporte] {causa}. No se envió nada.", "el registro")
 
 
 # ------------------------------------------------------------------ entradas (aunque vengan firmadas)
@@ -319,16 +332,25 @@ class UrlFalsa:
 
 def test_r5_el_aviso_de_respaldo(tmp_path):
     """Si falla la instalación o se acaba el tiempo, avisa el paso que solo usa la biblioteca estándar."""
-    valores = {**BIEN, "destino_ref": firma.referencia(SECRETO, DUENOS[0])}
+    valores = {**BIEN, "destino_ref": firma.referencia(SECRETO, DUENOS[0]), "emitido": HACE_UN_MINUTO}
     entorno = {**ENTORNO, "PDF_FIRMA_SECRETO": SECRETO, "ENTRADA_FIRMA": firma.firmar(SECRETO, valores),
                **{f"ENTRADA_{k.upper()}": v for k, v in valores.items()}}
     url, salida = UrlFalsa(), io.StringIO()
-    afirmar(aviso_pedido.main(entorno=entorno, abrir_url=url, salida=salida) == 0, "termina bien")
+    afirmar(aviso_pedido.main(entorno=entorno, ahora=JUEVES, abrir_url=url, salida=salida) == 0, "termina bien")
     afirmar_igual(url.llamadas, AVISOS, "los mismos textos")
     afirmar_igual(salida.getvalue(), "[reporte] Avisos enviados.\n", "el registro, sin datos")
     ajeno = UrlFalsa()
-    aviso_pedido.main(entorno={**entorno, "ENTRADA_PRODUCTOS": "2"}, abrir_url=ajeno, salida=salida)
+    aviso_pedido.main(entorno={**entorno, "ENTRADA_PRODUCTOS": "2"}, ahora=JUEVES, abrir_url=ajeno, salida=salida)
     afirmar(not ajeno.llamadas, "con una firma inválida no le escribe a nadie")
+    # A4a-01: el respaldo corre al final de un flujo que ya aceptó el pedido, así que tiene su margen.
+    tarde = UrlFalsa()
+    aviso_pedido.main(entorno=entorno, ahora=JUEVES + timedelta(minutes=20), abrir_url=tarde, salida=salida)
+    afirmar_igual(tarde.llamadas, AVISOS, "a los 21 minutos del pedido todavía avisa")
+    viejo = UrlFalsa()
+    afirmar(aviso_pedido.main(entorno=entorno, ahora=JUEVES + timedelta(days=30), abrir_url=viejo, salida=salida) == 0,
+            "un pedido viejo termina bien")
+    afirmar(not viejo.llamadas, "y no le escribe a nadie")
+    afirmar_igual(salida.getvalue().splitlines()[-1], "[reporte] No se avisó a nadie: pedido vencido.", "el registro")
 
 
 def test_el_aviso_de_respaldo_no_necesita_dependencias():

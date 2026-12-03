@@ -32,6 +32,10 @@ on:
         description: 'Último día, AAAA-MM-DD'
         required: true
         type: string
+      emitido:
+        description: 'Hora del pedido en UTC, AAAA-MM-DDTHH:MM:SSZ'
+        required: true
+        type: string
       destino_ref:
         description: 'Referencia firmada del chat'
         required: true
@@ -60,6 +64,7 @@ jobs:
       ENTRADA_CATEGORIAS: ${{ inputs.categorias }}
       ENTRADA_DESDE: ${{ inputs.desde }}
       ENTRADA_HASTA: ${{ inputs.hasta }}
+      ENTRADA_EMITIDO: ${{ inputs.emitido }}
       ENTRADA_DESTINO_REF: ${{ inputs.destino_ref }}
       ENTRADA_FIRMA: ${{ inputs.firma }}
     steps:

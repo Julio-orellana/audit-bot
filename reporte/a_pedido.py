@@ -4,10 +4,12 @@
 
 Lo corre `.github/workflows/pdf-a-pedido.yml`. Las entradas llegan por `env`:
 `ENTRADA_PRODUCTOS`, `ENTRADA_CATEGORIAS`, `ENTRADA_DESDE`, `ENTRADA_HASTA`,
-`ENTRADA_DESTINO_REF` y `ENTRADA_FIRMA`. El orden importa (plan §1.4):
+`ENTRADA_EMITIDO`, `ENTRADA_DESTINO_REF` y `ENTRADA_FIRMA`. El orden importa
+(plan §1.4):
 
-1. Se comprueba la firma y se busca el chat. Si algo no coincide, termina con
-   código 0, sin leer la base ni escribirle a nadie (CA-4).
+1. Se comprueba la firma, que el pedido sea reciente (`emitido`) y se busca el
+   chat. Si algo no coincide, termina con código 0, sin leer la base ni
+   escribirle a nadie (CA-4).
 2. Se validan las entradas: ids numéricos, fechas ISO y hasta 92 días.
 3. Se lee la base, se arma el PDF completo y se envía **solo a ese chat** (R4).
 4. Si algo de 2 o 3 falla, Julio y el chat reciben un texto fijo (R5) y el
@@ -193,7 +195,7 @@ def main(
     telegram: Telegram | None = None
     try:
         try:
-            chat = firma.chat_del_pedido(entorno, chats)
+            chat = firma.chat_del_pedido(entorno, chats, ahora)
         except firma.PedidoAjeno as error:
             registro(f"{str(error).capitalize()}. No se envió nada.")
             return SALIO_BIEN

@@ -1,12 +1,12 @@
 # 005 · Tareas
 
 ## H1 · PDF y flujo (Claude Code)
-- [ ] T1. Copiar spec, plan y tasks a `spec/features/005-pdf-a-pedido/`.
-- [ ] T2. `db/consultas/ventas_por_dia.sql` + CONTRATO §3 + pruebas contra Postgres con los casos de referencia.
-- [ ] T3. `reporte/a_pedido.py`: firma, destino, datos, PDF, envío y R5.
-- [ ] T4. Plantilla del PDF de producto o categoría y muestras con datos inventados en `reporte/muestras/`.
-- [ ] T5. `.github/workflows/pdf-a-pedido.yml` + actionlint.
-- [ ] T6. Pruebas: firma alterada (CA-4), destino desconocido, suma por día = total (CA-2), un día y varios días, sin ventas, registros sin datos (CA-3).
+- [x] T1. Copiar spec, plan y tasks a `spec/features/005-pdf-a-pedido/`.
+- [x] T2. `db/consultas/ventas_por_dia.sql` + CONTRATO §3 + pruebas contra Postgres con los casos de referencia.
+- [x] T3. `reporte/a_pedido.py`: firma, destino, datos, PDF, envío y R5.
+- [x] T4. Plantilla del PDF de producto o categoría y muestras con datos inventados en `reporte/muestras/`.
+- [x] T5. `.github/workflows/pdf-a-pedido.yml` + actionlint.
+- [x] T6. Pruebas: firma alterada (CA-4), destino desconocido, suma por día = total (CA-2), un día y varios días, sin ventas, registros sin datos (CA-3).
 
 ## H2 · Bot (Claude Code)
 - [ ] T7. Intención «pdf» en el diccionario y herramienta `pedir_pdf` (esquema estricto).

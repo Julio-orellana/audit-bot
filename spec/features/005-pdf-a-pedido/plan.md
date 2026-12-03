@@ -20,6 +20,39 @@
    - consulta, arma el PDF y lo manda con `sendDocument` a ese chat;
    - si falla, ejecuta R5.
 
+### 1.1 La firma: formato exacto
+
+El bot y `reporte/firma.py` calculan lo mismo. `HMAC` es HMAC-SHA256, y su resultado se escribe siempre en **base64url sin relleno** (43 caracteres: `A–Z a–z 0–9 - _`, sin `=`).
+
+- **Secreto:** el texto de `PDF_FIRMA_SECRETO` en UTF-8, sin espacios ni saltos en los extremos (`trim`) y de 32 caracteres o más. Se usa como texto: aunque parezca hexadecimal, no se decodifica.
+- **`destino_ref`** = los primeros 22 caracteres de `HMAC(secreto, chat_id)`. El `chat_id` va como texto decimal, con su `-` si es un grupo.
+- **`firma`** = `HMAC(secreto, mensaje)` completo. El mensaje tiene las cinco entradas en orden alfabético, una por línea como `clave=valor`, unidas con `\n` y sin salto al final. Las vacías también van (`categorias=`). `firma` no se firma a sí misma.
+- **Valores:** `productos` y `categorias` son ids numéricos separados por comas, sin espacios. `desde` y `hasta` son `AAAA-MM-DD`. Se firma el mismo texto que se manda en `inputs`, sin cambiarle nada.
+- **Qué se acepta:** de 1 a 5 productos o de 1 a 3 categorías, nunca las dos cosas, y hasta 92 días. Las dos listas vacías con `desde` = `hasta` piden el reporte diario de ese día.
+
+Vectores de prueba (datos inventados). Los comprueba `reporte/pruebas/test_firma.py`, y el bot debe dar lo mismo:
+
+| | Vector 1: dos productos, un día | Vector 2: una categoría, tres días, un grupo |
+| --- | --- | --- |
+| secreto | `secreto-de-prueba-0123456789abcdef` | el mismo |
+| chat_id | `123456789` | `-1001234567890` |
+| `productos` | `12,34` | (vacío) |
+| `categorias` | (vacío) | `7` |
+| `desde` | `2026-12-01` | `2026-11-30` |
+| `hasta` | `2026-12-01` | `2026-12-02` |
+| **`destino_ref`** | `FdL4GEfE_VWdFFYjvuYHxx` | `fnkwuHDOtWWVfGevgH36Sn` |
+| **`firma`** | `z2NgONm5cNmXeE4uO1OyPjV9ydHALdI5EKEZ__DMLOk` | `ebrqnEfM3bXXbbPDD6F6DnkzrC4xeqdaIzcbhRnEFdU` |
+
+El mensaje del vector 1, tal como se firma:
+
+```text
+categorias=
+desde=2026-12-01
+destino_ref=FdL4GEfE_VWdFFYjvuYHxx
+hasta=2026-12-01
+productos=12,34
+```
+
 ## 2. Consultas
 
 - Se reusan `ventas_unidades_base.sql`, `ventas_por_categoria.sql`, `existencias.sql` y `perdidas.sql`.
@@ -34,6 +67,9 @@
 
 - **Entradas del flujo visibles** (repositorio público): por eso van solo ids, fechas y referencias firmadas (R2).
 - **Abuso:** topes R3, y nada más que chats autorizados (R4).
+- **Tercer pedido seguido del mismo chat:** GitHub guarda una sola ejecución en espera por grupo de concurrencia. Si un chat pide tres PDF mientras sale el primero, el segundo se cancela sin aviso. `queue: max` lo evitaría, pero `actionlint` 1.7.12 todavía no lo acepta. El bot puede no disparar otro mientras haya uno en camino.
+- **Fallas fuera de Python** (instalación o tiempo límite): las avisa el paso «Avisar si falló» (`reporte/aviso_pedido.py`), que solo usa la biblioteca estándar y vuelve a comprobar la firma.
+- **`PDF_FIRMA_SECRETO` distinto en el Worker y en GitHub:** todos los pedidos terminan en «firma inválida», en verde y sin avisar a nadie (CA-4). Si no llega ningún PDF, es lo primero que hay que revisar.
 - **Retrasos de GitHub:** workflow_dispatch suele arrancar enseguida, a diferencia de schedule. Si a los 10 minutos no llegó, el usuario puede volver a pedirlo; el tope cuenta solo los envíos que sí salieron.
 
 ## 5. Orden

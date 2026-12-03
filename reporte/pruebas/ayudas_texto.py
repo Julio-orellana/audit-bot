@@ -164,15 +164,21 @@ def operador_color(color) -> bytes:
 
 
 def afirmar_cuatro_paginas_dentro_de_margenes(documento: bytes, que: str) -> None:
-    """CA-2: 4 páginas A4; ningún texto fuera de los márgenes ni de menos de 9 pt; todo en Montserrat."""
+    """CA-2 del reporte diario: siempre 4 páginas."""
+    __tracebackhide__ = True
+    afirmar(paginas(documento) == pdf.PAGINAS, f"{que}: exactamente 4 páginas")
+    afirmar_dentro_de_margenes(documento, que)
+
+
+def afirmar_dentro_de_margenes(documento: bytes, que: str) -> None:
+    """Páginas A4; ningún texto fuera de los márgenes ni de menos de 9 pt; todo en Montserrat."""
     __tracebackhide__ = True
     lector = PdfReader(io.BytesIO(documento))
-    afirmar(len(lector.pages) == pdf.PAGINAS, f"{que}: exactamente 4 páginas")
     for p in lector.pages:
         ancho, alto = float(p.mediabox.width), float(p.mediabox.height)
         afirmar(abs(ancho - pdf.W) < 0.5 and abs(alto - pdf.H) < 0.5, f"{que}: cada página es A4")
     todos = trozos(documento)
-    afirmar(all(sum(t.pagina == n for t in todos) > 0 for n in range(1, 5)), f"{que}: ninguna página en blanco")
+    afirmar(all(sum(t.pagina == n for t in todos) > 0 for n in range(1, len(lector.pages) + 1)), f"{que}: ninguna página en blanco")
     tolerancia = 0.5
     fuera = [t for t in todos if t.x0 < pdf.M - tolerancia or t.x1 > pdf.W - pdf.M + tolerancia
              or t.y0 < pdf.M - tolerancia or t.y1 > pdf.H - pdf.M + tolerancia]

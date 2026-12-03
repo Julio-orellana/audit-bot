@@ -413,6 +413,8 @@ def _tabla(l: _Lienzo, x: float, y: float, ancho_total: float, columnas: list[Co
     for fila in filas:
         lineas = _lineas_fila(fila, columnas, anchos)
         alto = _alto_fila(lineas)
+        if fila.tono == "fuerte":
+            l.rect(x, y - alto, ancho_total, alto, GRIS)
         cx = x
         for texto_lineas, col, ancho in zip(lineas, columnas, anchos):
             yy = y - 15
@@ -424,7 +426,7 @@ def _tabla(l: _Lienzo, x: float, y: float, ancho_total: float, columnas: list[Co
                 if col.alinear == "right":
                     l.texto(cx + ancho - _PAD, yy, linea, 9.5, fuente, color, "right")
                 else:
-                    l.texto(cx + _PAD, yy, linea, 9.5, NORMAL, color)
+                    l.texto(cx + _PAD, yy, linea, 9.5, SEMI if fila.tono == "fuerte" else NORMAL, color)
                 yy -= _LEADING
             cx += ancho
         y -= alto

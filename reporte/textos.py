@@ -489,6 +489,8 @@ _GRAFICO = {
 MAX_IMPORTANTE = 3  # frases de «Para revisar» en la página 1 (spec §3)
 NADA_PENDIENTE = "NADA PENDIENTE DE REVISAR"
 SIN_VENTAS = "SIN VENTAS REGISTRADAS"  # el título del aviso
+SELLO_MUESTRA = "MUESTRA · datos de prueba"
+PIE_MUESTRA = "Muestra hecha con datos de prueba, para revisar el diseño. No son datos del bar."
 INICIO_PIE = "Datos registrados en el sistema hasta"
 
 
@@ -503,10 +505,10 @@ class Tarjeta:
 
 @dataclass(frozen=True)
 class Fila:
-    """Una fila de tabla, ya escrita. `tono` gris = fila secundaria (confirmada después)."""
+    """Una fila de tabla, ya escrita. `tono` gris = fila secundaria; fuerte = total de un grupo (PDF a pedido)."""
 
     celdas: tuple[str, ...]
-    tono: str = "normal"  # normal | gris
+    tono: str = "normal"  # normal | gris | fuerte
 
 
 @dataclass(frozen=True)
@@ -747,17 +749,20 @@ def _filas_existencias(filas: Sequence[Mapping], p: Periodo) -> tuple[Fila, ...]
     return tuple(resultado)
 
 
+def motivo_perdida(fila: Mapping) -> str:
+    if fila["origen"] == "faltante_confirmado":
+        # El motivo de un faltante confirmado lo escribe Audit App solo
+        # («Ajuste confirmado por revisión de la discrepancia…»): no se muestra.
+        return "Faltó en el conteo (ya revisado)"
+    return _capital(limpiar(fila.get("motivo"))) or "Sin motivo escrito"
+
+
 def _filas_perdidas(perdidas: Sequence[Mapping], confirmadas: Sequence[Mapping], p: Periodo,
                     centavos: bool) -> tuple[Fila, ...]:
     filas = []
     for f in perdidas:
-        if f["origen"] == "faltante_confirmado":
-            # El motivo de un faltante confirmado lo escribe Audit App solo
-            # («Ajuste confirmado por revisión de la discrepancia…»): no se muestra.
-            motivo = "Faltó en el conteo (ya revisado)"
-        else:
-            motivo = _capital(limpiar(f.get("motivo"))) or "Sin motivo escrito"
-        filas.append(Fila((limpiar(f["producto"]), motivo, entero(f["cantidad"]), dinero(f["costo"], centavos))))
+        filas.append(Fila((limpiar(f["producto"]), motivo_perdida(f), entero(f["cantidad"]),
+                           dinero(f["costo"], centavos))))
     for f in confirmadas:
         motivo = (f"Faltó en el conteo del {dia_corto(f['fecha'], p.hasta)}; se confirmó "
                   f"{_ESTE_MINUSCULA[p.tipo]} y ya está sumado a ese día")
@@ -832,7 +837,7 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
         titulo=TITULOS[p.tipo],
         periodo_texto=_periodo_texto(p),
         titulo_corto=f"{_NOMBRE[p.tipo]} · {_periodo_texto(p)[:1].lower()}{_periodo_texto(p)[1:]}",
-        muestra="MUESTRA · datos de prueba" if muestra else None,
+        muestra=SELLO_MUESTRA if muestra else None,
         sin_ventas=None if hubo_ventas else _sin_ventas(p),
         tarjetas=(
             Tarjeta("VENDIÓ", dinero(vendio, centavos), _comparacion(comparado, p), False, "Q"),
@@ -868,8 +873,7 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
         perdidas_vacio=f"{_ESTE[p.tipo]} no se registró nada perdido.",
         perdidas_nota=AL_COSTO,
         pie=_pie(leido["corte"], p),
-        pie_muestra=("Muestra hecha con datos de prueba, para revisar el diseño. No son datos del bar."
-                     if muestra else None),
+        pie_muestra=PIE_MUESTRA if muestra else None,
         leyenda=_leyenda(p, dinero(ganancia, centavos), dinero(perdida, centavos), len(revisar)),
         nombre_archivo=nombre_archivo_periodo(p),
     )

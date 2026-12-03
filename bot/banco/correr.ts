@@ -9,6 +9,8 @@
 //   npm run banco -- --modelo=real                         → el modelo de desarrollo de wrangler.toml
 //   npm run banco -- --modelo=real --modelo-id=gpt-6-luna  → otro modelo del mismo proveedor
 //   npm run banco -- --modelo=real --proveedor=anthropic --modelo-id=claude-haiku-5-5
+//   --esfuerzo=none|low|medium|high                        → reasoning.effort de OpenAI (por defecto, el
+//                                                            MODELO_ESFUERZO de wrangler.toml de ese modelo)
 //   --precio-entrada=0.10 --precio-salida=0.50             → USD por millón de tokens, para el costo
 //                                                            (por defecto, los de wrangler.toml si el modelo está ahí)
 //   npm run banco -- --modelo=real --en-seco               → sin clave ni red: comprueba que todo carga
@@ -56,7 +58,7 @@ const catalogo = construirCatalogo(leer<CatalogoJson>("catalogo.json"));
 // El modelo real: configuración de wrangler.toml, clave del entorno
 // ---------------------------------------------------------------------------
 
-interface Entorno { proveedor?: string; modeloId?: string; precioEntrada?: string; precioSalida?: string }
+interface Entorno { proveedor?: string; modeloId?: string; esfuerzo?: string; precioEntrada?: string; precioSalida?: string }
 
 /** Lee de wrangler.toml las variables del modelo: las de desarrollo (`[vars]`) y las de cada `[env.<nombre>.vars]`. */
 function entornosDeWrangler(): Entorno[] {
@@ -75,13 +77,13 @@ function entornosDeWrangler(): Entorno[] {
   }
   // `[vars]` primero: es el entorno por defecto.
   return [...entornos.entries()].sort(([a], [b]) => Number(b === "vars") - Number(a === "vars")).map(([, v]) => ({
-    proveedor: v.MODELO_PROVEEDOR, modeloId: v.MODELO_ID, precioEntrada: v.PRECIO_ENTRADA_USD_MTOK, precioSalida: v.PRECIO_SALIDA_USD_MTOK,
+    proveedor: v.MODELO_PROVEEDOR, modeloId: v.MODELO_ID, esfuerzo: v.MODELO_ESFUERZO, precioEntrada: v.PRECIO_ENTRADA_USD_MTOK, precioSalida: v.PRECIO_SALIDA_USD_MTOK,
   }));
 }
 
 const VARIABLE_CLAVE: Record<string, string> = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY" };
 
-async function prepararModeloReal(): Promise<{ modelo: ModeloReal; proveedor: string; precios: [number, number] | null }> {
+async function prepararModeloReal(): Promise<{ modelo: ModeloReal; proveedor: string; precios: [number, number] | null; esfuerzo: string }> {
   const entornos = entornosDeWrangler();
   const desarrollo = entornos[0] ?? {};
   const proveedor = (argumentos.get("proveedor") || desarrollo.proveedor || "").toLowerCase();
@@ -104,14 +106,14 @@ async function prepararModeloReal(): Promise<{ modelo: ModeloReal; proveedor: st
   const { HERRAMIENTAS } = await import("../src/herramientas/index.ts");
   const { crearAdaptador } = await import("../src/modelo/index.ts");
   const { modeloReal } = await import("./modelo_real.ts");
-  const adaptador = crearAdaptador({ MODELO_PROVEEDOR: proveedor, MODELO_ID: modeloId, [variable]: clave });
-
   // Precios: los de la línea de comandos o, si el modelo es el de algún entorno de wrangler.toml, los suyos.
   const conocido = entornos.find(e => e.modeloId === modeloId && (e.proveedor ?? desarrollo.proveedor) === proveedor);
+  const esfuerzo = argumentos.get("esfuerzo") || conocido?.esfuerzo || "";
+  const adaptador = crearAdaptador({ MODELO_PROVEEDOR: proveedor, MODELO_ID: modeloId, MODELO_ESFUERZO: esfuerzo, [variable]: clave });
   const entrada = Number(argumentos.get("precio-entrada") || conocido?.precioEntrada);
   const salida = Number(argumentos.get("precio-salida") || conocido?.precioSalida);
   const precios: [number, number] | null = Number.isFinite(entrada) && Number.isFinite(salida) ? [entrada, salida] : null;
-  return { modelo: modeloReal({ adaptador, herramientas: HERRAMIENTAS }), proveedor, precios };
+  return { modelo: modeloReal({ adaptador, herramientas: HERRAMIENTAS }), proveedor, precios, esfuerzo };
 }
 
 /** `--en-seco`: una pregunta contra un proveedor de mentira, para comprobar la carga y la petición. */
@@ -133,13 +135,23 @@ async function probarEnSeco(modelo: ModeloReal, proveedor: string): Promise<neve
   process.exit(bien ? 0 : 1);
 }
 
-function seccionDeCorrida(modelo: ModeloReal, proveedor: string, precios: [number, number] | null, casos: number): string {
+/** Mediana, p95 y promedio de las peticiones al proveedor, en ms. */
+function resumenDeTiempos(tiempos: readonly number[]): string {
+  if (tiempos.length === 0) return "sin peticiones";
+  const orden = [...tiempos].sort((a, b) => a - b);
+  const percentil = (p: number) => Math.round(orden[Math.min(orden.length - 1, Math.ceil(p * orden.length) - 1)]!);
+  return `mediana ${percentil(0.5)} ms | p95 ${percentil(0.95)} ms | promedio ${Math.round(orden.reduce((a, b) => a + b, 0) / orden.length)} ms`;
+}
+
+function seccionDeCorrida(modelo: ModeloReal, proveedor: string, precios: [number, number] | null, casos: number, esfuerzo: string): string {
   const uso = modelo.uso();
   const lineas = [
     "## Corrida con el modelo real", "",
     `- Proveedor y modelo: \`${proveedor}\` · \`${modelo.nombre}\`.`,
     `- Fecha de la corrida: ${new Date().toISOString().slice(0, 10)}.`,
     `- Peticiones al proveedor: ${uso.peticiones} (${uso.reintentos} reintentos).`,
+    `- Esfuerzo de razonamiento: ${esfuerzo || "el del modelo"}.`,
+    `- Tiempo por petición: ${resumenDeTiempos(modelo.tiempos())}.`,
     `- Tokens: ${uso.entrada} de entrada y ${uso.salida} de salida.`,
     `- Elementos que devolvió el proveedor: ${Object.entries(modelo.elementos()).map(([t, n]) => `${t} ${n}`).join(", ") || "—"}.`,
   ];
@@ -182,7 +194,7 @@ try {
 const nombreArchivo = modelo.nombre.replace(/[^A-Za-z0-9._-]+/g, "-");
 const sufijo = conjunto === "nucleo" ? "" : `-${conjunto}`;
 const salida = resolve(argumentos.get("salida") ?? join(carpeta, `resultados-${nombreArchivo}${sufijo}.md`));
-writeFileSync(salida, informeMarkdown(resultado, conjunto) + (real ? `\n${seccionDeCorrida(real.modelo, real.proveedor, real.precios, resultado.casos.length)}` : ""));
+writeFileSync(salida, informeMarkdown(resultado, conjunto) + (real ? `\n${seccionDeCorrida(real.modelo, real.proveedor, real.precios, resultado.casos.length, real.esfuerzo)}` : ""));
 
 const m = resultado.metricas;
 console.log(`${modelo.nombre} · conjunto ${conjunto}: ${m.ok}/${m.total} casos correctos · ${m.cumple ? "CUMPLE" : "NO CUMPLE"} §8`);
@@ -194,6 +206,7 @@ for (const c of fallasProveedor) console.log(`  Falla del proveedor en ${c.salid
 if (real) {
   const uso = real.modelo.uso();
   const costo = real.precios ? (uso.entrada * real.precios[0] + uso.salida * real.precios[1]) / 1_000_000 : null;
+  console.log(`  Esfuerzo: ${real.esfuerzo || "el del modelo"} | por petición: ${resumenDeTiempos(real.modelo.tiempos())}`);
   console.log(`  Elementos del proveedor: ${JSON.stringify(real.modelo.elementos())}`);
   console.log(`  ${uso.peticiones} peticiones · ${uso.entrada} + ${uso.salida} tokens${costo === null ? "" : ` · US$${costo.toFixed(4)}`}`);
 }

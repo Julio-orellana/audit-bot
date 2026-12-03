@@ -241,10 +241,10 @@ describe("banco completo: las tablas de §4 a §7", () => {
     }
   });
 
-  test("hay 84 casos de núcleo y 181 en el completo, que incluye al núcleo", () => {
+  test("hay 84 casos de núcleo y 184 en el completo, que incluye al núcleo", () => {
     expect(nucleo.casos).toHaveLength(84);
-    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(181);
-    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(97);
+    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(184);
+    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(100);
     expect(filtrarConjunto(banco, "completo").referencia).toBe(nucleo.referencia);
   });
 

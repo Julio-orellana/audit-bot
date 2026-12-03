@@ -271,7 +271,7 @@ Columnas, en este orden:
 - suman los lotes del producto base con (`ocurrido_en`, `id`) menor o igual que los del lote: dos lotes con el mismo `ocurrido_en` se ordenan por `id`, y el propio lote ya está sumado;
 - restan todas las salidas (ventas, mermas y ajustes, con su signo) con `ocurrido_en` menor o igual que el del lote: las del producto base y las de cada derivado directo por su factor **actual**. Una salida con el mismo `ocurrido_en` que el lote ya está descontada.
 
-Con esto, si después del lote no hay más compras ni salidas del producto, `existencias_despues` es igual a `existencias().existencias` de su base.
+Con esto, si después del lote no hay más compras ni salidas del producto ni de sus presentaciones, `existencias_despues` es igual a `existencias().existencias` de su base.
 
 - **Lote de un derivado.** Audit App no deja registrarlo (`LoteCompra.clean()`), y ni `stock_teorico()` ni `existencias()` lo suman a su base. Si existiera, su fila sale con `cantidad_base = cantidad × factor`, pero `existencias_despues` es lo que tenía la base en ese instante, **sin** ese lote: así cuadra con lo que después dirá `existencias()`.
 - **Nula** solo si el producto base del lote es a su vez un derivado (Audit App no deja encadenarlos): `existencias()` tampoco le da existencias a esa base.

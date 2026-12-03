@@ -7,7 +7,8 @@
 # las valida antes de usarlas (plan §1.1): nunca van dentro de un `run`.
 #
 # Es otro flujo que el reporte diario, con su propia concurrencia: no toca las
-# marcas `enviado-…` ni espera a que termine (R6).
+# marcas `enviado-…` ni espera a que termine (R6). El límite de un pedido en
+# curso por chat lo pone el bot, no este flujo (decisión de Julio, 3/12/2026).
 name: PDF a pedido
 
 on:
@@ -43,8 +44,10 @@ on:
 permissions:
   contents: read
 
+# Un grupo por ejecución: GitHub nunca cancela un pedido. La firma no sirve de
+# grupo porque dos pedidos iguales llevan la misma.
 concurrency:
-  group: pdf-a-pedido-${{ inputs.destino_ref }}
+  group: pdf-a-pedido-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:

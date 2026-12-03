@@ -30,7 +30,7 @@ Con el mismo estilo del reporte diario (A4, Montserrat y los colores del reporte
 
 - **Sin comillas angulares** (« ») en ningún texto del PDF. Los nombres van tal cual, y donde haga falta resaltar algo se usan mayúsculas o negrita.
 - **MAYÚSCULAS para lo importante:** títulos de sección, rótulos de cifras clave (VENDIÓ, GANANCIA, PÉRDIDAS, QUEDAN) y avisos. Nunca párrafos enteros.
-- **Rojo (#D92D20) solo para situaciones puntuales:** pérdidas (monto y rótulo), faltantes, alertas, cosas para revisar, registros tardíos y las bajas en una comparación (▼). Si no hay pérdidas ni alertas, nada va en rojo.
+- **Rojo (#D92D20) solo para situaciones puntuales:** pérdidas (monto y rótulo), faltantes, alertas, cosas para revisar, registros tardíos, las bajas en una comparación (▼) y la ganancia o las existencias en negativo (decisión de Julio, 3/12/2026). Si no hay pérdidas ni alertas, nada va en rojo.
 
 ## Reglas
 

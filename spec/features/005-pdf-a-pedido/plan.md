@@ -13,7 +13,7 @@
 3. **Flujo `pdf-a-pedido.yml`:**
    - entradas: `productos`, `categorias`, `desde`, `hasta`, `destino_ref`, `firma`;
    - checkout, Python, `python -m reporte.a_pedido`;
-   - con `concurrency: pdf-a-pedido-${{ inputs.destino_ref }}` y `timeout-minutes: 10`.
+   - con `concurrency: pdf-a-pedido-${{ github.run_id }}` (un grupo por pedido, para que GitHub nunca cancele uno; decisión de Julio, 3/12/2026) y `timeout-minutes: 10`.
 4. **`reporte/a_pedido.py`:**
    - verifica la firma; si no coincide, termina con código 0 sin enviar nada y registra solo «firma inválida»;
    - resuelve `destino_ref` contra `TELEGRAM_CHAT_IDS` y `TELEGRAM_CHAT_ID_ADMIN`; si no coincide ninguno, termina igual;
@@ -67,7 +67,7 @@ productos=12,34
 
 - **Entradas del flujo visibles** (repositorio público): por eso van solo ids, fechas y referencias firmadas (R2).
 - **Abuso:** topes R3, y nada más que chats autorizados (R4).
-- **Tercer pedido seguido del mismo chat:** GitHub guarda una sola ejecución en espera por grupo de concurrencia. Si un chat pide tres PDF mientras sale el primero, el segundo se cancela sin aviso. `queue: max` lo evitaría, pero `actionlint` 1.7.12 todavía no lo acepta. El bot puede no disparar otro mientras haya uno en camino.
+- **Varios pedidos seguidos del mismo chat:** el flujo no los limita ni los cancela. El límite de uno en curso por chat lo pone el bot (decisión de Julio, 3/12/2026).
 - **Fallas fuera de Python** (instalación o tiempo límite): las avisa el paso «Avisar si falló» (`reporte/aviso_pedido.py`), que solo usa la biblioteca estándar y vuelve a comprobar la firma.
 - **`PDF_FIRMA_SECRETO` distinto en el Worker y en GitHub:** todos los pedidos terminan en «firma inválida», en verde y sin avisar a nadie (CA-4). Si no llega ningún PDF, es lo primero que hay que revisar.
 - **Retrasos de GitHub:** workflow_dispatch suele arrancar enseguida, a diferencia de schedule. Si a los 10 minutos no llegó, el usuario puede volver a pedirlo; el tope cuenta solo los envíos que sí salieron.

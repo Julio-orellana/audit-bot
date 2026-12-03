@@ -36,8 +36,8 @@ def test_solo_lo_dispara_el_bot_con_las_entradas_del_plan(flujo):
 def test_permisos_concurrencia_y_tiempo(flujo, trabajo):
     afirmar_igual(flujo["permissions"], {"contents": "read"}, "permisos")
     afirmar("permissions" not in trabajo, "el trabajo no pide más")
-    afirmar_igual(flujo["concurrency"], {"group": "pdf-a-pedido-${{ inputs.destino_ref }}",
-                                         "cancel-in-progress": False}, "una a la vez por chat")
+    afirmar_igual(flujo["concurrency"], {"group": "pdf-a-pedido-${{ github.run_id }}",
+                                         "cancel-in-progress": False}, "un grupo por pedido: GitHub no cancela ninguno")
     afirmar_igual(trabajo["timeout-minutes"], 10, "10 minutos")
     afirmar(sum(p["timeout-minutes"] for p in trabajo["steps"]) < 10, "siempre queda tiempo para avisar (R5)")
 

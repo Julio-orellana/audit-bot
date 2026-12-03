@@ -10,7 +10,7 @@
 
 ## H2 · Bot (Claude Code)
 - [ ] T7. Intención «pdf» en el diccionario y herramienta `pedir_pdf` (esquema estricto).
-- [ ] T8. Validación, topes en KV (R3), destino_ref, firma y disparo.
+- [ ] T8. Validación, topes en KV (R3), un solo pedido en curso por chat, destino_ref, firma y disparo.
 - [ ] T9. Textos fijos de confirmación, tope y error; «Excel, imagen o gráfica» siguen con la respuesta del plan (CA-6).
 - [ ] T10. Casos del banco y medición real con Luna (CA-7).
 

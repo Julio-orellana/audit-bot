@@ -27,6 +27,9 @@ ESPERA_BASE_S = 2
 ESPERA_MAXIMA_S = 60  # un retry_after mayor no se espera: el flujo tiene 10 min
 LARGO_LEYENDA = 1024
 LARGO_MENSAJE = 4096
+# Un bot puede enviar documentos de hasta 50 MB. Se cuenta en bytes y con el megabyte de
+# 1,000,000, el menor de los dos que se usan: lo que pase de aquí no se intenta enviar.
+MAX_DOCUMENTO = 50_000_000
 TIEMPO_LIMITE = httpx.Timeout(30.0, connect=10.0)
 
 

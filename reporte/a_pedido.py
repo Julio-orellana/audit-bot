@@ -2,26 +2,35 @@
 
     python -m reporte.a_pedido
 
-Lo corre `.github/workflows/pdf-a-pedido.yml`. Las entradas llegan por `env`:
+Lo corre `.github/workflows/pdf-a-pedido.yml`. Las entradas llegan por el `env` de
+este paso, después de que el primer paso del flujo comprobó su forma:
 `ENTRADA_PRODUCTOS`, `ENTRADA_CATEGORIAS`, `ENTRADA_DESDE`, `ENTRADA_HASTA`,
-`ENTRADA_DESTINO_REF` y `ENTRADA_FIRMA`. El orden importa (plan §1.4):
+`ENTRADA_EMITIDO`, `ENTRADA_DESTINO_REF` y `ENTRADA_FIRMA`. El orden importa
+(plan §1.4):
 
-1. Se comprueba la firma y se busca el chat. Si algo no coincide, termina con
-   código 0, sin leer la base ni escribirle a nadie (CA-4).
+1. Se comprueba la firma, que el pedido sea reciente (`emitido`) y se busca el
+   chat. Si algo no coincide, termina con código 0, sin leer la base ni
+   escribirle a nadie (CA-4).
 2. Se validan las entradas: ids numéricos, fechas ISO y hasta 92 días.
-3. Se lee la base, se arma el PDF completo y se envía **solo a ese chat** (R4).
-4. Si algo de 2 o 3 falla, Julio y el chat reciben un texto fijo (R5) y el
+3. Si el período tiene un día futuro (en la hora de Guatemala) o empieza antes
+   del primer día con datos, no hay PDF: el chat recibe un texto fijo que lo
+   dice, y el proceso termina con código 0 (auditoría A4a-03).
+4. Se lee la base, se arma el PDF completo y se envía **solo a ese chat** (R4).
+   Si el PDF pasa del límite de Telegram, no se intenta enviar (A4a-08).
+5. Si algo de 2 a 4 falla, Julio y el chat reciben un texto fijo (R5) y el
    proceso termina con código 1.
 
 Sin producto ni categoría y con un solo día, es el reporte diario de ese día,
 solo para ese chat. No lee ni escribe las marcas `enviado-…` (R6).
 
 R1: las cifras salen de `db/consultas/*.sql`. R2 (repositorio público): el
-registro solo dice los pasos; nunca nombres, cifras ni chats.
+registro solo dice los pasos; nunca nombres, cifras ni chats. Las bibliotecas
+tampoco: su registro queda en WARNING o más alto (auditoría A4a-11).
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sys
@@ -33,11 +42,11 @@ from typing import TextIO
 
 import httpx
 
-from reporte import aviso_pedido, firma, generar, pdf_pedido, textos_pedido
+from reporte import aviso_pedido, firma, generar, pdf_pedido, textos, textos_pedido
 from reporte import datos as modulo_datos
 from reporte.fechas import GUATEMALA
 from reporte.periodos import periodo
-from reporte.telegram import Telegram, silenciar_httpx
+from reporte.telegram import MAX_DOCUMENTO, Telegram
 
 MAX_PRODUCTOS = 5
 MAX_CATEGORIAS = 3
@@ -51,6 +60,10 @@ _FECHA = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 class ErrorPedido(ValueError):
     """Un pedido bien firmado que no se puede atender. El mensaje no repite lo que llegó (R2)."""
+
+
+class DocumentoGrande(RuntimeError):
+    """El PDF pasa del límite de Telegram para un documento. El mensaje no dice de qué es ni cuánto pesa."""
 
 
 @dataclass(frozen=True)
@@ -101,6 +114,25 @@ def validar(entradas: Mapping[str, str]) -> Pedido:
     if not (pedido.productos or pedido.categorias) and pedido.desde != pedido.hasta:
         raise ErrorPedido("sin producto ni categoría, el período es de un solo día")
     return pedido
+
+
+# ------------------------------------------------------------------ fechas sin datos (A4a-03)
+
+
+def sin_datos(pedido: Pedido, primer_dia: date | None, hoy: date) -> bool:
+    """Si el período pide un día que todavía no llega o uno anterior al primer día con datos.
+
+    Un PDF de esos días saldría en cero, y no se distinguiría de un día sin ventas.
+    """
+    return primer_dia is None or pedido.desde < primer_dia or pedido.hasta > hoy
+
+
+def texto_sin_datos(primer_dia: date | None) -> str:
+    """El texto fijo para el chat. Solo cambia la fecha, que es la misma para cualquier pedido."""
+    if primer_dia is None:
+        return "No hay datos para esas fechas. Todavía no hay ningún día con datos."
+    fecha = textos.fecha_larga(primer_dia)
+    return f"No hay datos para esas fechas. El primer día con datos es el {fecha[0].lower()}{fecha[1:]}."
 
 
 # ------------------------------------------------------------------ leer
@@ -163,13 +195,28 @@ def armar(datos: modulo_datos.Datos, pedido: Pedido, ahora: datetime) -> tuple[s
 
 # ------------------------------------------------------------------ punto de entrada
 
+# Las que usa este comando. psycopg anota en DEBUG cada intento de conexión con el servidor
+# y el puerto; httpx, en INFO, cada solicitud con su URL, que lleva el token del bot.
+BIBLIOTECAS = ("psycopg", "psycopg.pq", "psycopg.pool", "httpx", "httpcore", "reportlab", "PIL", "asyncio", "urllib3")
 
-def _marcar_avisado(entorno: Mapping[str, str]) -> None:
-    """Le dice al flujo que los avisos ya salieron, para que el paso de respaldo no los repita."""
-    ruta = entorno.get("GITHUB_OUTPUT")
-    if ruta:
-        with open(ruta, "a", encoding="utf-8") as archivo:
-            archivo.write("avisado=si\n")
+
+def silenciar_bibliotecas() -> None:
+    """Ningún registro de Python queda por debajo de WARNING (auditoría A4a-11).
+
+    Este comando no usa `logging`: escribe con `generar.Registro`. Así que lo único que puede
+    salir por ahí es lo que anotan las bibliotecas, y por debajo de WARNING eso incluye datos
+    de conexión. Se sube el nivel de la raíz, el de cada biblioteca conocida y el de cualquier
+    otro registro que alguien haya bajado.
+    """
+    raiz = logging.getLogger()
+    if raiz.level < logging.WARNING:
+        raiz.setLevel(logging.WARNING)
+    for nombre in BIBLIOTECAS:
+        logging.getLogger(nombre).setLevel(logging.WARNING)
+    for registro in list(raiz.manager.loggerDict.values()):
+        if isinstance(registro, logging.Logger) and logging.NOTSET < registro.level < logging.WARNING:
+            registro.setLevel(logging.WARNING)
+
 
 
 def main(
@@ -183,7 +230,7 @@ def main(
 ) -> int:
     entorno = os.environ if entorno is None else entorno
     ahora = ahora or datetime.now(GUATEMALA)
-    silenciar_httpx()
+    silenciar_bibliotecas()
     token = entorno.get(generar.TOKEN_ENV, "")
     url = entorno.get(modulo_datos.URL_ENV, "")
     admin, chats = aviso_pedido.chats_autorizados(entorno)
@@ -193,7 +240,7 @@ def main(
     telegram: Telegram | None = None
     try:
         try:
-            chat = firma.chat_del_pedido(entorno, chats)
+            chat = firma.chat_del_pedido(entorno, chats, ahora)
         except firma.PedidoAjeno as error:
             registro(f"{str(error).capitalize()}. No se envió nada.")
             return SALIO_BIEN
@@ -201,19 +248,34 @@ def main(
         pedido = validar(firma.entradas_de(entorno))
         registro("Paso 1 de 2: leer la base y armar el PDF.")
         with abrir(url or None, entorno.get(modulo_datos.ROL_ENV) or None, esperar=esperar) as datos:
-            nombre, documento, leyenda = armar(datos, pedido, ahora)
+            primer_dia = datos.primer_dia()
+            hay_datos = not sin_datos(pedido, primer_dia, ahora.astimezone(GUATEMALA).date())
+            if hay_datos:
+                nombre, documento, leyenda = armar(datos, pedido, ahora)
+        if not hay_datos:
+            registro("No hay datos para esas fechas: no se arma el PDF. Paso 2 de 2: decírselo al chat que lo pidió.")
+            telegram.enviar_mensaje(chat, texto_sin_datos(primer_dia))
+            registro("Listo.")
+            return SALIO_BIEN
+        if len(documento) > MAX_DOCUMENTO:  # antes de transmitir nada: Telegram lo rechazaría entero
+            raise DocumentoGrande("el PDF pasa del límite de Telegram y no se envió")
         registro("Paso 2 de 2: enviar al chat que lo pidió.")
         telegram.enviar_documento(chat, nombre, documento, leyenda)
         registro("Listo.")
         return SALIO_BIEN
     except Exception as error:  # noqa: BLE001 — cualquier falla es R5, y un traceback mostraría datos
-        propio = isinstance(error, (ErrorPedido, firma.ErrorSecreto))
+        propio = isinstance(error, (ErrorPedido, DocumentoGrande, firma.ErrorSecreto))
         registro(f"Falló: {error if propio else generar.causa_segura(error)}.")
+        textos_del_aviso = aviso_pedido.GRANDE if isinstance(error, DocumentoGrande) else aviso_pedido.FALLA
     if token:
         telegram = telegram or Telegram(token, cliente=cliente_http, esperar=esperar)
-        salieron = aviso_pedido.avisar(telegram.enviar_mensaje, admin, chat)
-        registro("Avisos enviados." if salieron else "No salieron todos los avisos.")
-        _marcar_avisado(entorno)
+        enviar = telegram.enviar_mensaje
+        avisos = aviso_pedido.avisar(lambda destino, texto: enviar(destino, texto).ok, admin, chat,
+                                     textos=textos_del_aviso)
+        for linea in avisos.lineas():
+            registro(linea)
+        # Lo que quede pendiente lo reintenta el paso de respaldo del flujo, y solo eso (A4a-04).
+        aviso_pedido.anotar(entorno, avisos.salidas())
     return FALLO
 
 

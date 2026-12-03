@@ -46,9 +46,14 @@ class DatosFalsos:
         "para_revisar": "revisar", "registros_tardios": "tardios", "corte": "corte",
     }
 
+    primer = date(2026, 1, 1)  # el primer día con datos (005, PDF a pedido)
+
     def __init__(self, leido):
         self.leido = leido
         self.pedidas: list[tuple[str, dict]] = []
+
+    def primer_dia(self):
+        return self.primer
 
     def consulta(self, nombre, **valores):
         self.pedidas.append((nombre, valores))

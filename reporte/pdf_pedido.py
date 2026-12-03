@@ -56,19 +56,20 @@ class _Flujo:
         self.y = pdf._subtitulo(self.l, self.y, texto, color=color) - 2
 
     def tabla(self, columnas: Sequence[Columna], filas: Sequence[Fila], vacio: str) -> None:
-        anchos = pdf._anchos(list(columnas), ANCHO)
+        columnas = pdf._ajustar(columnas, filas, ANCHO)  # con todas las filas: los mismos anchos en cada página
+        anchos = pdf._anchos(columnas, ANCHO)
         pendientes = list(filas)
         while True:
             caben, alto = 0, ENCABEZADO_TABLA
             for fila in pendientes:
-                alto += pdf._alto_fila(pdf._lineas_fila(fila, list(columnas), anchos))
+                alto += pdf._alto_fila(pdf._lineas_fila(fila, columnas, anchos))
                 if alto > self.espacio:
                     break
                 caben += 1
             if pendientes and not caben:
                 self.pagina()
                 continue
-            self.y = pdf._tabla(self.l, M, self.y, ANCHO, list(columnas), pendientes[:caben], vacio)
+            self.y = pdf._tabla(self.l, M, self.y, ANCHO, columnas, pendientes[:caben], vacio)
             pendientes = pendientes[caben:]
             if not pendientes:
                 return

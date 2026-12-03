@@ -372,6 +372,11 @@ class Columna:
     max_lineas: int = 2
     rojo: bool = False  # cifras en rojo (pérdidas)
 
+    @property
+    def cifra(self) -> bool:
+        """Las cantidades y los importes van a la derecha; los nombres y los textos, a la izquierda."""
+        return self.alinear == "right"
+
 
 def _anchos(columnas: list[Columna], ancho_total: float) -> list[float]:
     fijos = sum(c.ancho for c in columnas if c.ancho)
@@ -381,10 +386,42 @@ def _anchos(columnas: list[Columna], ancho_total: float) -> list[float]:
 
 _PAD = 8
 _LEADING = 11.5
+ANCHO_MINIMO_TEXTO = 60  # lo menos que le queda a una columna de texto cuando una de cifras crece
+
+
+def _fuente_celda(col: Columna, tono: str) -> str:
+    if col.cifra:
+        return NORMAL if tono == "gris" else SEMI
+    return SEMI if tono == "fuerte" else NORMAL
+
+
+def _ajustar(columnas: Sequence[Columna], filas: Sequence[Fila], ancho_total: float) -> list[Columna]:
+    """Una cifra nunca se corta (auditoría A4a-09): si no cabe en su columna, la columna crece.
+
+    El ancho sale de las columnas de texto sin ancho fijo, que conservan al menos
+    `ANCHO_MINIMO_TEXTO`. Con cifras normales devuelve las mismas columnas. Se llama una vez con
+    todas las filas de la tabla, para que una tabla que sigue en otra página no cambie de anchos.
+    """
+    columnas = list(columnas)
+    libres = sum(1 for c in columnas if not c.ancho)
+    disponible = ancho_total - sum(c.ancho for c in columnas if c.ancho) - ANCHO_MINIMO_TEXTO * libres
+    for i, col in enumerate(columnas):
+        if not (col.cifra and col.ancho) or disponible <= 0:
+            continue
+        necesario = max((_ancho(fila.celdas[i], _fuente_celda(col, fila.tono)) for fila in filas), default=0)
+        falta = math.ceil(necesario + 2 * _PAD - col.ancho)
+        if falta > 0:
+            crece = min(falta, disponible)
+            columnas[i] = replace(col, ancho=col.ancho + crece)
+            disponible -= crece
+    return columnas
 
 
 def _lineas_fila(fila: Fila, columnas: list[Columna], anchos: list[float]) -> list[list[str]]:
-    return [_lineas(texto, ancho - 2 * _PAD, 9.5, NORMAL, col.max_lineas)
+    """Las líneas de cada celda. Un texto largo termina en «…»; una cifra, nunca: si ni con
+    `_ajustar` cabe en una línea, sigue completa en la de abajo."""
+    return [_lineas(texto, ancho - 2 * _PAD, 9.5, _fuente_celda(col, fila.tono) if col.cifra else NORMAL,
+                    None if col.cifra else col.max_lineas)
             for texto, col, ancho in zip(fila.celdas, columnas, anchos)]
 
 
@@ -394,6 +431,7 @@ def _alto_fila(lineas: list[list[str]]) -> float:
 
 def _tabla(l: _Lienzo, x: float, y: float, ancho_total: float, columnas: list[Columna], filas, vacio: str) -> float:
     """Tabla con encabezado azul marino y rayas finas, como la de la plantilla. Devuelve la `y` de abajo."""
+    columnas = _ajustar(columnas, filas, ancho_total)
     anchos = _anchos(columnas, ancho_total)
     alto_encabezado = 24
     l.rect(x, y - alto_encabezado, ancho_total, alto_encabezado, NAVY)
@@ -416,17 +454,21 @@ def _tabla(l: _Lienzo, x: float, y: float, ancho_total: float, columnas: list[Co
         if fila.tono == "fuerte":
             l.rect(x, y - alto, ancho_total, alto, GRIS)
         cx = x
-        for texto_lineas, col, ancho in zip(lineas, columnas, anchos):
+        for celda, texto_lineas, col, ancho in zip(fila.celdas, lineas, columnas, anchos):
+            # El rojo sale de lo que la celda significa, nunca de cómo empieza un texto (A4a-10):
+            # la columna de pérdidas, o una cifra en negativo (existencias que no cuadran: un aviso).
+            # Un nombre que empiece con «−» va del color de siempre.
+            if col.rojo or (col.cifra and celda.startswith(MENOS)):
+                color = ROJO
+            else:
+                color = TENUE if fila.tono == "gris" else NAVY
+            fuente = _fuente_celda(col, fila.tono)
             yy = y - 15
             for linea in texto_lineas:
-                color = TENUE if fila.tono == "gris" else NAVY
-                if col.rojo or linea.startswith(MENOS):  # pérdidas, y existencias en negativo (un aviso)
-                    color = ROJO
-                fuente = SEMI if col.alinear == "right" and fila.tono != "gris" else NORMAL
-                if col.alinear == "right":
+                if col.cifra:
                     l.texto(cx + ancho - _PAD, yy, linea, 9.5, fuente, color, "right")
                 else:
-                    l.texto(cx + _PAD, yy, linea, 9.5, SEMI if fila.tono == "fuerte" else NORMAL, color)
+                    l.texto(cx + _PAD, yy, linea, 9.5, fuente, color)
                 yy -= _LEADING
             cx += ancho
         y -= alto
@@ -509,7 +551,8 @@ def _tarjetas(l: _Lienzo, k: Contenido, y: float) -> float:
         l.texto(x + 30 + (cw - 30) / 2, y - 18.5, t.titulo, size, SEMI, ROJO if t.rojo else NAVY, "center")
         # Cifra grande sobre gris.
         l.rect(x, y - 92, cw, 62, GRIS_CLARO)
-        size = _tamano_que_cabe(t.valor, NORMAL, 25, cw - 20, 14)
+        # La cifra nunca se corta ni se sale de la tarjeta: baja de tamaño hasta el mínimo que se lee (A4a-09).
+        size = _tamano_que_cabe(t.valor, NORMAL, 25, cw - 20)
         l.texto(x + cw / 2, y - 68, t.valor, size, NORMAL, ROJO if t.rojo else NAVY, "center")
         # Línea de apoyo, con ▲ verde o ▼ roja si la comparación la trae.
         yy = y - 106

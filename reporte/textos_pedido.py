@@ -19,6 +19,7 @@ from reporte.fechas import DIAS, MESES, resolver_periodo
 from reporte.textos import Fila, Punto, Tarjeta, con_centavos, dinero, entero, limpiar
 
 MAX_PERDIDAS = 40  # las de mayor costo; el resto, en «Y N más»
+SIN_VENTAS_REGISTRADAS = "Sin ventas registradas"  # una categoría pedida que la consulta no trae (A4a-07)
 
 # Cómo se nombra el período si es uno de estos, visto desde el día en que sale el PDF.
 _RELATIVOS = (("hoy", "Hoy"), ("ayer", "Ayer"), ("esta_semana", "Esta semana"), ("semana_pasada", "La semana pasada"),
@@ -91,7 +92,7 @@ def _ventas_de_productos(filas: Sequence[Mapping], varios: bool) -> list[tuple]:
         con_ventas = [f for f in propias if f["cantidad"]]
         if varios and any(f["es_derivado"] for f in con_ventas):
             base = propias[0]
-            resultado.append(("fuerte", base["producto_base"], "", base["base_unidades"], base["base_importe"]))
+            resultado.append(("fuerte", base["producto_base"], None, base["base_unidades"], base["base_importe"]))
         elif varios and not con_ventas:
             con_ventas = propias[:1]  # el propio producto base, que va primero en la consulta
         resultado += [("normal", f["producto"], f["cantidad"], f["unidades_base"], f["importe"]) for f in con_ventas]
@@ -99,26 +100,32 @@ def _ventas_de_productos(filas: Sequence[Mapping], varios: bool) -> list[tuple]:
 
 
 def _ventas_de_categorias(filas: Sequence[Mapping], nombres: Mapping[int, str]) -> list[tuple]:
-    """Los productos con ventas; con varias categorías, cada una empieza con su total."""
+    """Los productos con ventas; con varias categorías, cada una empieza con su total.
+
+    El total de una categoría viene en sus filas. Si la consulta no trae ninguna, no hay total
+    que mostrar: se dice «Sin ventas registradas» y no se escriben ceros que nadie calculó (R1).
+    """
     resultado: list[tuple] = []
     for categoria_id, nombre in nombres.items():
         propias = [f for f in filas if f["categoria_id"] == categoria_id]
-        if len(nombres) > 1:
-            total = propias[0] if propias else {"categoria_cantidad": 0, "categoria_unidades_base": 0,
-                                                "categoria_importe": Decimal(0)}
+        if len(nombres) > 1 and propias:
+            total = propias[0]
             resultado.append(("fuerte", nombre, total["categoria_cantidad"], total["categoria_unidades_base"],
                               total["categoria_importe"]))
+        elif len(nombres) > 1:
+            resultado += [("fuerte", nombre, None, None, None), ("gris", SIN_VENTAS_REGISTRADAS, None, None, None)]
         resultado += [("normal", f["producto"], f["cantidad"], f["unidades_base"], f["importe"]) for f in propias]
     return resultado
 
 
 def _filas_ventas(filas: Sequence[tuple], con_unidades: bool, centavos: bool) -> tuple[Fila, ...]:
+    """Una cifra que no llegó (`None`) deja su celda vacía."""
     resultado = []
     for tono, producto, cantidad, unidades, importe in filas:
-        celdas = [limpiar(producto), entero(cantidad) if cantidad != "" else ""]
+        celdas = [limpiar(producto), "" if cantidad is None else entero(cantidad)]
         if con_unidades:
-            celdas.append(entero(unidades))
-        resultado.append(Fila((*celdas, dinero(importe, centavos)), tono))
+            celdas.append("" if unidades is None else entero(unidades))
+        resultado.append(Fila((*celdas, "" if importe is None else dinero(importe, centavos)), tono))
     return tuple(resultado)
 
 

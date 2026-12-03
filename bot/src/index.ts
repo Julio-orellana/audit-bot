@@ -18,12 +18,13 @@
  * reciben un texto fijo, sin modelo.
  * Todo lo de una pregunta está en pregunta.ts.
  *
- * Cron Trigger (002, solo en [env.produccion]): `scheduled` pide a GitHub el reporte diario
- * en PDF (despachar.ts).
+ * Cron Triggers (solo en [env.produccion]): `scheduled` pide a GitHub el reporte diario en PDF
+ * (002, despachar.ts) o revisa el inventario (006, inventario_bajo.ts).
  */
 import { guardarAclaracion, type Opcion } from "./aclaracion";
-import { despacharReporte } from "./despachar";
+import { CRON_REPORTE, despacharReporte } from "./despachar";
 import type { Env } from "./env";
+import { revisarInventario } from "./inventario_bajo";
 import { LIMITES } from "./modelo";
 import { responderPregunta, type OpcionesPregunta } from "./pregunta";
 import { hashChat, registrar, type Evento, type Registro } from "./registro";
@@ -292,8 +293,8 @@ export default {
     return vacia(200);
   },
 
-  /** 6:47 a. m. en Guatemala: pide a GitHub el reporte diario (despachar.ts). Nunca lanza. */
-  async scheduled(_controlador, env, ctx): Promise<void> {
-    ctx.waitUntil(despacharReporte(env));
+  /** El cron del reporte lo despacha; cualquier otro de wrangler.toml revisa el inventario. Nunca lanza. */
+  async scheduled(controlador, env, ctx): Promise<void> {
+    ctx.waitUntil(controlador.cron === CRON_REPORTE ? despacharReporte(env) : revisarInventario(env));
   },
 } satisfies ExportedHandler<Env>;

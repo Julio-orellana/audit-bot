@@ -38,6 +38,9 @@ export interface Env {
   LIMITE_MENSAJES_DIA: string;
   LIMITE_MENSAJES_MINUTO: string;
 
+  /** Con "true", Julio también recibe los avisos de inventario de los dueños (006). Cualquier otro valor lo apaga. */
+  ALERTAS_COPIA_ADMIN?: string;
+
   /** Encabezado X-Interno-Secreto de /interno/proponer (004, Sprint 2). */
   INTERNO_SECRETO: string;
 

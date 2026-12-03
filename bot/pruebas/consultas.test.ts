@@ -25,13 +25,14 @@ const PARAMETROS_DEL_CONTRATO: Record<NombreConsulta, string[]> = {
   para_revisar: ["desde", "hasta"],
   buscar_productos: ["texto"],
   categorias: [],
+  compras_desde: ["desde"],
   registros_tardios: ["antes_de", "desde_registro", "hasta_registro"],
 };
 
 // Las funciones del esquema `reportes` (CONTRATO §2).
 const FUNCIONES = new Set([
   "info", "normalizar", "productos", "ventas", "perdidas",
-  "resumen_diario", "existencias", "para_revisar", "corte_datos",
+  "resumen_diario", "existencias", "para_revisar", "corte_datos", "compras",
 ]);
 
 const ordenados = (lista: readonly string[]) => [...lista].sort();

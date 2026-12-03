@@ -66,12 +66,21 @@ PRECIO_ENTRADA_USD_MTOK = "0.10"
 PRECIO_SALIDA_USD_MTOK = "0.50"
 LIMITE_MENSAJES_DIA = "40"
 LIMITE_MENSAJES_MINUTO = "6"
+# Copia a Julio de los avisos de inventario (006). Con "false" solo los reciben los dueños.
+ALERTAS_COPIA_ADMIN = "true"
 
 # Reporte diario en PDF (002): a las 6:47 a. m. de Guatemala (12:47 UTC) el Worker lanza
 # `reporte-diario.yml` con workflow_dispatch (src/despachar.ts). Solo en producción: el
 # entorno de desarrollo no tiene Cron Triggers, para no pedir el reporte dos veces.
+#
+# Aviso de inventario bajo (006): 10:05 a. m., 1:05 p. m. y cada hora de 4:05 p. m. a 2:05 a. m.
+# de Guatemala (src/inventario_bajo.ts). Para cambiar su horario basta con editar esa línea; si
+# cambia la del reporte, también cambia CRON_REPORTE en src/despachar.ts.
 [env.produccion.triggers]
-crons = ["47 12 * * *"]
+crons = [
+  "47 12 * * *",
+  "5 16,19,22-23,0-8 * * *",
+]
 
 # ------------------------------------------------------------------ build (los dos entornos)
 

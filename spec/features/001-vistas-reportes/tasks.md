@@ -91,7 +91,11 @@ Sesión J1. Lo pide el plan de 006 §1. Orden de aplicación en `plan.md` §7.2.
   - Una base con una menor **más nueva** que la pedida sigue pasando (`CONTRATO.md` §5: el código anterior funciona con la base nueva).
   - `reporte/` necesita hoy 1.1.0 (`existencias.sql` lee `con_compras`); `bot/` necesitará 1.2.0 cuando la revisión de inventario use `compras_desde.sql`.
   - Con sus pruebas en `reporte/pruebas/` y `bot/pruebas/`, y un renglón en `CONTRATO.md` §5, que hoy dice «Las piezas solo comprueban la versión mayor».
-- [ ] T31. Sesión del Worker de 006: agregar `compras_desde` a `bot/src/consultas.ts`; clasificar en `bot/src/campos.ts` `lote_id` y `siguiente_desde` (`interno`) y `cantidad_base` y `existencias_despues` (`cantidad`); y pasar a tablas las listas de columnas de `CONTRATO.md` §2.9 y §3.17.
+  - [x] Parte de `bot/` (sesión O, 3/12/2026): `VERSION_NECESARIA` en `bot/src/consultas.ts`, hoy 1.2.0.
+  - [ ] Parte de `reporte/` y el renglón de `CONTRATO.md` §5.
+- [ ] T31. Columnas de `compras_desde.sql` y `ventas_por_dia.sql`.
+  - [x] Sesión del Worker de 006 (3/12/2026): `compras_desde` en `bot/src/consultas.ts`; en `bot/src/campos.ts`, `lote_id` y `siguiente_desde` (`interno`) y `cantidad_base` y `existencias_despues` (`cantidad`). Las siete de `ventas_por_dia.sql` ya tenían su tipo; `bot/pruebas/campos.test.ts` comprueba las dos listas.
+  - [ ] Pasar a tablas las listas de columnas de `CONTRATO.md` §2.9, §3.16 y §3.17 (esa sesión no podía tocar `db/`).
 
 ### En Neon (lo hace Claude en el chat; Julio repite la comparación)
 

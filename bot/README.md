@@ -19,6 +19,7 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 | `src/topes.ts` | Mensajes por chat y gasto del día: un cargo por pregunta, con reserva antes de llamar al modelo |
 | `src/registro.ts` | Registros sin texto: evento, función y códigos son listas cerradas |
 | `src/despachar.ts` | Cron Trigger de producción (6:47 a. m.): lanza el flujo del reporte diario en PDF en GitHub (abajo, «Reporte diario a la hora») |
+| `src/inventario_bajo.ts` | Cron Trigger de producción: avisa a los dueños cuando un producto llega al 20 % de su última carga o se agota (abajo, «Aviso de inventario bajo») |
 | `banco/` | Banco de preguntas para elegir el modelo |
 
 ## Pruebas
@@ -161,6 +162,18 @@ npx --no-install wrangler deploy --env produccion                             # 
 ```
 
 El token se escribe solo en la terminal, cuando wrangler lo pide: nunca en un archivo, en `.dev.vars` ni en un comando. Para comprobar que funciona: al día siguiente, en la pestaña **Actions** del repositorio debe aparecer una ejecución de «Reporte diario» con el evento `workflow_dispatch` hacia las 12:47 UTC (la del horario de GitHub, si llega, termina sin enviar nada). Los registros del Worker se ven con `npx --no-install wrangler tail --env produccion`. Al renovar el token se repite `wrangler secret put` con el nuevo; no hace falta desplegar otra vez.
+
+## Aviso de inventario bajo (006)
+
+El Worker de **producción** revisa el inventario a las 10:05 a. m., a la 1:05 p. m. y cada hora de 4:05 p. m. a 2:05 a. m. de Guatemala. Por cada carga de un producto manda, una sola vez cada uno, los avisos INVENTARIO BAJO (queda el 20 % o menos de lo que había justo después de la carga) y AGOTADO. No pasa por el modelo ni escribe en la base: el estado vive en KV (`inventario:cursor` y `inventario:prod:<id>`). Las reglas están en `spec/features/006-inventario-bajo/`.
+
+La primera revisión después de desplegar solo anota la hora: cuentan las cargas que lleguen desde ese momento. Necesita `reportes` 1.2.0 en la base.
+
+**Apagar la copia a Julio.** En `[env.produccion.vars]` de `wrangler.toml`, ponga `ALERTAS_COPIA_ADMIN = "false"` y despliegue. Los avisos de falla le siguen llegando.
+
+**Cambiar el horario.** Edite la segunda línea de `crons` en `[env.produccion.triggers]` y despliegue. Las horas van en UTC: la de Guatemala más 6. No hay que tocar el código.
+
+**Si algo falla,** Julio recibe un texto fijo y el motivo queda en los registros (`npx --no-install wrangler tail --env produccion`) como `"evento":"inventario_fallido"`, con un código y sin cifras. La próxima revisión retoma desde donde quedó.
 
 ## Seguridad: auditoría A2 (29/11/2026)
 

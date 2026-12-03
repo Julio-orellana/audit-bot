@@ -16,6 +16,8 @@
 import type { Env } from "./env";
 import { enviarMensaje } from "./telegram";
 
+/** El Cron Trigger del reporte, igual que en wrangler.toml: `scheduled` lo distingue por este texto. */
+export const CRON_REPORTE = "47 12 * * *";
 export const URL_DESPACHO =
   "https://api.github.com/repos/Julio-orellana/audit-bot/actions/workflows/reporte-diario.yml/dispatches";
 export const CUERPO_DESPACHO = { ref: "main", inputs: { tipo: "auto", destino: "duenos" } } as const;

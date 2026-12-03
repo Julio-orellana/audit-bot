@@ -29,7 +29,7 @@ Nunca en el repositorio.
 | Worker | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_CHAT_IDS`, `TELEGRAM_CHAT_ID_ADMIN`, `OPENAI_API_KEY` o `ANTHROPIC_API_KEY` (según `MODELO_PROVEEDOR`), `INTERNO_SECRETO` (004), `PDF_FIRMA_SECRETO` (005); conexión por Hyperdrive con el rol de solo lectura |
 | Worker, solo producción | `GITHUB_DISPATCH_TOKEN` (002): token *fine-grained* de GitHub, solo del repositorio `audit-bot`, con permiso **Actions: Read and write** y nada más, que vence al año. Lo usa el Cron Trigger para lanzar `reporte-diario.yml`. Cómo crearlo y cargarlo: `bot/README.md` |
 
-**Configuración visible** (no es secreta; va en `[vars]` de `bot/wrangler.toml`, decisión del 29/11/2026): `MODELO_PROVEEDOR`, `MODELO_ID`, `PRESUPUESTO_DIARIO_USD`, precios por millón de tokens y límites de mensajes. El repositorio es público, así que aquí nunca va un chat id, un token ni una URL.
+**Configuración visible** (no es secreta; va en `[vars]` de `bot/wrangler.toml`, decisión del 29/11/2026): `MODELO_PROVEEDOR`, `MODELO_ID`, `PRESUPUESTO_DIARIO_USD`, precios por millón de tokens, límites de mensajes y `ALERTAS_COPIA_ADMIN` (006). El repositorio es público, así que aquí nunca va un chat id, un token ni una URL.
 
 ## Reglas técnicas
 

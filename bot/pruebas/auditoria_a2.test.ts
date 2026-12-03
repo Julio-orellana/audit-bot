@@ -229,7 +229,8 @@ function capturarRegistros() {
       lineas.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
     });
   }
-  return { lineas, leer: () => lineas.map((l) => JSON.parse(l) as Record<string, unknown>) };
+  // `leer` deja fuera la línea de «escribiendo…» (sus pruebas: escribiendo.test.ts); `lineas` la conserva.
+  return { lineas, leer: () => lineas.map((l) => JSON.parse(l) as Record<string, unknown>).filter((r) => r.evento !== "escribiendo") };
 }
 
 describe("A2-06 · `funcion` del registro es una lista cerrada", () => {

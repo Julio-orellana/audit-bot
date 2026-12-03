@@ -61,6 +61,10 @@ function capturarConsola() {
 
 let siguiente = 10_000;
 
+/** Los registros sin la línea de «escribiendo…», que tiene sus pruebas en escribiendo.test.ts. */
+const deLaPregunta = (lineas: readonly string[]) =>
+  lineas.map((l) => JSON.parse(l) as Record<string, unknown>).filter((r) => r.evento !== "escribiendo");
+
 /** Una pregunta por `procesar`, con la hora fija en AHORA. */
 async function preguntar(
   texto: string,
@@ -82,7 +86,7 @@ async function preguntar(
       busquedaPrevia: opciones.busquedaPrevia ?? false, respuestaDirecta: opciones.respuestaDirecta ?? false,
     },
   );
-  const registros = lineas.map((l) => JSON.parse(l) as Record<string, unknown>);
+  const registros = deLaPregunta(lineas);
   return { ...red, lineas, registros, textos: red.enviados.map((e) => e.text) };
 }
 
@@ -792,7 +796,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     }
 
     // Registros: una línea por herramienta y la del mensaje, con tokens y costo; nada de texto.
-    const registros = lineas.map((l) => JSON.parse(l) as Record<string, unknown>);
+    const registros = deLaPregunta(lineas);
     const chat = await hashChat(DUENO, SECRETO);
     expect(registros.map((r) => [r.evento, r.funcion])).toEqual([
       ["herramienta", "buscar_productos"], ["herramienta", "ventas"], ["herramienta", "existencias"], ["mensaje", "existencias"],

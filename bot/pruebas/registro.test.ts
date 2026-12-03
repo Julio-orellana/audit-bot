@@ -62,6 +62,8 @@ describe("registros sin texto (CA-11)", () => {
       "evento", "chat", "funcion", "duracion_ms", "tokens_entrada", "tokens_salida", "costo_usd", "codigo_error", "http",
       "rondas", "peticiones", "error_herramienta",
       "ms_admision", "ms_busqueda_previa", "ms_modelo", "ms_herramientas", "ms_guarda", "ms_envio",
+      // La línea de «escribiendo…» (telegram.ts): un número y un estado de una lista cerrada.
+      "escribiendo_ms", "escribiendo_estado",
     ]);
     for (const linea of lineas) {
       for (const campo of Object.keys(JSON.parse(linea))) expect(permitidos).toContain(campo);

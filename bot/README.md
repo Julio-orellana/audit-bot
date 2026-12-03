@@ -115,6 +115,29 @@ npx --no-install wrangler tail --env produccion --format json | jq -r '.logs[].m
 
 Cada pregunta deja una línea `"evento":"mensaje"`, sin texto, con sus milisegundos: `ms_admision` (KV), `ms_busqueda_previa`, `ms_modelo` (uno por petición), `ms_herramientas` (uno por consulta), `ms_guarda`, `ms_envio` (Telegram) y `duracion_ms`, hasta quedar enviada la respuesta. En Workers el reloj solo avanza con la red: lo que es puro cálculo, como la guarda, marca 0.
 
+### Verificar «escribiendo…»
+
+Antes de llamar al modelo, el Worker manda `sendChatAction` y espera su respuesta como mucho 800 ms; después lo repite cada 4 s, sin esperarlo, hasta enviar. Cada pregunta que llega al modelo deja una línea sobre ese primer envío, sin texto:
+
+```bash
+npx --no-install wrangler tail --env produccion --format json | jq --unbuffered -r '.logs[].message[] | select(contains("\"escribiendo\""))'
+```
+
+Con `tail` corriendo, mande al bot una pregunta (un comando como `/ayuda` no muestra «escribiendo…»):
+
+```json
+{"evento":"escribiendo","chat":"0123456789abcdef","escribiendo_ms":180,"escribiendo_estado":"ok"}
+```
+
+| `escribiendo_estado` | Qué pasó | Qué revisar |
+| --- | --- | --- |
+| `ok` | Telegram aceptó la acción | El Worker hizo su parte. Si no se ve, mirar el chat abierto en otro dispositivo o app de Telegram mientras se hace una pregunta que tarde |
+| `http_<código>` | Telegram la rechazó | El código: 400 (petición o chat), 401 (token), 403 (bot bloqueado), 429 (demasiadas peticiones) |
+| `error` | La petición falló sin respuesta | Red entre Cloudflare y Telegram |
+| `tope` | No contestó en 800 ms; la consulta siguió sin esperarla | Si se repite, Telegram está respondiendo lento. La petición sigue en camino (hasta 3 s), así que puede verse igual |
+
+Si una pregunta no deja ninguna línea `escribiendo`, el Worker desplegado no es este (`wrangler deployments list --env produccion`) o el mensaje no llegó al modelo (comando, pedido de archivo, tope). `escribiendo_ms` cuenta dentro de `duracion_ms`, no dentro de `ms_admision`.
+
 ## Reporte diario a la hora (Cron Trigger, 002)
 
 GitHub atrasa los horarios de `.github/workflows/reporte-diario.yml` hasta un día entero. El Worker de **producción** tiene un Cron Trigger a las 12:47 UTC (6:47 a. m. en Guatemala, `[env.produccion.triggers]` de `wrangler.toml`) que le pide a GitHub correr ese flujo con `workflow_dispatch`, `ref: main`, `tipo: auto` y `destino: duenos` (`src/despachar.ts`). Desarrollo no tiene Cron Trigger. Los horarios de GitHub se quedan de respaldo: el flujo no envía dos veces el mismo reporte y, sin fecha, revisa también los dos días anteriores.

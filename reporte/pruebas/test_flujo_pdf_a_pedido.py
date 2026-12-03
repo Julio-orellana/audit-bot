@@ -7,7 +7,9 @@ con eventos de prueba, sin GitHub.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -143,7 +145,7 @@ def test_sin_artefactos_ni_secretos_de_mas(trabajo):
     for paso in trabajo["steps"]:
         afirmar("upload-artifact" not in paso.get("uses", "") and "cache/save" not in paso.get("uses", ""),
                 "nada se guarda (R2)")
-        afirmar(("secrets." in str(paso)) == (paso.get("name") in ("Generar y enviar", "Avisar si falló")),
+        afirmar(("secrets." in str(paso)) == (paso.get("name") in (*CON_ENTRADAS, "Avisar a Julio sin Python")),
                 "los secretos, solo en los pasos que los usan")
         if "uses" in paso:
             afirmar(re.fullmatch(r"[\w.-]+(/[\w.-]+)+@v\d+\.\d+\.\d+", paso["uses"]) is not None, "versión exacta")
@@ -161,3 +163,88 @@ def test_el_aviso_de_respaldo_solo_si_falta_algun_aviso(trabajo):
                    "AVISO_CHAT": "${{ steps.pedido.outputs.aviso_chat }}"}, "lo que ya consta, por destinatario")
     afirmar_igual(set(aviso_pedido.Avisos("enviado", "enviado").salidas()), {"aviso_julio", "aviso_chat", "avisos"},
                   "las mismas salidas que escribe Python")
+
+
+# ------------------------------------------------------------------ A4a-05: el último recurso, sin Python
+
+TOKEN, ADMIN = "000000:token-de-prueba-que-no-debe-salir", "700000001"
+CURL_FALSO = """#!{python}
+import json, os, sys
+registro = os.environ["CURL_FALSO"]
+llamadas = json.load(open(registro)) if os.path.exists(registro) else []
+llamadas.append(sys.argv[1:])
+json.dump(llamadas, open(registro, "w"))
+codigo, cuerpo = json.loads(os.environ["CURL_RESPUESTAS"])[len(llamadas) - 1]
+sys.stdout.write(cuerpo)
+sys.exit(codigo)
+"""
+
+
+def _ultimo_recurso(trabajo, tmp_path, *respuestas) -> tuple[subprocess.CompletedProcess, list[list[str]]]:
+    """Corre el script del último paso en una carpeta vacía, con un `curl` de mentira y sin Python a la vista."""
+    herramientas, vacia, registro = tmp_path / "bin", tmp_path / "vacia", tmp_path / "llamadas.json"
+    herramientas.mkdir()
+    vacia.mkdir()
+    (herramientas / "curl").write_text(CURL_FALSO.format(python=sys.executable), encoding="utf-8")
+    (herramientas / "curl").chmod(0o755)
+    for nombre in ("jq", "bash"):
+        (herramientas / nombre).symlink_to(shutil.which(nombre))
+    entorno = {"PATH": str(herramientas), "TELEGRAM_BOT_TOKEN": TOKEN, "TELEGRAM_CHAT_ID_ADMIN": ADMIN,
+               "CURL_FALSO": str(registro), "CURL_RESPUESTAS": json.dumps(respuestas)}
+    paso = trabajo["steps"][-1]
+    resultado = subprocess.run([shutil.which("bash"), "--noprofile", "--norc", "-eo", "pipefail", "-c", paso["run"]],
+                               env=entorno, cwd=vacia, capture_output=True, text=True, timeout=30)
+    afirmar(not os.listdir(vacia), "no deja archivos (tampoco la respuesta de Telegram)")
+    return resultado, json.loads(registro.read_text()) if registro.exists() else []
+
+
+@pytest.mark.skipif(not (shutil.which("jq") and shutil.which("bash")), reason="necesita bash y jq, como el equipo de GitHub")
+class TestUltimoRecurso:
+    def test_a4a_05_avisa_a_julio_sin_checkout_ni_modulos_de_python(self, trabajo, tmp_path):
+        resultado, llamadas = _ultimo_recurso(trabajo, tmp_path, (0, '{"ok":true,"result":{"chat":{"id":700000001}}}'))
+        afirmar_igual((resultado.returncode, resultado.stdout, resultado.stderr),
+                      (0, "Aviso a Julio: enviado (intento 1).\n", ""), "sale bien y no muestra la respuesta")
+        afirmar_igual(len(llamadas), 1, "un solo mensaje")
+        afirmar(f"chat_id={ADMIN}" in llamadas[0] and f"text={aviso_pedido.PARA_JULIO}" in llamadas[0],
+                "a Julio, con el mismo texto fijo que usa Python")
+        afirmar_igual(llamadas[0][-1], f"https://api.telegram.org/bot{TOKEN}/sendMessage", "por sendMessage")
+        afirmar(all(a.startswith("--") or a == llamadas[0][-1] or a in ("20", f"chat_id={ADMIN}",
+                                                                         f"text={aviso_pedido.PARA_JULIO}")
+                    for a in llamadas[0]), "y nada más: ni entradas ni otros datos")
+
+    @pytest.mark.parametrize(("respuestas", "codigo", "intentos"), [
+        (((0, '{"ok":false}'), (0, '{"ok":false}')), 1, 2), (((22, ""), (22, "")), 1, 2), (((0, ""), (0, "ok")), 1, 2),
+        (((28, ""), (0, '{"ok":true}')), 0, 2), (((0, '{"ok":"true"}'), (0, '{"ok":true}')), 0, 2),
+    ], ids=["ok: false", "un error HTTP", "respuestas que no son JSON", "al segundo intento", "ok como texto, y después bien"])
+    def test_a4a_05_solo_consta_con_ok_true_y_reintenta_una_vez(self, trabajo, tmp_path, respuestas, codigo, intentos):
+        resultado, llamadas = _ultimo_recurso(trabajo, tmp_path, *respuestas)
+        afirmar_igual((resultado.returncode, len(llamadas)), (codigo, intentos), "código e intentos")
+        esperado = "Aviso a Julio: enviado (intento 2).\n" if codigo == 0 else "Aviso a Julio: no se pudo confirmar.\n"
+        afirmar_igual((resultado.stdout, resultado.stderr), (esperado, ""), "el registro, con un texto fijo")
+        afirmar(TOKEN not in resultado.stdout + resultado.stderr and ADMIN not in resultado.stdout + resultado.stderr,
+                "sin el token ni el chat")
+
+
+def test_a4a_05_el_ultimo_paso_no_depende_del_checkout(trabajo):
+    paso = trabajo["steps"][-1]
+    afirmar_igual((paso["name"], paso["shell"]), ("Avisar a Julio sin Python", "bash"), "el último paso")
+    afirmar("python" not in paso["run"] and "reporte" not in paso["run"].replace("registro", ""),
+            "ni Python ni archivos del repositorio")
+    afirmar_igual(paso["env"], {"TELEGRAM_BOT_TOKEN": "${{ secrets.TELEGRAM_BOT_TOKEN }}",
+                                "TELEGRAM_CHAT_ID_ADMIN": "${{ secrets.TELEGRAM_CHAT_ID_ADMIN }}"},
+                  "solo el token y el chat de Julio: ni entradas ni otros secretos")
+    afirmar(aviso_pedido.PARA_JULIO in paso["run"], "el mismo texto fijo que usa Python")
+    afirmar_igual(" ".join(paso["if"].split()),
+                  "${{ failure() && steps.entradas.outcome == 'success' && steps.pedido.outputs.aviso_julio != 'enviado'"
+                  " && steps.respaldo.outputs.aviso_julio != 'enviado'"
+                  " && steps.respaldo.outputs.aviso_julio != 'no-corresponde' }}",
+                  "solo si falló y a Julio no le consta ningún aviso")
+    afirmar_igual((aviso_pedido.ENVIADO, aviso_pedido.NO_CORRESPONDE), ("enviado", "no-corresponde"),
+                  "las mismas palabras que escribe Python")
+
+
+def test_a4a_05_sin_el_repositorio_el_respaldo_de_python_no_arranca(tmp_path):
+    """Por eso existe el último paso: en una carpeta vacía, el respaldo falla antes de avisar."""
+    listo = subprocess.run([sys.executable, "-m", "reporte.aviso_pedido"], cwd=tmp_path, env={"PATH": os.defpath},
+                           capture_output=True, text=True, timeout=30)
+    afirmar(listo.returncode == 1 and "ModuleNotFoundError" in listo.stderr, "no encuentra el módulo")

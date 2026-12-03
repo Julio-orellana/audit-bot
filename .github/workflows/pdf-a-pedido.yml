@@ -159,3 +159,32 @@ jobs:
           TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}
           TELEGRAM_CHAT_ID_ADMIN: ${{ secrets.TELEGRAM_CHAT_ID_ADMIN }}
         run: python -m reporte.aviso_pedido
+
+      # Último recurso de R5 (auditoría A4a-05): si tampoco el respaldo pudo
+      # avisarle a Julio (el checkout falló y no hay módulos de Python, o Python
+      # no arrancó), un texto fijo con curl. No usa nada del repositorio ni las
+      # entradas: solo le escribe a Julio. La respuesta de Telegram no se muestra.
+      - name: Avisar a Julio sin Python
+        if: >-
+          ${{ failure() && steps.entradas.outcome == 'success'
+          && steps.pedido.outputs.aviso_julio != 'enviado'
+          && steps.respaldo.outputs.aviso_julio != 'enviado'
+          && steps.respaldo.outputs.aviso_julio != 'no-corresponde' }}
+        timeout-minutes: 1
+        shell: bash
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID_ADMIN: ${{ secrets.TELEGRAM_CHAT_ID_ADMIN }}
+        run: |
+          texto='Falló un PDF a pedido. El detalle está en el registro del flujo PDF a pedido, en GitHub.'
+          for intento in 1 2; do
+            respuesta="$(curl --silent --fail --max-time 20 \
+              --data-urlencode "chat_id=${TELEGRAM_CHAT_ID_ADMIN}" --data-urlencode "text=${texto}" \
+              "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" 2>/dev/null || true)"
+            if printf '%s' "$respuesta" | jq --exit-status '.ok == true' >/dev/null 2>&1; then
+              echo "Aviso a Julio: enviado (intento ${intento})."
+              exit 0
+            fi
+          done
+          echo "Aviso a Julio: no se pudo confirmar."
+          exit 1

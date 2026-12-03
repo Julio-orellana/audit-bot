@@ -147,10 +147,12 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
     nota: "Productos «picosita …» y «PICOSITAS». Ídem.",
   },
   {
-    frases: normalizadas("guaro"),
+    // «licor» es el nombre de la categoría, como «cerveza» el de Cervezas: sin la pista se
+    // buscaba como un producto, no aparecía y no se consultaba nada (I11).
+    frases: normalizadas("guaro", "licor", "licores"),
     categorias: ["Licores"],
     categoriasVentas: ["Licores", "Tragos"],
-    nota: "Lo que queda de guaro son los Licores. Al vender, también cuentan los Tragos.",
+    nota: "Lo que queda de licor son los Licores. Al vender, también cuentan los Tragos.",
   },
   {
     frases: normalizadas("trago", "tragos", "shot", "shots", "copa"),
@@ -238,7 +240,8 @@ export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
   },
   {
     frases: normalizadas("cuánto se ganó", "cuánto quedó", "lo que queda limpio", "utilidad", "ganancia"),
-    significado: "Ganancia del día",
+    // Sin «del día»: eso se leía como una fecha y el modelo mandaba periodo hoy (V03).
+    significado: "Ganancia",
     funcion: "resumen",
   },
   {
@@ -261,6 +264,15 @@ export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
       "algo que revisar", "hay algo que revisar",
     ),
     significado: "Para revisar",
+    funcion: "pendientes_revision",
+  },
+  {
+    // P05: lo que faltó en un conteo es un faltante, y va en «Para revisar» (no es lo que queda).
+    // «qué falta comprar» y «cuándo fue el último conteo» tienen sus propias frases.
+    frases: normalizadas(
+      "faltó", "faltaron", "faltan", "falta producto", "faltante", "faltantes", "cuadró", "no cuadra", "cuadra el conteo",
+    ),
+    significado: "Faltantes del conteo: van en Para revisar",
     funcion: "pendientes_revision",
   },
   {
@@ -677,4 +689,50 @@ export function buscarSinonimos(texto: string, clases: readonly Clase[] = TODAS)
 /** Atajo: solo las coincidencias de producto o categoría. */
 export function buscarProductoOCategoria(texto: string): Extract<Coincidencia, { clase: "producto" }>[] {
   return buscarSinonimos(texto, ["producto"]) as Extract<Coincidencia, { clase: "producto" }>[];
+}
+
+// ---------------------------------------------------------------------------
+// Lo que la pregunta no dice: el servidor se lo señala al modelo (`textos.ts`)
+// ---------------------------------------------------------------------------
+
+/** Además de las de `PALABRAS_DE_FECHA`: palabras que también dicen de cuándo se habla. */
+const OTRAS_DE_FECHA: ReadonlySet<string> = new Set([
+  "hoy", "noche", "tarde", "madrugada", "dia", "jornada", "fecha", "turno", "ahorita", "temporada", "vez",
+  "ultimo", "ultima", "anterior", "primero", "primera", "quincena", "finde", "fin",
+]);
+
+/**
+ * ¿La pregunta dice de cuándo habla? Una frase de período del diccionario, un número o
+ * una palabra de fecha («semana», «sábado», «noche»). Ante la duda dice que sí: el servidor
+ * solo le recuerda al modelo el período nulo cuando la pregunta no trae nada de esto.
+ */
+export function diceCuando(texto: string): boolean {
+  const lista = palabras(texto);
+  const deFecha = (p: string) => PALABRAS_DE_FECHA.has(p) || OTRAS_DE_FECHA.has(p);
+  if (lista.some((p) => /[0-9]/.test(p) || deFecha(p) || deFecha(sinPlural(p)))) return true;
+  return buscarSinonimos(texto, ["periodo"]).length > 0;
+}
+
+const CUANTO: ReadonlySet<string> = new Set(["cuanto", "cuanta", "cuantos", "cuantas"]);
+/** Verbos con que se pregunta en el bar; con uno, la pregunta ya dice qué quiere saber. */
+const VERBOS: ReadonlySet<string> = new Set([
+  "se", "hay", "habia", "hubo", "queda", "quedan", "quedo", "quedaron", "tenemos", "tiene", "tienen", "teniamo",
+  "va", "van", "vamo", "lleva", "llevan", "llevamo", "vende", "venden", "vendio", "vendieron", "vendimo", "vendido", "vender",
+  "sale", "salen", "salio", "salieron", "salido", "fue", "fueron", "es", "son", "era", "cuesta", "cuestan", "vale", "valen",
+  "cobra", "cobran", "cobramo", "perdio", "perdieron", "quebro", "quebraron", "falta", "faltan", "falto", "faltaron",
+  "entro", "cayo", "gano", "ganamo", "hizo", "pidieron", "pidio", "compro", "compraron", "despacho", "movio",
+]);
+const TERMINACION_VERBAL = /(?:aron|ieron|amos|imos|ando|iendo)$/;
+
+/**
+ * «¿cuántos gallos?», «¿cuánto Zacapa?»: empieza con «cuánto», es corta, no tiene verbo
+ * ni fecha y el diccionario no ve ninguna intención. No dice si es lo vendido o lo que
+ * queda (las preguntas sin verbo de banco-preguntas.md, decisión de Julio del 29/11).
+ */
+export function cuantoSinVerbo(texto: string): boolean {
+  const lista = palabras(texto);
+  if (lista.length < 2 || lista.length > 5 || !CUANTO.has(lista[0]!)) return false;
+  if (lista.some((p) => VERBOS.has(p) || VERBOS.has(sinPlural(p)) || TERMINACION_VERBAL.test(p))) return false;
+  if (diceCuando(texto)) return false;
+  return buscarSinonimos(texto, ["intencion"]).length === 0;
 }

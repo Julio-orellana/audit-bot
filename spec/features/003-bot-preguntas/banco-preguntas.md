@@ -37,7 +37,7 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | cubeta, cubetazo, cubetazos, balde | Categoría **Cubetazos** | Si un producto completa al cubetazo («cubetazos de Corona», «cubetazo corona»), vale el producto y no la categoría. Si los separa «y», «o», «ni», «que», «contra», «versus» o una coma («cubetazos y coronas»), son las dos cosas. Las micheladas, picositas y peceras no cuentan para esto |
 | michelada, micheladas, chelada | Productos «michelada …» y «Michelada gallo» | Si no dice de qué cerveza, se dan todas por separado |
 | picosita, picositas | Productos «picosita …» y «PICOSITAS» | Ídem |
-| guaro | Categoría **Licores** (y Tragos si preguntan por ventas) | «¿Cuánto guaro queda?» son los Licores (I11) |
+| guaro, licor, licores | Categoría **Licores** (y Tragos si preguntan por ventas) | «¿Cuánto guaro queda?» son los Licores (I11) |
 | trago, tragos, shot, shots, copa | Categorías **Licores** y **Tragos** | |
 | la Quetza, Quetzalteca, octavo, volteadita, volteaditas | Producto **QUETZALTECA** (incluye VOLTEADITAS) | |
 | Zacapa, ron Zacapa | Productos **Ron zacapa** y **Ron zacapà edicion** | Son dos productos: se dan por separado |
@@ -67,10 +67,11 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | --- | --- | --- |
 | pisto, cuánto se hizo, cuánto entró, cuánto cayó, la venta, la caja, cuánto se vendió | Lo que vendió, **y también** la ganancia (la palabra es ambigua; se dan las dos). Si la frase habla de pérdida («pisto en pérdidas»), vale solo `perdidas` | `resumen` |
 | esas frases, y las dos filas siguientes, **con un producto o categoría** («¿cuánto se vendió de Corona?», «pisto de chelas») | Lo vendido de ese producto o categoría: `resumen` es de todo el negocio y no filtra. `ventas` da unidades e importe, no la ganancia | `ventas` con ese filtro |
-| cuánto se ganó, cuánto quedó, lo que queda limpio, utilidad, ganancia | Ganancia del día | `resumen` |
+| cuánto se ganó, cuánto quedó, lo que queda limpio, utilidad, ganancia | Ganancia. El período es el que dijo el dueño; si no dijo cuándo, nulo | `resumen` |
 | cómo nos fue, cómo estuvo, cómo amaneció, qué tal la noche | Resumen completo | `resumen` |
 | se quebró, se rompió, se perdió, se pierde, se ha perdido, se botó, en quebrados, mermas, pérdida | Lo que se perdió | `perdidas` |
 | clavo, clavos, algo raro, algo chueco, movidas, qué hay que revisar, algo que revisar, borraron | Para revisar | `pendientes_revision` |
+| faltó, faltaron, faltan, falta producto, faltante, faltantes, cuadró, no cuadra, cuadra el conteo | Faltantes del conteo: van en «Para revisar» (P05) | `pendientes_revision` |
 | hay, quedan, tenemos, en bodega, cuánto queda | Existencias | `existencias`. Con un producto, primero `buscar_productos`; si no lo encuentra, se dice y no se consultan existencias (C07) |
 | ¿cómo vamos de…?, ¿qué tal vamos de…? **seguidos de un producto o categoría** («¿cómo vamos de gaseosas?»), sin otra fecha que «hoy» | Cuánto queda; no es una venta ni lleva período | `existencias` |
 | se está acabando, qué hay que pedir, qué hay que comprar, qué falta comprar | Existencias más bajas | `existencias` con `orden = menos` |

@@ -8,7 +8,7 @@
  *     eligió una opción de una aclaración, solo las consultas que ya hizo el servidor.
  */
 import { ahoraEnGuatemala } from "./formato.ts";
-import { buscarSinonimos, type Coincidencia } from "./sinonimos.ts";
+import { buscarSinonimos, cuantoSinVerbo, diceCuando, type Coincidencia } from "./sinonimos.ts";
 
 export const TEXTOS = {
   saludo:
@@ -263,7 +263,11 @@ function pista(c: Coincidencia): string {
         (categoriasVentas?.length ? ` (si preguntan por ventas: ${categoriasVentas.join(", ")})` : ""));
     }
     if (productos?.length) {
-      partes.push(`${ambiguo ? "varios productos distintos; busque" : "busque"} ${productos.map((p) => `«${p}»`).join(", ")}`);
+      // Con un producto que coincide exacto, la regla de nombre_coincide dejaba solo ese (C06); y
+      // con «o pregunte cuál», preguntaba aunque el dueño ya dijera qué quiere (V14). Sin verbo,
+      // la que pide preguntar es NOTA_SIN_VERBO.
+      const varios = "varios productos distintos: consulte todos sus ids y délos por separado (no elija uno, aunque coincida exacto); busque";
+      partes.push(`${ambiguo ? varios : "busque"} ${productos.map((p) => `«${p}»`).join(", ")}`);
     }
     return `«${c.frase}»: ${partes.join("; ")}.${nota}`;
   }
@@ -303,6 +307,21 @@ export function busquedasDelDiccionario(pregunta: string): string[] {
   return [...new Set(textos)].slice(0, MAX_BUSQUEDAS_PREVIAS);
 }
 
+/** «¿cuántos gallos?»: sin verbo no se sabe qué quiere (`cuantoSinVerbo`). */
+export const NOTA_SIN_VERBO =
+  "La pregunta no dice si es lo vendido o lo que queda: ACLARAR con <opciones>, una de ventas y una de existencias.";
+/** El dueño no dijo cuándo (`diceCuando`): las pistas no deben hacer que el modelo invente un período. */
+export const NOTA_SIN_FECHA =
+  "La pregunta no dice cuándo: en ventas, resumen o perdidas, periodo null (el servidor elige ayer u hoy).";
+
+/** Encabezado de las búsquedas que el servidor hizo antes de llamar al modelo. */
+export const PREVIA_HECHA =
+  "Paso ya hecho: el servidor llamó a buscar_productos con esas pistas. Estos son sus resultados (no repita la búsqueda):";
+/** Lo que le falta al modelo después de la búsqueda previa. */
+export const PREVIA_FALTA =
+  "Falta la consulta: la búsqueda solo da ids, nombres y precios. Si preguntan lo vendido, lo que queda o lo perdido, " +
+  "llame ahora a ventas, existencias o perdidas con esos producto_ids; si no se sabe cuál de esas quiere, ACLARAR con <opciones>.";
+
 /**
  * El mensaje de usuario que recibe el modelo. Lo que pone el servidor va separado y
  * marcado: la consulta anterior, las pistas del diccionario y las búsquedas que ya hizo
@@ -323,11 +342,18 @@ export function mensajeParaModelo(
     contexto.push("Pistas del diccionario del bar para esta pregunta:", ...delDiccionario.map((p) => `- ${p}`));
   }
   if (previas.length > 0) {
+    // Redactado como un paso ya hecho al que le falta la consulta: con solo «estos son los
+    // resultados», Luna contestaba con texto (o preguntaba cuál) sin llamar a ventas ni a
+    // existencias, y sin herramienta el Worker cambia ese texto por una respuesta fija (A2-16).
     contexto.push(
-      "Búsquedas que ya hizo el servidor con esas pistas (son resultados de buscar_productos: no las repita):",
+      PREVIA_HECHA,
       ...previas.flatMap((c) => [`- ${c.funcion} ${JSON.stringify(c.parametros ?? {})}`, `  Resultado: ${JSON.stringify(c.resultado)}`]),
+      PREVIA_FALTA,
     );
   }
+  // Lo que la pregunta no dice. Solo sin consulta anterior: un seguimiento hereda su período.
+  if (anteriores.length === 0 && cuantoSinVerbo(pregunta)) contexto.push(NOTA_SIN_VERBO);
+  else if (anteriores.length === 0 && contexto.length > 0 && !diceCuando(pregunta)) contexto.push(NOTA_SIN_FECHA);
   const bloque = contexto.length > 0 ? `<contexto_del_servidor>\n${contexto.join("\n")}\n</contexto_del_servidor>\n\n` : "";
   return `${bloque}<mensaje_del_dueno>\n${pregunta}\n</mensaje_del_dueno>`;
 }

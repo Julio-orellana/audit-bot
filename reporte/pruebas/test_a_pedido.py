@@ -349,6 +349,64 @@ def test_rojo_solo_si_hay_perdidas(corrida):
     afirmar_contiene(texto_pdf(sin_perdidas), {"lo dice": "Este día no se registró nada perdido."})
 
 
+# ------------------------------------------------------------------ A4a-09: las cifras, completas
+
+GRANDE, ENORME = Q("123456789123.45"), 9_223_372_036_854_775_807  # caben en numeric(14,2) y en bigint
+
+
+def _tabla_de_ventas(documento: bytes) -> str:
+    return texto_pdf(documento).partition("VENTAS POR PRESENTACIÓN")[2].partition("EXISTENCIAS DE HOY")[0]
+
+
+def test_a4a_09_un_importe_largo_sale_completo(corrida):
+    leido = a_pedido.leer(corrida.datos, a_pedido.Pedido((1,), (), D, D))
+    leido["ventas"][0]["importe"] = GRANDE
+    documento = pdf_pedido.dibujar(textos_pedido.armar(leido, D, D, JUEVES))
+    tabla = _tabla_de_ventas(documento)
+    afirmar("Q123,456,789,123.45" in tabla, "el importe, con sus centavos")
+    afirmar("…" not in tabla, "nada cortado")
+    afirmar_dentro_de_margenes(documento, "con un importe largo")
+
+
+def test_a4a_09_las_cifras_mas_largas_posibles_tambien(corrida):
+    leido = a_pedido.leer(corrida.datos, a_pedido.Pedido((1,), (), D, D))
+    leido["ventas"][0].update(importe=-Q("999999999999.99"), cantidad=ENORME, unidades_base=-ENORME)
+    leido["existencias"][0]["existencias"] = -ENORME
+    leido["perdidas"][0].update(cantidad=ENORME, costo=Q("999999999999.99"))
+    documento = pdf_pedido.dibujar(textos_pedido.armar(leido, D, D, JUEVES))
+    texto = texto_pdf(documento)
+    for cifra in ("−Q999,999,999,999.99", "9,223,372,036,854,775,807 −9,223,372,036,854,775,807",
+                  "Gallo −9,223,372,036,854,775,807", "9,223,372,036,854,775,807 Q999,999,999,999.99"):
+        afirmar(cifra in texto, "cada cifra, completa y en una sola línea")
+    afirmar("…" not in _tabla_de_ventas(documento), "nada cortado")
+    afirmar("QUEDAN −9,223,372,036,854,775,807 hoy" in texto, "la tarjeta también la trae completa")
+    afirmar_dentro_de_margenes(documento, "con las cifras más largas")  # y la letra, de 9 pt o más
+
+
+def test_a4a_09_si_la_columna_no_puede_crecer_la_cifra_sigue_en_otra_linea():
+    """Un texto largo termina en «…»; una cifra no pierde ni un dígito."""
+    columnas = [pdf.Columna("PRODUCTO", None, max_lineas=1), pdf.Columna("VENDIÓ", 60, "right", 1)]
+    fila = pdf.Fila(("Un nombre de producto demasiado largo para su columna", "Q123,456,789,123.45"))
+    nombre, cifra = pdf._lineas_fila(fila, columnas, [100, 60])
+    afirmar(len(nombre) == 1 and nombre[0].endswith("…"), "el nombre se corta, como antes")
+    afirmar(len(cifra) > 1 and "".join(cifra) == "Q123,456,789,123.45", "la cifra va completa, en más líneas")
+
+
+def test_a4a_09_la_columna_crece_solo_si_hace_falta():
+    columnas = pdf_pedido._columnas_ventas(True)
+    normales = [pdf.Fila(("Gallo", "10", "10", "Q200.00")), pdf.Fila(("Cubetazo gallo", "2", "12", "Q300.50"), "gris")]
+    afirmar(pdf._ajustar(columnas, normales, pdf.ANCHO) == columnas, "con cifras normales, los anchos de siempre")
+    afirmar(pdf._ajustar(columnas, [], pdf.ANCHO) == columnas, "y sin filas")
+    largas = [*normales, pdf.Fila(("Gallo", "10", "10", "Q123,456,789,123.45"))]
+    ajustadas = pdf._ajustar(columnas, largas, pdf.ANCHO)
+    afirmar_igual([c.ancho for c in ajustadas[:3]], [c.ancho for c in columnas[:3]], "las otras columnas no cambian")
+    afirmar(columnas[3].ancho < ajustadas[3].ancho < 130, "la del importe crece lo justo")
+    afirmar(pdf._ajustar(ajustadas, largas, pdf.ANCHO) == ajustadas, "y ajustar dos veces da lo mismo")
+    afirmar(all(ancho >= pdf.ANCHO_MINIMO_TEXTO for ancho in pdf._anchos(
+        pdf._ajustar(columnas, [pdf.Fila(("Gallo", "9" * 60, "9" * 60, "9" * 60))], pdf.ANCHO), pdf.ANCHO)),
+        "la columna del nombre nunca desaparece")
+
+
 def test_muchas_perdidas_dicen_cuantas_faltan(corrida):
     leido = a_pedido.leer(corrida.datos, a_pedido.Pedido((1,), (), D, D))
     leido["perdidas"] = leido["perdidas"] * (textos_pedido.MAX_PERDIDAS + 5)

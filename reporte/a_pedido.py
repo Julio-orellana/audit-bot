@@ -32,7 +32,6 @@ tampoco: su registro queda en WARNING o más alto (auditoría A4a-11).
 
 from __future__ import annotations
 
-import logging
 import os
 import re
 import sys
@@ -47,6 +46,7 @@ import httpx
 from reporte import aviso_pedido, firma, generar, pdf_pedido, textos, textos_pedido
 from reporte import datos as modulo_datos
 from reporte.fechas import GUATEMALA
+from reporte.generar import BIBLIOTECAS, silenciar_bibliotecas  # noqa: F401 — el mismo que el diario
 from reporte.periodos import periodo
 from reporte.telegram import MAX_DOCUMENTO, Telegram
 
@@ -196,30 +196,6 @@ def armar(datos: modulo_datos.Datos, pedido: Pedido, ahora: datetime) -> tuple[s
 
 
 # ------------------------------------------------------------------ punto de entrada
-
-# Las que usa este comando. psycopg anota en DEBUG cada intento de conexión con el servidor
-# y el puerto; httpx, en INFO, cada solicitud con su URL, que lleva el token del bot.
-BIBLIOTECAS = ("psycopg", "psycopg.pq", "psycopg.pool", "httpx", "httpcore", "reportlab", "PIL", "asyncio", "urllib3")
-
-
-def silenciar_bibliotecas() -> None:
-    """Ningún registro de Python queda por debajo de WARNING (auditoría A4a-11).
-
-    Este comando no usa `logging`: escribe con `generar.Registro`. Así que lo único que puede
-    salir por ahí es lo que anotan las bibliotecas, y por debajo de WARNING eso incluye datos
-    de conexión. Se sube el nivel de la raíz, el de cada biblioteca conocida y el de cualquier
-    otro registro que alguien haya bajado.
-    """
-    raiz = logging.getLogger()
-    if raiz.level < logging.WARNING:
-        raiz.setLevel(logging.WARNING)
-    for nombre in BIBLIOTECAS:
-        logging.getLogger(nombre).setLevel(logging.WARNING)
-    for registro in list(raiz.manager.loggerDict.values()):
-        if isinstance(registro, logging.Logger) and logging.NOTSET < registro.level < logging.WARNING:
-            registro.setLevel(logging.WARNING)
-
-
 
 def main(
     *,

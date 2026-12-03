@@ -412,3 +412,44 @@ def test_ca12_el_registro_no_trae_secretos_ni_datos_del_negocio(tmp_path, caplog
     corrida("--destino", "duenos", ahora=ahora)
     afirmar(corrida.registro().strip() != "", "hay registro")
     afirmar_registro_limpio(corrida.registro() + caplog.text)
+
+
+# ------------------------------------------------------------------ A4a: el registro de las bibliotecas
+
+
+@pytest.fixture
+def registros_en_debug():
+    """Como si alguien hubiera bajado el nivel de todo: la raíz y cada biblioteca, en DEBUG y con su manejador."""
+    captura = io.StringIO()
+    manejador = logging.StreamHandler(captura)
+    registros = [logging.getLogger(nombre) for nombre in ("", *generar.BIBLIOTECAS, "otra_biblioteca_de_prueba")]
+    niveles = [registro.level for registro in registros]
+    for registro in registros:
+        registro.setLevel(logging.DEBUG)
+        registro.addHandler(manejador)
+    yield captura
+    for registro, nivel in zip(registros, niveles):
+        registro.setLevel(nivel)
+        registro.removeHandler(manejador)
+
+
+def test_el_diario_deja_las_bibliotecas_en_warning_al_arrancar(tmp_path, registros_en_debug):
+    corrida = Corrida(tmp_path)
+    corrida("--tipo", "no-existe")  # termina antes de la base y de Telegram: lo hizo al arrancar
+    for nombre in ("", *generar.BIBLIOTECAS, "otra_biblioteca_de_prueba"):
+        afirmar_igual(logging.getLogger(nombre).level, logging.WARNING, f"{nombre or 'la raíz'}, en WARNING")
+    afirmar({"psycopg", "httpx"} <= set(generar.BIBLIOTECAS), "psycopg y httpx están en la lista")
+
+
+def test_una_conexion_fallida_del_diario_no_deja_el_servidor_en_ningun_registro(tmp_path, registros_en_debug, capfd):
+    """Con el controlador de verdad: no hay ningún Postgres en esa carpeta, y la carpeta lleva un nombre."""
+    servidor = tmp_path / "PERSONA_DE_PRUEBA"
+    corrida = Corrida(tmp_path)
+    corrida.abrir = modulo_datos.abrir
+    url = f"host={servidor} port=55704 dbname=postgres user=reportes_lector"
+    afirmar(corrida(entorno={**ENTORNO, "REPORTES_DATABASE_URL": url}) == generar.FALLO, "termina con error")
+    consola = capfd.readouterr()
+    todo = registros_en_debug.getvalue() + corrida.registro() + consola.out + consola.err
+    for dato in ("PERSONA_DE_PRUEBA", str(tmp_path), "55704", "reportes_lector", TOKEN, "api.telegram.org"):
+        afirmar(dato not in todo, "ni el servidor, ni el puerto, ni el usuario, ni el token")
+    afirmar_igual(registros_en_debug.getvalue(), "", "las bibliotecas no anotaron nada")

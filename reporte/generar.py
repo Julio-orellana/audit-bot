@@ -33,7 +33,9 @@ error (código 1). Un reporte que falla no impide enviar los otros.
 
 R6 y R7 (repositorio público): el registro solo dice pasos, la fecha, el
 tipo y si salió bien. Nunca el token, la URL de la base, los chats, cifras,
-nombres de productos o de personas, ni texto del PDF.
+nombres de productos o de personas, ni texto del PDF. Las bibliotecas tampoco:
+su registro queda en WARNING o más alto desde que arranca (decisión de la
+auditoría A4a, igual que el PDF a pedido).
 
 La detección de cambios del catálogo (004-a) es `reporte/catalogo.py` y corre
 en un paso aparte del flujo, después de este. Usa de aquí el registro y las
@@ -44,6 +46,7 @@ llegue al envío del reporte.
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
 import time
@@ -61,7 +64,7 @@ from reporte.consultas import ventana_registros_tardios
 from reporte.fechas import GUATEMALA, resolver_periodo
 from reporte.periodos import TIPOS, Periodo, nombre_archivo, periodo
 from reporte.periodos import tipos_del_dia as _tipos_del_dia
-from reporte.telegram import ErrorTelegram, Telegram, aviso_de_falla, silenciar_httpx
+from reporte.telegram import ErrorTelegram, Telegram, aviso_de_falla
 
 TOKEN_ENV = "TELEGRAM_BOT_TOKEN"
 CHATS_ENV = "TELEGRAM_CHAT_IDS"
@@ -133,6 +136,28 @@ def armar_pdf(leido: Mapping, p: Periodo | date, *, muestra: bool = False) -> tu
 
 
 # ------------------------------------------------------------------ registro sin secretos
+
+# Las que usan este comando y el PDF a pedido. psycopg anota en DEBUG cada intento de conexión con el
+# servidor y el puerto; httpx, en INFO, cada solicitud con su URL, que lleva el token del bot.
+BIBLIOTECAS = ("psycopg", "psycopg.pq", "psycopg.pool", "httpx", "httpcore", "reportlab", "PIL", "asyncio", "urllib3")
+
+
+def silenciar_bibliotecas() -> None:
+    """Ningún registro de Python queda por debajo de WARNING (auditoría A4a-11).
+
+    Estos comandos no usan `logging`: escriben con `Registro`. Así que lo único que puede salir
+    por ahí es lo que anotan las bibliotecas, y por debajo de WARNING eso incluye datos de
+    conexión. Se sube el nivel de la raíz, el de cada biblioteca conocida y el de cualquier otro
+    registro que alguien haya bajado.
+    """
+    raiz = logging.getLogger()
+    if raiz.level < logging.WARNING:
+        raiz.setLevel(logging.WARNING)
+    for nombre in BIBLIOTECAS:
+        logging.getLogger(nombre).setLevel(logging.WARNING)
+    for registro in list(raiz.manager.loggerDict.values()):
+        if isinstance(registro, logging.Logger) and logging.NOTSET < registro.level < logging.WARNING:
+            registro.setLevel(logging.WARNING)
 
 
 class Registro:
@@ -235,7 +260,7 @@ def main(
     entorno = os.environ if entorno is None else entorno
     ahora = ahora or datetime.now(GUATEMALA)
     args = _argumentos(argv)
-    silenciar_httpx()
+    silenciar_bibliotecas()
 
     token = entorno.get(TOKEN_ENV, "")
     admin = entorno.get(ADMIN_ENV, "").strip()

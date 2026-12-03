@@ -48,11 +48,11 @@ LIMITE_MENSAJES_MINUTO = "20"
 
 [[env.produccion.kv_namespaces]]
 binding = "ESTADO"
-id = "MARCADOR_ID_KV_ESTADO_PRODUCCION"
+id = "4d5b00192b6c4288bb543a00aa8647b5"
 
 [[env.produccion.hyperdrive]]
 binding = "HYPERDRIVE"
-id = "MARCADOR_ID_HYPERDRIVE_PRODUCCION"
+id = "a1faa2ca08bb4b5facc38c1c74bd52b2"
 
 [env.produccion.vars]
 MODELO_PROVEEDOR = "openai"

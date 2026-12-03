@@ -288,13 +288,16 @@ Una fila por lote de compra que llegó al servidor **después** de `desde` (`cre
 
 Columnas, en este orden:
 
-- `lote_id`, de tipo `bigint`.
-- `producto_id`, de tipo `bigint`: el producto del lote, tal como se registró.
-- `producto_base_id`, de tipo `bigint`, y `producto_base`, de tipo `text`: como en `productos()` (§2.2).
-- `cantidad_base`, de tipo `bigint`: la cantidad del lote en unidades de su producto base (`cantidad × factor` actual; en un producto base, la cantidad tal cual).
-- `ocurrido_en`, de tipo `timestamptz`: hora del equipo que registró el lote.
-- `creado_en`, de tipo `timestamptz`: hora en que llegó al servidor. Es por la que filtra `desde`.
-- `existencias_despues`, de tipo `bigint`: lo que había del producto base justo después del lote.
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `lote_id` | `bigint` | |
+| `producto_id` | `bigint` | El producto del lote, tal como se registró |
+| `producto_base_id` | `bigint` | Como en `productos()` (§2.2) |
+| `producto_base` | `text` | Como en `productos()` (§2.2) |
+| `cantidad_base` | `bigint` | La cantidad del lote en unidades de su producto base (`cantidad × factor` actual; en un producto base, la cantidad tal cual) |
+| `ocurrido_en` | `timestamptz` | Hora del equipo que registró el lote |
+| `creado_en` | `timestamptz` | Hora en que llegó al servidor. Es por la que filtra `desde` |
+| `existencias_despues` | `bigint` | Lo que había del producto base justo después del lote |
 
 **Cómo se calcula `existencias_despues`.** Es la regla de `existencias()` (§2.6) cortada en el instante del lote:
 
@@ -307,8 +310,6 @@ Con esto, si después del lote no hay más compras ni salidas del producto ni de
 - **Nula** solo si el producto base del lote es a su vez un derivado (Audit App no deja encadenarlos): `existencias()` tampoco le da existencias a esa base.
 - Los registros con el reloj adelantado (`reloj_sospechoso`) cuentan con la hora que traen, igual que en `existencias()` cuentan siempre.
 - Solo se recorre la historia de los productos base que tienen un lote nuevo: sin lotes nuevos no se lee ninguna salida.
-
-> Van descritas en una lista y no en una tabla a propósito, como `con_compras` en §2.6: `bot/pruebas/campos.test.ts` exige que cada columna de estas tablas tenga un tipo en `bot/src/campos.ts`, y el PR de la 1.2.0 (J1) no toca `bot/`. Faltan ahí `lote_id` (`interno`), `cantidad_base` y `existencias_despues` (`cantidad`) y, de §3.17, `siguiente_desde` (`interno`). Cuando la sesión del Worker de 006 los clasifique, las dos listas pasan a ser tablas.
 
 ## 3. Consultas compartidas (`db/consultas/*.sql`)
 
@@ -617,15 +618,18 @@ Una fila por **cada día calendario** del rango, en orden de `fecha`; un día si
 
 Columnas, en este orden:
 
-- `fecha`, de tipo `date`.
-- `cantidad`, de tipo `bigint`: unidades tal como se vendieron (un cubetazo cuenta 1).
-- `unidades_base`, de tipo `bigint`: `cantidad × factor`.
-- `importe`, de tipo `numeric`.
-- `total_cantidad` y `total_unidades_base`, de tipo `bigint`, y `total_importe`, de tipo `numeric`: la suma de todo el rango, repetida en cada fila.
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `fecha` | `date` | |
+| `cantidad` | `bigint` | Unidades tal como se vendieron (un cubetazo cuenta 1) |
+| `unidades_base` | `bigint` | `cantidad × factor` |
+| `importe` | `numeric` | |
+| `total_cantidad`, `total_unidades_base` | `bigint` | La suma de todo el rango, repetida en cada fila |
+| `total_importe` | `numeric` | Ídem |
 
 `total_importe` cuadra al centavo con la suma de `base_importe` de los mismos productos (§3.7) o con `total_importe` de las mismas categorías (§3.8). Con varios productos base, las unidades de la fila suman productos distintos: ahí solo se muestra `importe` (§3.7).
 
-> Van descritas en una lista y no en una tabla a propósito, como `con_compras` en §2.6: `bot/pruebas/campos.test.ts` exige que cada columna de estas tablas tenga un tipo en `bot/src/campos.ts`, y el PR de 005 (H1) no toca `bot/`. Los siete nombres ya tienen ahí el tipo que les toca. Hoy la usa solo el PDF a pedido; si el bot la llega a usar, la lista pasa a ser una tabla y la consulta se agrega a `bot/src/consultas.ts`.
+Hoy la usa solo el PDF a pedido; si el bot la llega a usar, la consulta se agrega a `bot/src/consultas.ts`.
 
 ### 3.17 `compras_desde.sql` — **Cambio: nueva (3/12/2026, contrato 1.2.0)**
 
@@ -637,11 +641,13 @@ Una fila por lote de `reportes.compras(:desde)` (§2.9). Orden: `creado_en` ↑ 
 
 Columnas, en este orden: las ocho de §2.9, con sus mismos tipos, y además:
 
-- `siguiente_desde`, de tipo `text`: el `creado_en` de la fila escrito con sus microsegundos (ISO 8601, por ejemplo `2026-12-03T16:05:00.123456-06:00`). El de la última fila se guarda como cursor y se pasa tal cual en `:desde` la siguiente vez. No se arma con el `Date` de `creado_en`: en TypeScript solo guarda milisegundos (§1.2) y, con ese cursor recortado, el mismo lote volvería a salir.
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `siguiente_desde` | `text` | El `creado_en` de la fila escrito con sus microsegundos (ISO 8601, por ejemplo `2026-12-03T16:05:00.123456-06:00`). El de la última fila se guarda como cursor y se pasa tal cual en `:desde` la siguiente vez. No se arma con el `Date` de `creado_en`: en TypeScript solo guarda milisegundos (§1.2) y, con ese cursor recortado, el mismo lote volvería a salir |
 
 No trae `activo`: quien la usa lee después `existencias.sql` (§3.11) de esos productos base, que sí lo trae (006 R5).
 
-> Las columnas van en lista por lo mismo que en §2.9. Hoy no la usa ninguna pieza: la usará la revisión de inventario del Worker (006, sesión O), que la agrega a `bot/src/consultas.ts`.
+La usa la revisión de inventario del Worker (006), que la tiene en `bot/src/consultas.ts`.
 
 ## 4. Herramientas del bot (esquemas JSON, modo estricto)
 

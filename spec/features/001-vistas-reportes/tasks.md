@@ -93,9 +93,9 @@ Sesión J1. Lo pide el plan de 006 §1. Orden de aplicación en `plan.md` §7.2.
   - Con sus pruebas en `reporte/pruebas/` y `bot/pruebas/`, y un renglón en `CONTRATO.md` §5, que hoy dice «Las piezas solo comprueban la versión mayor».
   - [x] Parte de `bot/` (sesión O, 3/12/2026): `VERSION_NECESARIA` en `bot/src/consultas.ts`, hoy 1.2.0.
   - [x] Parte de `reporte/` y el renglón de `CONTRATO.md` §5 (3/12/2026, `cc/001-pendientes-reporte-db`): `VERSION_NECESARIA = "1.3.0"` en `reporte/datos.py`; pruebas en `reporte/pruebas/test_datos.py`.
-- [ ] T31. Columnas de `compras_desde.sql` y `ventas_por_dia.sql`.
+- [x] T31. Columnas de `compras_desde.sql` y `ventas_por_dia.sql`.
   - [x] Sesión del Worker de 006 (3/12/2026): `compras_desde` en `bot/src/consultas.ts`; en `bot/src/campos.ts`, `lote_id` y `siguiente_desde` (`interno`) y `cantidad_base` y `existencias_despues` (`cantidad`). Las siete de `ventas_por_dia.sql` ya tenían su tipo; `bot/pruebas/campos.test.ts` comprueba las dos listas.
-  - [ ] Pasar a tablas las listas de columnas de `CONTRATO.md` §2.9, §3.16 y §3.17 (esa sesión no podía tocar `db/`).
+  - [x] Pasar a tablas las listas de columnas de `CONTRATO.md` §2.9, §3.16 y §3.17 (3/12/2026; `bot/pruebas/campos.test.ts` pasa con ellas).
 
 ### En Neon (lo hace Claude en el chat; Julio repite la comparación)
 

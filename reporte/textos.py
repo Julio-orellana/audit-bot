@@ -15,6 +15,9 @@ Reglas (002 `spec.md` §5 y R1):
   ve cuadra al centavo.
 * **Palabras prohibidas** (§5): ninguna frase de aquí las usa, y el texto
   libre que llega de la base (motivos, notas, nombres) pasa por `limpiar`.
+* **Estilo** (005 spec, «Estilo de los PDF», 2/12/2026): ningún texto del PDF
+  lleva comillas angulares, ni las que vengan escritas en la base; los
+  títulos, los rótulos de las cifras y los avisos van en mayúsculas.
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ from reporte.periodos import nombre_archivo as nombre_archivo_periodo
 
 MENOS = "−"  # «−», el signo menos (no el guion)
 ESPACIO_FIJO = " "  # para que «a. m.» no se parta en dos líneas
-SUBE, BAJA = "▲", "▼"  # en la comparación de la tarjeta «Vendió en total» (Montserrat los tiene)
+SUBE, BAJA = "▲", "▼"  # en la comparación de la tarjeta VENDIÓ (Montserrat los tiene)
 
 # 002 spec §5. Se buscan sin distinguir mayúsculas ni tildes.
 PALABRAS_PROHIBIDAS = (
@@ -84,8 +87,13 @@ def prohibidas_en(texto: str) -> list[str]:
     return [p for p in PALABRAS_PROHIBIDAS if p in plano]
 
 
+def sin_comillas(texto: str) -> str:
+    """Sin comillas angulares: ningún texto del PDF las lleva (005 spec, 2/12/2026)."""
+    return texto.replace("«", "").replace("»", "")
+
+
 def limpiar(texto: str | None) -> str:
-    """Texto libre de la base sin palabras prohibidas; el resto queda igual.
+    """Texto libre de la base sin palabras prohibidas ni comillas angulares; el resto queda igual.
 
     Lo escribe el personal del bar (un motivo, una nota) y puede decir, por
     ejemplo, «merma por rotura». Se cambia la palabra entera por su término
@@ -93,6 +101,7 @@ def limpiar(texto: str | None) -> str:
     """
     if not texto:
         return ""
+    texto = sin_comillas(texto)
     plano = normalizar(texto)
     partes: list[str] = []
     ultimo = 0
@@ -239,13 +248,12 @@ def _punto(texto: str) -> str:
 
 
 def _quien(nombre: str | None) -> str:
-    return nombre or "alguien sin usuario"
+    return sin_comillas(nombre or "") or "alguien sin usuario"
 
 
 def _cita(texto: str | None) -> str:
-    """«texto», sin el punto final (lo pone la frase)."""
-    limpio = limpiar(texto).rstrip(" .")
-    return f"«{limpio}»" if limpio else ""
+    """Lo que escribió la persona, tal cual y sin el punto final (lo pone la frase)."""
+    return limpiar(texto).rstrip(" .")
 
 
 def _fecha_iso(valor: object) -> date | None:
@@ -302,10 +310,8 @@ def _valor_cambio(clave: str, valor: object, dia_reporte: date) -> str:
         return dia_corto(dia, dia_reporte) if dia else str(valor)
     if clave == "tipo":
         return {"venta": "venta", "merma": "pérdida", "ajuste": "faltante o sobrante confirmado"}.get(
-            str(valor), str(valor))
-    if clave == "producto_nombre":
-        return limpiar(str(valor))
-    return str(valor)
+            str(valor), sin_comillas(str(valor)))
+    return limpiar(str(valor))
 
 
 def _cambios(detalle: Mapping, dia_reporte: date) -> str:
@@ -472,17 +478,19 @@ DIAS_CORTOS = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
 
 TITULOS = {"diario": "REPORTE DEL DÍA", "semanal": "REPORTE DE LA SEMANA", "mensual": "REPORTE DEL MES"}
 _NOMBRE = {"diario": "Reporte del día", "semanal": "Reporte de la semana", "mensual": "Reporte del mes"}
-_DEL = {"diario": "del día", "semanal": "de la semana", "mensual": "del mes"}
 _ESTE = {"diario": "Este día", "semanal": "Esta semana", "mensual": "Este mes"}
 _ESTE_MINUSCULA = {"diario": "este día", "semanal": "esta semana", "mensual": "este mes"}
 _GRAFICO = {
-    "diario": "Ventas de los últimos 7 días",
-    "semanal": "Ventas de cada día de la semana",
-    "mensual": "Ventas de cada día del mes",
+    "diario": "VENTAS DE LOS ÚLTIMOS 7 DÍAS",
+    "semanal": "VENTAS DE CADA DÍA DE LA SEMANA",
+    "mensual": "VENTAS DE CADA DÍA DEL MES",
 }
 
 MAX_IMPORTANTE = 3  # frases de «Para revisar» en la página 1 (spec §3)
-NADA_PENDIENTE = "Nada pendiente de revisar."
+NADA_PENDIENTE = "NADA PENDIENTE DE REVISAR"
+SIN_VENTAS = "SIN VENTAS REGISTRADAS"  # el título del aviso
+SELLO_MUESTRA = "MUESTRA · datos de prueba"
+PIE_MUESTRA = "Muestra hecha con datos de prueba, para revisar el diseño. No son datos del bar."
 INICIO_PIE = "Datos registrados en el sistema hasta"
 
 
@@ -497,10 +505,10 @@ class Tarjeta:
 
 @dataclass(frozen=True)
 class Fila:
-    """Una fila de tabla, ya escrita. `tono` gris = fila secundaria (confirmada después)."""
+    """Una fila de tabla, ya escrita. `tono` gris = fila secundaria; fuerte = total de un grupo (PDF a pedido)."""
 
     celdas: tuple[str, ...]
-    tono: str = "normal"  # normal | gris
+    tono: str = "normal"  # normal | gris | fuerte
 
 
 @dataclass(frozen=True)
@@ -741,17 +749,20 @@ def _filas_existencias(filas: Sequence[Mapping], p: Periodo) -> tuple[Fila, ...]
     return tuple(resultado)
 
 
+def motivo_perdida(fila: Mapping) -> str:
+    if fila["origen"] == "faltante_confirmado":
+        # El motivo de un faltante confirmado lo escribe Audit App solo
+        # («Ajuste confirmado por revisión de la discrepancia…»): no se muestra.
+        return "Faltó en el conteo (ya revisado)"
+    return _capital(limpiar(fila.get("motivo"))) or "Sin motivo escrito"
+
+
 def _filas_perdidas(perdidas: Sequence[Mapping], confirmadas: Sequence[Mapping], p: Periodo,
                     centavos: bool) -> tuple[Fila, ...]:
     filas = []
     for f in perdidas:
-        if f["origen"] == "faltante_confirmado":
-            # El motivo de un faltante confirmado lo escribe Audit App solo
-            # («Ajuste confirmado por revisión de la discrepancia…»): no se muestra.
-            motivo = "Faltó en el conteo (ya revisado)"
-        else:
-            motivo = _capital(limpiar(f.get("motivo"))) or "Sin motivo escrito"
-        filas.append(Fila((limpiar(f["producto"]), motivo, entero(f["cantidad"]), dinero(f["costo"], centavos))))
+        filas.append(Fila((limpiar(f["producto"]), motivo_perdida(f), entero(f["cantidad"]),
+                           dinero(f["costo"], centavos))))
     for f in confirmadas:
         motivo = (f"Faltó en el conteo del {dia_corto(f['fecha'], p.hasta)}; se confirmó "
                   f"{_ESTE_MINUSCULA[p.tipo]} y ya está sumado a ese día")
@@ -794,8 +805,8 @@ def _pie(corte: Mapping, p: Periodo) -> str:
         return f"{INICIO_PIE} ahora: todavía no hay ninguno."
     texto = f"{INICIO_PIE} las {hora(instante)} del {dia_mes(_dia_local(instante))}."
     if p.tipo == "diario":
-        return texto + " Lo que se anote después para este día aparecerá en «Para revisar» del reporte de mañana."
-    return texto + " Lo que se anote después aparecerá en «Para revisar» de los próximos reportes."
+        return texto + " Lo que se anote después para este día aparecerá en PARA REVISAR del reporte de mañana."
+    return texto + " Lo que se anote después aparecerá en PARA REVISAR de los próximos reportes."
 
 
 def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
@@ -826,20 +837,20 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
         titulo=TITULOS[p.tipo],
         periodo_texto=_periodo_texto(p),
         titulo_corto=f"{_NOMBRE[p.tipo]} · {_periodo_texto(p)[:1].lower()}{_periodo_texto(p)[1:]}",
-        muestra="MUESTRA · datos de prueba" if muestra else None,
+        muestra=SELLO_MUESTRA if muestra else None,
         sin_ventas=None if hubo_ventas else _sin_ventas(p),
         tarjetas=(
-            Tarjeta("Vendió en total", dinero(vendio, centavos), _comparacion(comparado, p), False, "Q"),
-            Tarjeta(f"Ganancia {_DEL[p.tipo]}", dinero(ganancia, centavos), "ya restado lo perdido",
+            Tarjeta("VENDIÓ", dinero(vendio, centavos), _comparacion(comparado, p), False, "Q"),
+            Tarjeta("GANANCIA", dinero(ganancia, centavos), "ya restado lo perdido",
                     ganancia < 0, "+"),
-            Tarjeta(f"Pérdida {_DEL[p.tipo]}", dinero(perdida, centavos), "producto quebrado o faltante",
+            Tarjeta("PÉRDIDAS", dinero(perdida, centavos), "producto quebrado o faltante",
                     perdida != 0, MENOS),
         ),
         calculo=(
-            ("Lo que vendió", dinero(vendio, centavos)),
-            ("Lo que le costó", dinero(costo, centavos)),
-            ("Lo que se perdió", dinero(perdida, centavos)),
-            ("Ganancia", dinero(ganancia, centavos)),
+            ("VENDIÓ", dinero(vendio, centavos)),
+            ("COSTÓ", dinero(costo, centavos)),
+            ("PÉRDIDAS", dinero(perdida, centavos)),
+            ("GANANCIA", dinero(ganancia, centavos)),
         ),
         ganancia_negativa=ganancia < 0,
         perdida_rojo=perdida != 0,
@@ -857,13 +868,12 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
         se_acaba=_filas_existencias(leido["existencias"], p),
         se_acaba_vacio="No hay productos con compras registradas.",
         se_acaba_nota="Lo que dice el sistema al preparar este reporte.",
-        perdidas_titulo=f"Lo que se perdió ({dinero(perdida, centavos_p)})",
+        perdidas_titulo=f"LO QUE SE PERDIÓ ({dinero(perdida, centavos_p)})",
         perdidas=_filas_perdidas(perdidas, confirmadas, p, centavos_p),
         perdidas_vacio=f"{_ESTE[p.tipo]} no se registró nada perdido.",
         perdidas_nota=AL_COSTO,
         pie=_pie(leido["corte"], p),
-        pie_muestra=("Muestra hecha con datos de prueba, para revisar el diseño. No son datos del bar."
-                     if muestra else None),
+        pie_muestra=PIE_MUESTRA if muestra else None,
         leyenda=_leyenda(p, dinero(ganancia, centavos), dinero(perdida, centavos), len(revisar)),
         nombre_archivo=nombre_archivo_periodo(p),
     )

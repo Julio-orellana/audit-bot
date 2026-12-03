@@ -23,6 +23,7 @@ PARAMETROS_DEL_CONTRATO = {
     "ventas_por_producto": {"desde", "hasta", "orden", "limite"},
     "ventas_unidades_base": {"desde", "hasta", "producto_base_ids"},
     "ventas_por_categoria": {"desde", "hasta", "categoria_ids", "limite"},
+    "ventas_por_dia": {"desde", "hasta", "producto_base_ids", "categoria_ids"},
     "perdidas": {"desde", "hasta"},
     "confirmadas_despues": {"desde_evento", "hasta_evento"},
     "existencias": {"producto_ids", "categoria_ids", "orden", "limite"},

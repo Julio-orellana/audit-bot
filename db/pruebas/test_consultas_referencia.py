@@ -14,6 +14,7 @@ from decimal import Decimal
 
 import pytest
 
+import reportes_ayudas as ay
 from reporte import consultas, datos
 from reportes_base import DIA_D, LECTOR
 
@@ -404,6 +405,68 @@ def test_categorias(lector):
 def test_en_los_casos_no_hay_registros_tardios(lector, dia):
     # Todo lo del día D se registró el mismo día D.
     assert lector.consulta("registros_tardios", **consultas.ventana_registros_tardios(dia)) == []
+
+
+# ------------------------------------------------------------------ §3.16
+
+
+def test_ventas_por_dia_de_gallo_con_los_dias_sin_ventas_en_cero(lector):
+    filas = lector.consulta("ventas_por_dia", desde=D - UN_DIA, hasta=D + UN_DIA, producto_base_ids=[GALLO],
+                            categoria_ids=None)
+    assert [(f["fecha"], f["cantidad"], f["unidades_base"], f["importe"]) for f in filas] == [
+        (D - UN_DIA, 0, 0, Q("0.00")),
+        (D, 12, 22, Q("500.00")),  # 10 Gallo + 2 cubetazos de 6
+        (D + UN_DIA, 0, 0, Q("0.00")),
+    ]
+    assert {(f["total_cantidad"], f["total_unidades_base"], f["total_importe"]) for f in filas} == {
+        (12, 22, Q("500.00"))}
+
+
+def test_ventas_por_dia_por_categoria_es_la_del_producto_tal_como_se_vendio(lector):
+    def dia(*categorias):
+        fila = lector.una("ventas_por_dia", desde=D, hasta=D, producto_base_ids=None, categoria_ids=list(categorias))
+        return fila["cantidad"], fila["unidades_base"], fila["importe"]
+
+    assert dia(CERVEZAS) == (15, 15, Q("275.00"))  # el cubetazo es de otra categoría
+    assert dia(CUBETAZOS) == (2, 12, Q("300.00"))
+    assert dia(CERVEZAS, CUBETAZOS) == (17, 27, Q("575.00"))
+    assert dia(PREPARADAS) == (0, 0, Q("0.00"))  # su única venta se borró (caso 6)
+
+
+@pytest.mark.parametrize(("bases", "categorias"), [([CUBETAZO], None), ([999], None), ([], None), (None, []), (None, None)])
+def test_ventas_por_dia_sin_coincidencias_da_todos_los_dias_en_cero(lector, bases, categorias):
+    filas = lector.consulta("ventas_por_dia", desde=D - UN_DIA, hasta=D, producto_base_ids=bases,
+                            categoria_ids=categorias)
+    assert [f["fecha"] for f in filas] == [D - UN_DIA, D]
+    assert {(f["cantidad"], f["importe"], f["total_cantidad"], f["total_importe"]) for f in filas} == {
+        (0, Q("0.00"), 0, Q("0.00"))}
+
+
+def test_ventas_por_dia_con_el_rango_al_reves_no_da_filas(lector):
+    assert lector.consulta("ventas_por_dia", desde=D, hasta=D - UN_DIA, producto_base_ids=[GALLO],
+                           categoria_ids=None) == []
+
+
+def test_ca2_de_005_las_ventas_por_dia_suman_el_total_al_centavo(dueno):
+    """005 CA-2: con ventas en varios días y centavos, por día = por producto base = por categoría."""
+    for i, (producto, cantidad, precio) in enumerate(
+            [(GALLO, 3, "20.35"), (CUBETAZO, 1, "149.99"), (GALLO_LATA, 7, "14.33"), (GALLO, 1, "19.01")]):
+        ay.salida(dueno, producto, D + (i + 1) * UN_DIA, "venta", cantidad, precio=precio, costo="9.00", por=1,
+                  ocurrido_en=dt.datetime(2026, 11, 19 + i, 20, tzinfo=GT))
+    rango = {"desde": D - UN_DIA, "hasta": D + 5 * UN_DIA}
+    por_dia = datos.ejecutar(dueno, "ventas_por_dia", **rango, producto_base_ids=[GALLO], categoria_ids=None)
+    por_base = datos.ejecutar(dueno, "ventas_unidades_base", **rango, producto_base_ids=[GALLO])
+    assert len(por_dia) == 7
+    assert sum(f["importe"] for f in por_dia) == por_dia[0]["total_importe"] == por_base[0]["base_importe"]
+    assert sum(f["unidades_base"] for f in por_dia) == por_dia[0]["total_unidades_base"] == por_base[0]["base_unidades"]
+    assert por_dia[0]["total_importe"] == Q("500.00") + Q("61.05") + Q("149.99") + Q("19.01")
+
+    ids = [CERVEZAS, CUBETAZOS]
+    por_dia = datos.ejecutar(dueno, "ventas_por_dia", **rango, producto_base_ids=None, categoria_ids=ids)
+    por_categoria = datos.ejecutar(dueno, "ventas_por_categoria", **rango, categoria_ids=ids, limite=None)
+    for columna in ("cantidad", "unidades_base", "importe"):
+        assert (sum(f[columna] for f in por_dia) == por_dia[0][f"total_{columna}"]
+                == por_categoria[0][f"total_{columna}"])
 
 
 # ------------------------------------------------------------------ cuadre entre consultas

@@ -1,0 +1,104 @@
+# 005 · PDF a pedido: lo dispara el bot cuando un dueño pide un PDF de un
+# producto o de una categoría, y llega solo al chat que lo pidió.
+#
+# El repositorio es público (spec R2): las entradas solo llevan ids numéricos,
+# fechas y referencias firmadas, y el registro solo dice los pasos. No hay
+# artefactos. Las entradas pasan por `env` a Python, que comprueba la firma y
+# las valida antes de usarlas (plan §1.1): nunca van dentro de un `run`.
+#
+# Es otro flujo que el reporte diario, con su propia concurrencia: no toca las
+# marcas `enviado-…` ni espera a que termine (R6). El límite de un pedido en
+# curso por chat lo pone el bot, no este flujo (decisión de Julio, 3/12/2026).
+name: PDF a pedido
+
+on:
+  workflow_dispatch:
+    inputs:
+      productos:
+        description: 'Ids de productos separados por comas (de 1 a 5), o vacío'
+        required: false
+        default: ''
+        type: string
+      categorias:
+        description: 'Ids de categorías separados por comas (de 1 a 3), o vacío'
+        required: false
+        default: ''
+        type: string
+      desde:
+        description: 'Primer día, AAAA-MM-DD'
+        required: true
+        type: string
+      hasta:
+        description: 'Último día, AAAA-MM-DD'
+        required: true
+        type: string
+      destino_ref:
+        description: 'Referencia firmada del chat'
+        required: true
+        type: string
+      firma:
+        description: 'Firma de todas las entradas'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Un grupo por ejecución: GitHub nunca cancela un pedido. La firma no sirve de
+# grupo porque dos pedidos iguales llevan la misma.
+concurrency:
+  group: pdf-a-pedido-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  pdf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Los pasos suman menos de 10 minutos: si uno se pasa, queda tiempo para avisar (R5).
+    env:
+      ENTRADA_PRODUCTOS: ${{ inputs.productos }}
+      ENTRADA_CATEGORIAS: ${{ inputs.categorias }}
+      ENTRADA_DESDE: ${{ inputs.desde }}
+      ENTRADA_HASTA: ${{ inputs.hasta }}
+      ENTRADA_DESTINO_REF: ${{ inputs.destino_ref }}
+      ENTRADA_FIRMA: ${{ inputs.firma }}
+    steps:
+      - uses: actions/checkout@v6.0.0
+        timeout-minutes: 1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6.0.0
+        timeout-minutes: 2
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: reporte/requirements.txt
+
+      - name: Instalar dependencias
+        timeout-minutes: 2
+        run: python -m pip install --quiet -r reporte/requirements.txt
+
+      - name: Generar y enviar
+        id: pedido
+        timeout-minutes: 3
+        env:
+          PDF_FIRMA_SECRETO: ${{ secrets.PDF_FIRMA_SECRETO }}
+          REPORTES_DATABASE_URL: ${{ secrets.REPORTES_DATABASE_URL }}
+          REPORTES_ROL: ${{ vars.REPORTES_ROL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}
+          TELEGRAM_CHAT_ID_ADMIN: ${{ secrets.TELEGRAM_CHAT_ID_ADMIN }}
+        run: python -m reporte.a_pedido
+
+      # Respaldo de R5: solo si falló algo antes (o el tiempo límite) y el paso
+      # anterior no llegó a avisar. Usa solo la biblioteca estándar de Python.
+      - name: Avisar si falló
+        if: ${{ failure() && steps.pedido.outputs.avisado != 'si' }}
+        timeout-minutes: 1
+        env:
+          PDF_FIRMA_SECRETO: ${{ secrets.PDF_FIRMA_SECRETO }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}
+          TELEGRAM_CHAT_ID_ADMIN: ${{ secrets.TELEGRAM_CHAT_ID_ADMIN }}
+        run: python -m reporte.aviso_pedido

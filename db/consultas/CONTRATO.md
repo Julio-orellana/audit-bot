@@ -540,6 +540,28 @@ Ventas y mermas con `fecha` **anterior** a `:antes_de` cuyo `creado_en` cae en `
 | `monto` | `numeric` | Venta: suma de `importe`. Merma: suma de `costo` |
 | `primero`, `ultimo` | `timestamptz` | `creado_en` mínimo y máximo del grupo |
 
+### 3.16 `ventas_por_dia.sql` — **Cambio: nueva (2/12/2026)**
+
+| Parámetro | Tipo | Admite nulo | Regla |
+| --- | --- | --- | --- |
+| `:desde`, `:hasta` | `date` | | |
+| `:producto_base_ids` | `bigint[]` | Sí | Ids de productos **base**, con todas sus presentaciones (§3.7). El id de un derivado no coincide con nada |
+| `:categoria_ids` | `bigint[]` | Sí | Categoría del producto **tal como se vendió** (§3.8) |
+
+Una fila por **cada día calendario** del rango, en orden de `fecha`; un día sin ventas va en cero. Se pasa **una** de las dos listas y la otra nula. Con las dos nulas no coincide nada y todos los días salen en cero: para el total del negocio está `resumen_por_dia.sql` (§3.5).
+
+Columnas, en este orden:
+
+- `fecha`, de tipo `date`.
+- `cantidad`, de tipo `bigint`: unidades tal como se vendieron (un cubetazo cuenta 1).
+- `unidades_base`, de tipo `bigint`: `cantidad × factor`.
+- `importe`, de tipo `numeric`.
+- `total_cantidad` y `total_unidades_base`, de tipo `bigint`, y `total_importe`, de tipo `numeric`: la suma de todo el rango, repetida en cada fila.
+
+`total_importe` cuadra al centavo con la suma de `base_importe` de los mismos productos (§3.7) o con `total_importe` de las mismas categorías (§3.8). Con varios productos base, las unidades de la fila suman productos distintos: ahí solo se muestra `importe` (§3.7).
+
+> Van descritas en una lista y no en una tabla a propósito, como `con_compras` en §2.6: `bot/pruebas/campos.test.ts` exige que cada columna de estas tablas tenga un tipo en `bot/src/campos.ts`, y el PR de 005 (H1) no toca `bot/`. Los siete nombres ya tienen ahí el tipo que les toca. Hoy la usa solo el PDF a pedido; si el bot la llega a usar, la lista pasa a ser una tabla y la consulta se agrega a `bot/src/consultas.ts`.
+
 ## 4. Herramientas del bot (esquemas JSON, modo estricto)
 
 ### 4.1 Reglas
@@ -890,6 +912,7 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 | 12 | Respuestas de las herramientas (29/11/2026): campo `ajustes` (§4.5), y coincidencia directa y campo `sinonimos` en `buscar_productos` (§4.6). En `ventas`, productos ganan sobre categorías. Aprobado por Julio, con los dos efectos de los sinónimos | Un parámetro que no aplica no gasta una de las 3 rondas del modelo, y el habla del bar («chelas») llega a su producto o categoría diciendo qué se tradujo. No cambia ningún esquema de §4.3, ninguna función ni ninguna consulta |
 | 13 | `buscar_productos`: con al menos una coincidencia directa devuelve **solo** las directas (§4.6, 29/11/2026). Aprobado por Julio. Antes devolvía todas las filas de la consulta | Evita el ruido de letras a media palabra («ron» en «corona»), que el modelo podía sumar o listar como si fuera lo pedido. No cambia ningún esquema de §4.3, ninguna función ni ninguna consulta |
 | 14 | `ventas` acepta en `producto_ids` cualquier id de `buscar_productos` y lo pasa a su producto base; motivo `presentacion_cambiada_por_su_base` en `ajustes` (§4.4, §4.5; 29/11/2026). Cambia la descripción de `producto_ids` en `ventas` (§4.3) | En el banco, el modelo barato confundía `producto_base_id` (ventas) con `producto_id` (existencias). Quitar la distinción en el servidor sale más barato que subir de modelo. No cambia ninguna función ni ninguna consulta |
+| 15 | Consulta nueva `ventas_por_dia.sql` (§3.16; 2/12/2026) | 005: las ventas por día del PDF a pedido de un producto o una categoría. Es solo un archivo de consulta sobre `reportes.ventas()`: no cambia ninguna función ni la versión de `reportes` |
 
 ## 7. Historial de versiones
 

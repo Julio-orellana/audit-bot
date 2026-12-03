@@ -69,6 +69,10 @@ COLUMNAS = {
         "total_cantidad": BIGINT, "total_unidades_base": BIGINT, "total_productos": BIGINT,
         "total_importe": DINERO,
     },
+    "ventas_por_dia": {
+        "fecha": DATE, "cantidad": BIGINT, "unidades_base": BIGINT, "importe": DINERO,
+        "total_cantidad": BIGINT, "total_unidades_base": BIGINT, "total_importe": DINERO,
+    },
     "perdidas": {
         "movimiento_id": BIGINT, "producto_id": BIGINT, "discrepancia_id": BIGINT, "fecha": DATE,
         "fecha_conteo": DATE, "origen": TEXT, "producto": TEXT, "motivo": TEXT, "registrado_por": TEXT,
@@ -117,6 +121,7 @@ EJEMPLO = {
     "ventas_por_producto": {"desde": D, "hasta": D, "orden": "mas", "limite": None},
     "ventas_unidades_base": {"desde": D, "hasta": D, "producto_base_ids": [1, 2]},
     "ventas_por_categoria": {"desde": D, "hasta": D, "categoria_ids": [1, 2], "limite": None},
+    "ventas_por_dia": {"desde": D, "hasta": D, "producto_base_ids": [1], "categoria_ids": None},
     "perdidas": {"desde": D, "hasta": D},
     "confirmadas_despues": {"desde_evento": D, "hasta_evento": D},
     "existencias": {"producto_ids": None, "categoria_ids": None, "orden": None, "limite": None},

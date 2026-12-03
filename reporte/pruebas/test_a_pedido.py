@@ -1,0 +1,352 @@
+"""005 · `reporte/a_pedido.py` sin base: datos de prueba y Telegram simulado.
+
+Firma y destino (CA-4), entradas raras, R2 y CA-3 (registros sin datos), R4
+(solo el chat que lo pidió), R5 (avisos) y R6 (no toca las marcas del diario).
+Con la base de verdad: `db/pruebas/test_pdf_pedido.py`.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import re
+import subprocess
+import sys
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
+from urllib.parse import parse_qs
+
+import pytest
+
+from reporte import a_pedido, aviso_pedido, firma, generar, pdf, pdf_pedido, textos_pedido
+from reporte import datos as modulo_datos
+from reporte.a_pedido import ErrorPedido, validar
+from reporte.pruebas import datos_prueba as dp
+from reporte.pruebas.ayudas_texto import (
+    afirmar, afirmar_contiene, afirmar_dentro_de_margenes, afirmar_igual, afirmar_sin_comillas_angulares,
+    afirmar_sin_prohibidas, contenido_crudo, operador_color, paginas, texto_pdf,
+)
+from reporte.pruebas.telegram_simulado import Simulado
+from reporte.pruebas.test_generar import ADMIN, DUENOS, ENTORNO, JUEVES, TOKEN, URL, DatosFalsos
+
+Q = Decimal
+D = dp.D
+SECRETO = "secreto-de-prueba-que-no-debe-salir"
+BIEN = {"productos": "1", "categorias": "", "desde": D.isoformat(), "hasta": D.isoformat()}
+
+
+def _inventario(producto_id, nombre, base, existencias=None, alcanza=None, **cambios) -> dict:
+    return {"producto_id": producto_id, "producto_base_id": base, "producto": nombre, "activo": True,
+            "es_derivado": producto_id != base, "con_inventario": True, "existencias": existencias,
+            "alcanza_para": alcanza, **cambios}
+
+
+class DatosPedido(DatosFalsos):
+    """Gallo con su cubetazo y Corona; la categoría 7 tiene los tres."""
+
+    def consulta(self, nombre, **valores):
+        if nombre == "existencias" and valores["orden"] is None:
+            self.pedidas.append((nombre, valores))
+            return [_inventario(1, "Gallo", 1, 70), _inventario(2, "Cubetazo gallo", 1, alcanza=11),
+                    _inventario(3, "Corona", 3, 9)]
+        propias = {
+            "categorias": [{"categoria_id": 7, "categoria": "Cervezas"}],
+            "ventas_unidades_base": [self._venta(1, "Gallo", 1, 10, 10, "200.00"),
+                                     self._venta(2, "Cubetazo gallo", 1, 2, 12, "300.50")],
+            "ventas_por_categoria": [self._venta(2, "Cubetazo gallo", 1, 2, 12, "300.50"),
+                                     self._venta(1, "Gallo", 1, 10, 10, "200.00")],
+            "ventas_por_dia": self._dias(valores),
+            "perdidas": [{"producto_id": 1, "fecha": D, "origen": "merma", "producto": "Gallo", "cantidad": 4,
+                          "motivo": "«quebradas»", "costo": Q("48.00")},
+                         {"producto_id": 99, "fecha": D, "origen": "merma", "producto": "Otro", "cantidad": 1,
+                          "motivo": "vencido", "costo": Q("9.00")}],
+        }
+        if nombre in propias:
+            self.pedidas.append((nombre, valores))
+            return propias[nombre]
+        return super().consulta(nombre, **valores)
+
+    @staticmethod
+    def _venta(producto_id, nombre, base, cantidad, unidades, importe) -> dict:
+        return {"producto_id": producto_id, "producto": nombre, "producto_base_id": base, "producto_base": "Gallo",
+                "es_derivado": producto_id != base, "cantidad": cantidad, "unidades_base": unidades,
+                "importe": Q(importe), "base_unidades": 22, "base_importe": Q("500.50"), "categoria_id": 7,
+                "categoria_cantidad": 12, "categoria_unidades_base": 22, "categoria_importe": Q("500.50")}
+
+    @staticmethod
+    def _dias(valores) -> list[dict]:
+        if "desde" not in valores:
+            return []
+        dias = [date.fromordinal(n) for n in range(valores["desde"].toordinal(), valores["hasta"].toordinal() + 1)]
+        return [{"fecha": d, "importe": Q("500.50") if d == D else Q("0.00"), "total_cantidad": 12,
+                 "total_unidades_base": 22, "total_importe": Q("500.50")} for d in dias]
+
+
+class Corrida:
+    def __init__(self, tmp_path, *, error=None, telegram=None):
+        self.datos = DatosPedido(dp.referencia())
+        self.error, self.telegram = error, telegram or Simulado()
+        self.salida, self.abierta = io.StringIO(), 0
+        self.resultado = tmp_path / "salida-del-paso"
+
+    def abrir(self, url, rol, **_):
+        self.abierta += 1
+        if self.error:
+            raise self.error
+        return self.datos
+
+    def __call__(self, chat=DUENOS[0], entorno=None, ahora=JUEVES, **entradas) -> int:
+        valores = {**BIEN, "destino_ref": firma.referencia(SECRETO, chat), **entradas}
+        completo = {**ENTORNO, "PDF_FIRMA_SECRETO": SECRETO, "GITHUB_OUTPUT": str(self.resultado),
+                    "ENTRADA_FIRMA": firma.firmar(SECRETO, valores),
+                    **{f"ENTRADA_{k.upper()}": v for k, v in valores.items()}, **(entorno or {})}
+        return a_pedido.main(entorno=completo, ahora=ahora, abrir=self.abrir, salida=self.salida,
+                             cliente_http=self.telegram.cliente(), esperar=lambda _s: None)
+
+    @property
+    def enviados(self) -> list[tuple[str, str, str]]:
+        """(método, chat, texto) de cada llamada a Telegram, en orden."""
+        resultado = []
+        for s in self.telegram.llamadas:
+            metodo, cuerpo = s.url.path.rsplit("/", 1)[1], s.read()
+            if metodo == "sendMessage":
+                campos = parse_qs(cuerpo.decode())
+                resultado.append((metodo, campos["chat_id"][0], campos["text"][0]))
+            else:
+                chat = re.search(rb'name="chat_id"\r\n\r\n(-?\d+)', cuerpo).group(1).decode()
+                resultado.append((metodo, chat, ""))
+        return resultado
+
+    def texto(self) -> str:
+        return texto_pdf(re.search(rb"%PDF.*%%EOF", self.telegram.llamadas[0].read(), re.S).group(0))
+
+
+@pytest.fixture
+def corrida(tmp_path):
+    return Corrida(tmp_path)
+
+
+# ------------------------------------------------------------------ a quién le llega (CA-4, R4)
+
+
+@pytest.mark.parametrize("chat", [ADMIN, *DUENOS], ids=["Julio", "un dueño", "el otro dueño"])
+def test_r4_llega_solo_al_chat_que_lo_pidio(corrida, chat):
+    afirmar(corrida(chat) == 0, "termina bien")
+    afirmar_igual(corrida.enviados, [("sendDocument", chat, "")], "un documento, a ese chat")
+
+
+def test_el_chat_de_julio_sirve_aunque_no_este_en_la_lista(corrida):
+    afirmar(corrida(ADMIN, entorno={"TELEGRAM_CHAT_IDS": ",".join(DUENOS)}) == 0, "termina bien")
+    afirmar_igual([c for _m, c, _t in corrida.enviados], [ADMIN], "le llega a Julio")
+
+
+@pytest.mark.parametrize(("chat", "entorno", "causa"), [
+    (DUENOS[0], {"ENTRADA_PRODUCTOS": "2"}, "Firma inválida"),
+    (DUENOS[0], {"ENTRADA_FIRMA": ""}, "Firma inválida"),
+    (DUENOS[0], {"PDF_FIRMA_SECRETO": "otro-secreto-de-prueba-0123456789ab"}, "Firma inválida"),
+    ("999999999", {}, "Destino desconocido"),
+], ids=["entrada alterada", "sin firma", "otro secreto", "chat no autorizado"])
+def test_ca4_termina_sin_leer_ni_enviar_nada(corrida, chat, entorno, causa):
+    afirmar(corrida(chat, entorno=entorno) == 0, "termina con código 0")
+    afirmar(not corrida.telegram.llamadas and not corrida.abierta, "ni Telegram ni la base")
+    afirmar_igual(corrida.salida.getvalue(), f"[reporte] {causa}. No se envió nada.\n", "una sola línea en el registro")
+
+
+# ------------------------------------------------------------------ entradas (aunque vengan firmadas)
+
+
+@pytest.mark.parametrize("entradas", [
+    {"productos": "1;ls"}, {"productos": "$(id)"}, {"productos": "1 2"}, {"productos": "1\n2"}, {"productos": "1\n"},
+    {"productos": "１２"}, {"productos": "-1"}, {"productos": "0"}, {"productos": "1,"}, {"productos": "1.0"},
+    {"productos": "9" * 19}, {"productos": "Gallo"}, {"productos": "1,2,3,4,5,6"},
+    {"productos": "", "categorias": "1,2,3,4"}, {"productos": "1", "categorias": "7"},
+    {"productos": "", "categorias": "7 OR 1=1"}, {"desde": "2026-13-01"}, {"desde": "2026-11-1"},
+    {"desde": "20261118"}, {"desde": "2026-11-18\n"}, {"desde": "ayer"}, {"desde": ""}, {"hasta": "2026-W47-3"},
+    {"desde": "2026-11-19"}, {"desde": "2026-08-18"}, {"productos": "", "desde": "2026-11-17"},
+], ids=repr)
+def test_entradas_que_no_pasan(corrida, entradas):
+    with pytest.raises(ErrorPedido):
+        validar({**BIEN, **entradas})
+    afirmar(corrida(**entradas) == 1, "termina con error")
+    afirmar(not corrida.abierta, "no llega a la base")
+    afirmar_igual([m for m, _c, _t in corrida.enviados], ["sendMessage"] * 2, "solo los avisos de R5")
+    for valor in entradas.values():
+        afirmar(len(valor) < 5 or valor not in corrida.salida.getvalue(), "el registro no repite lo que llegó")
+
+
+def test_entradas_que_si_pasan():
+    pedido = validar({**BIEN, "productos": "5,2,5", "desde": "2026-08-19"})
+    afirmar_igual((pedido.productos, (pedido.hasta - pedido.desde).days + 1), ((5, 2), 92), "sin repetidos y 92 días")
+    afirmar_igual(validar({**BIEN, "productos": "", "categorias": "7,8,9"}).categorias, (7, 8, 9), "tres categorías")
+
+
+# ------------------------------------------------------------------ contenido
+
+
+def test_un_producto_en_un_dia(corrida):
+    corrida()
+    texto = corrida.texto()
+    afirmar_contiene(texto, {"título": "Gallo Ayer, miércoles 18 de noviembre", "vendió": "VENDIÓ Q500.50",
+                             "presentación": "Cubetazo gallo 2 12 Q300.50", "queda": "QUEDAN 70",
+                             "alcanza": "Cubetazo gallo 11", "pérdida": "Quebradas 4 Q48"})
+    afirmar("Corona" not in texto and "Otro" not in texto and "VENTAS POR DÍA" not in texto, "nada de otros productos")
+
+
+def test_varios_dias_llevan_una_barra_por_dia(corrida):
+    corrida(desde="2026-11-16", hasta="2026-11-19", ahora=JUEVES)
+    afirmar_contiene(corrida.texto(), {"período": "Esta semana, del lunes 16 al jueves 19", "barras":
+                                       "VENTAS POR DÍA Lun 16 Q0.00 Mar 17 Q0.00 Mié 18 Q500.50 Jue 19 Q0.00"})
+
+
+def test_varios_productos_no_suman_sus_unidades(corrida):
+    corrida(productos="1,3")
+    texto = corrida.texto()
+    afirmar_contiene(texto, {"título": "Gallo y Corona", "total del grupo": "Gallo 22 Q500.50"})
+    afirmar("# UNIDADES" not in texto and "= QUEDAN" not in texto, "sin totales de productos distintos (CONTRATO §3.7)")
+
+
+def test_una_categoria(corrida):
+    corrida(productos="", categorias="7")
+    afirmar_contiene(corrida.texto(), {"título": "Cervezas", "cantidad": "CANTIDAD 12 equivalen a 22 unidades",
+                                       "por producto": "VENTAS POR PRODUCTO"})
+
+
+def test_sin_producto_es_el_reporte_diario_sin_tocar_sus_marcas(corrida, monkeypatch):
+    """R6: el mismo PDF de siempre, solo a ese chat; nada de idempotencia."""
+    def prohibido(*_a, **_k):
+        raise AssertionError("no se tocan las marcas del reporte diario")
+
+    monkeypatch.setattr(generar, "marca", prohibido)
+    monkeypatch.setattr(generar, "escribir_marca", prohibido)
+    corrida.datos = DatosFalsos(dp.referencia())
+    afirmar(corrida(productos="") == 0, "termina bien")
+    afirmar_igual([c for _m, c, _t in corrida.enviados], [DUENOS[0]], "solo a ese chat")
+    afirmar_contiene(corrida.texto(), {"el reporte diario": "REPORTE DEL DÍA Miércoles 18 de noviembre de 2026"})
+
+
+@pytest.mark.parametrize(("desde", "hasta", "esperado"), [
+    ("2026-11-19", "2026-11-19", "Hoy, jueves 19 de noviembre"),
+    ("2026-11-18", "2026-11-18", "Ayer, miércoles 18 de noviembre"),
+    ("2026-11-03", "2026-11-03", "Martes 3 de noviembre de 2026"),
+    ("2026-11-09", "2026-11-15", "La semana pasada, del lunes 9 al domingo 15 de noviembre de 2026"),
+    ("2026-11-01", "2026-11-19", "Este mes, del domingo 1 al jueves 19 de noviembre de 2026"),
+    ("2026-10-01", "2026-10-31", "El mes pasado, del jueves 1 al sábado 31 de octubre de 2026"),
+    ("2026-10-30", "2026-11-02", "Del viernes 30 de octubre al lunes 2 de noviembre de 2026"),
+])
+def test_el_periodo_en_palabras(desde, hasta, esperado):
+    afirmar_igual(textos_pedido.periodo_en_palabras(date.fromisoformat(desde), date.fromisoformat(hasta), JUEVES),
+                  esperado, "período")
+
+
+def _documento(datos, *, desde=D, perdidas=True, **pedido) -> bytes:
+    leido = a_pedido.leer(datos, a_pedido.Pedido(pedido.get("productos", ()), pedido.get("categorias", ()), desde, D))
+    if not perdidas:
+        leido["perdidas"] = []
+    return pdf_pedido.dibujar(textos_pedido.armar(leido, desde, D, JUEVES, muestra=True))
+
+
+@pytest.mark.parametrize(("pedido", "desde"), [({"productos": (1,)}, D), ({"productos": (1, 3)}, date(2026, 8, 19)),
+                                               ({"categorias": (7,)}, date(2026, 11, 12))],
+                         ids=["un día", "92 días", "una semana"])
+def test_estilo_margenes_y_palabras(corrida, pedido, desde):
+    documento = _documento(corrida.datos, desde=desde, **pedido)
+    afirmar_dentro_de_margenes(documento, "PDF a pedido")
+    afirmar_sin_comillas_angulares(texto_pdf(documento), "PDF a pedido")  # el motivo de prueba las trae
+    afirmar_sin_prohibidas(texto_pdf(documento), "PDF a pedido")
+    afirmar_contiene(texto_pdf(documento), {"páginas": f"Página 1 de {paginas(documento)}"})
+
+
+def test_rojo_solo_si_hay_perdidas(corrida):
+    rojo = operador_color(pdf.ROJO)
+    afirmar(rojo in contenido_crudo(_documento(corrida.datos, productos=(1,)), 1), "con pérdidas")
+    sin_perdidas = _documento(corrida.datos, productos=(1,), perdidas=False)
+    afirmar(rojo not in contenido_crudo(sin_perdidas, 1), "sin pérdidas, nada en rojo")
+    afirmar_contiene(texto_pdf(sin_perdidas), {"lo dice": "Este día no se registró nada perdido."})
+
+
+def test_muchas_perdidas_dicen_cuantas_faltan(corrida):
+    leido = a_pedido.leer(corrida.datos, a_pedido.Pedido((1,), (), D, D))
+    leido["perdidas"] = leido["perdidas"] * (textos_pedido.MAX_PERDIDAS + 5)
+    documento = pdf_pedido.dibujar(textos_pedido.armar(leido, D, D, JUEVES))
+    afirmar_dentro_de_margenes(documento, "muchas pérdidas")
+    afirmar(paginas(documento) > 1, "la tabla sigue en otra página")
+    afirmar_contiene(texto_pdf(documento), {"el resto": "Y 5 más: véalos en Audit App."})
+
+
+# ------------------------------------------------------------------ R5: fallas
+
+AVISOS = [("sendMessage", ADMIN, aviso_pedido.PARA_JULIO),
+          ("sendMessage", DUENOS[0], "No pude generar el PDF. Ya le avisé a Julio.")]
+
+
+@pytest.mark.parametrize("error", [
+    modulo_datos.ErrorConexion("no se pudo conectar a " + URL), RuntimeError("Gallo vendió Q500"), KeyError("Gallo"),
+], ids=["base caída", "error inesperado", "dato que falta"])
+def test_r5_avisa_a_julio_y_al_chat(tmp_path, error):
+    corrida = Corrida(tmp_path, error=error)
+    afirmar(corrida() == 1, "termina con error")
+    afirmar_igual(corrida.enviados, AVISOS, "dos textos fijos, sin datos ni la causa")
+    afirmar_igual(corrida.resultado.read_text(), "avisado=si\n", "el paso de respaldo no los repite")
+
+
+def test_r5_si_telegram_rechaza_el_documento(tmp_path):
+    corrida = Corrida(tmp_path, telegram=Simulado((400, {"ok": False})))
+    afirmar(corrida() == 1, "termina con error")
+    afirmar_igual(corrida.enviados[1:], AVISOS, "después del intento, los avisos")
+
+
+def test_r5_no_dice_que_aviso_a_julio_si_no_pudo(tmp_path):
+    corrida = Corrida(tmp_path, error=RuntimeError(), telegram=Simulado((403, {"ok": False})))
+    corrida()
+    afirmar_igual(corrida.enviados[1], ("sendMessage", DUENOS[0], "No pude generar el PDF."), "no promete de más")
+
+
+def test_r5_sin_el_secreto_solo_se_entera_julio(corrida):
+    afirmar(corrida(entorno={"PDF_FIRMA_SECRETO": ""}) == 1, "termina con error")
+    afirmar_igual(corrida.enviados, AVISOS[:1], "no se sabe qué chat fue")
+
+
+class UrlFalsa:
+    def __init__(self):
+        self.llamadas = []
+
+    def __call__(self, url, data, timeout):
+        campos = parse_qs(data.decode())
+        self.llamadas.append(("sendMessage", campos["chat_id"][0], campos["text"][0]))
+        return io.BytesIO(b"{}")
+
+
+def test_r5_el_aviso_de_respaldo(tmp_path):
+    """Si falla la instalación o se acaba el tiempo, avisa el paso que solo usa la biblioteca estándar."""
+    valores = {**BIEN, "destino_ref": firma.referencia(SECRETO, DUENOS[0])}
+    entorno = {**ENTORNO, "PDF_FIRMA_SECRETO": SECRETO, "ENTRADA_FIRMA": firma.firmar(SECRETO, valores),
+               **{f"ENTRADA_{k.upper()}": v for k, v in valores.items()}}
+    url, salida = UrlFalsa(), io.StringIO()
+    afirmar(aviso_pedido.main(entorno=entorno, abrir_url=url, salida=salida) == 0, "termina bien")
+    afirmar_igual(url.llamadas, AVISOS, "los mismos textos")
+    afirmar_igual(salida.getvalue(), "[reporte] Avisos enviados.\n", "el registro, sin datos")
+    ajeno = UrlFalsa()
+    aviso_pedido.main(entorno={**entorno, "ENTRADA_PRODUCTOS": "2"}, abrir_url=ajeno, salida=salida)
+    afirmar(not ajeno.llamadas, "con una firma inválida no le escribe a nadie")
+
+
+def test_el_aviso_de_respaldo_no_necesita_dependencias():
+    raiz = Path(__file__).resolve().parents[2]
+    listo = subprocess.run([sys.executable, "-S", "-c", "import reporte.aviso_pedido"], cwd=raiz, capture_output=True)
+    afirmar(listo.returncode == 0, "se importa sin site-packages")
+
+
+# ------------------------------------------------------------------ CA-3 y R2: registros
+
+
+@pytest.mark.parametrize("error", [None, RuntimeError("Gallo vendió Q500 " + URL)], ids=["sale bien", "falla"])
+def test_ca3_el_registro_no_trae_datos(tmp_path, caplog, capfd, error):
+    corrida = Corrida(tmp_path, error=error)
+    with caplog.at_level(logging.DEBUG):
+        corrida()
+    consola = capfd.readouterr()
+    todo = corrida.salida.getvalue() + caplog.text + consola.out + consola.err
+    for secreto in (TOKEN, URL, SECRETO, ADMIN, *DUENOS, "Gallo", "Cubetazo", "api.telegram.org"):
+        afirmar(secreto not in todo, "sin secretos, chats ni nombres")
+    afirmar(re.search(r"Q\s*\d", todo) is None, "sin cifras")

@@ -74,6 +74,13 @@ def afirmar_sin_prohibidas(texto: str, que: str) -> None:
         _fallar(f"{que}: tiene palabras prohibidas: {', '.join(encontradas)}.", texto)
 
 
+def afirmar_sin_comillas_angulares(texto: str, que: str) -> None:
+    """Ningún texto de un PDF lleva « ni » (005 spec, «Estilo de los PDF», 2/12/2026)."""
+    __tracebackhide__ = True
+    if "«" in texto or "»" in texto:
+        _fallar(f"{que}: tiene comillas angulares.", texto)
+
+
 # ------------------------------------------------------------------ leer el PDF
 
 
@@ -157,15 +164,21 @@ def operador_color(color) -> bytes:
 
 
 def afirmar_cuatro_paginas_dentro_de_margenes(documento: bytes, que: str) -> None:
-    """CA-2: 4 páginas A4; ningún texto fuera de los márgenes ni de menos de 9 pt; todo en Montserrat."""
+    """CA-2 del reporte diario: siempre 4 páginas."""
+    __tracebackhide__ = True
+    afirmar(paginas(documento) == pdf.PAGINAS, f"{que}: exactamente 4 páginas")
+    afirmar_dentro_de_margenes(documento, que)
+
+
+def afirmar_dentro_de_margenes(documento: bytes, que: str) -> None:
+    """Páginas A4; ningún texto fuera de los márgenes ni de menos de 9 pt; todo en Montserrat."""
     __tracebackhide__ = True
     lector = PdfReader(io.BytesIO(documento))
-    afirmar(len(lector.pages) == pdf.PAGINAS, f"{que}: exactamente 4 páginas")
     for p in lector.pages:
         ancho, alto = float(p.mediabox.width), float(p.mediabox.height)
         afirmar(abs(ancho - pdf.W) < 0.5 and abs(alto - pdf.H) < 0.5, f"{que}: cada página es A4")
     todos = trozos(documento)
-    afirmar(all(sum(t.pagina == n for t in todos) > 0 for n in range(1, 5)), f"{que}: ninguna página en blanco")
+    afirmar(all(sum(t.pagina == n for t in todos) > 0 for n in range(1, len(lector.pages) + 1)), f"{que}: ninguna página en blanco")
     tolerancia = 0.5
     fuera = [t for t in todos if t.x0 < pdf.M - tolerancia or t.x1 > pdf.W - pdf.M + tolerancia
              or t.y0 < pdf.M - tolerancia or t.y1 > pdf.H - pdf.M + tolerancia]
@@ -184,12 +197,12 @@ def _cifra(texto: str) -> Decimal:
 
 
 def cuenta_del_pdf(documento: bytes) -> dict[str, Decimal]:
-    """Las 4 cifras de la franja «Así se calculó la ganancia», leídas del texto (CA-5).
+    """Las 4 cifras de la franja ASÍ SE CALCULÓ LA GANANCIA, leídas del texto (CA-5).
 
     La franja se lee en una línea: «Q575 − Q309 − Q120 = Q146».
     """
     lineas = lineas_pdf(documento, 1)
-    inicio = lineas.index("Así se calculó la ganancia")
+    inicio = lineas.index("ASÍ SE CALCULÓ LA GANANCIA")
     patron = re.compile(rf"{_CIFRA} {textos.MENOS} {_CIFRA} {textos.MENOS} {_CIFRA} = {_CIFRA}")
     coincide = next((patron.fullmatch(l) for l in lineas[inicio:] if patron.fullmatch(l)), None)
     afirmar(coincide is not None, "la franja de la cuenta se lee en una línea: vendió − costó − perdido = ganancia")

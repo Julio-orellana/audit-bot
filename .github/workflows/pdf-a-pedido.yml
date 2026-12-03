@@ -3,8 +3,14 @@
 #
 # El repositorio es público (spec R2): las entradas solo llevan ids numéricos,
 # fechas y referencias firmadas, y el registro solo dice los pasos. No hay
-# artefactos. Las entradas pasan por `env` a Python, que comprueba la firma y
-# las valida antes de usarlas (plan §1.1): nunca van dentro de un `run`.
+# artefactos.
+#
+# Las entradas (auditoría A4a-02): el primer paso las lee del evento y
+# comprueba su forma antes de descargar nada. Si alguna no pasa, el flujo
+# termina ahí y ninguna queda escrita en el registro. Después llegan por
+# `env` solo a los pasos que las usan (nunca al trabajo entero ni dentro de
+# un `run`), y Python comprueba la firma y las valida antes de usarlas
+# (plan §1.1).
 #
 # Es otro flujo que el reporte diario, con su propia concurrencia: no toca las
 # marcas `enviado-…` ni espera a que termine (R6). El límite de un pedido en
@@ -57,17 +63,44 @@ concurrency:
 jobs:
   pdf:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # Los pasos suman menos de 10 minutos: si uno se pasa, queda tiempo para avisar (R5).
-    env:
-      ENTRADA_PRODUCTOS: ${{ inputs.productos }}
-      ENTRADA_CATEGORIAS: ${{ inputs.categorias }}
-      ENTRADA_DESDE: ${{ inputs.desde }}
-      ENTRADA_HASTA: ${{ inputs.hasta }}
-      ENTRADA_EMITIDO: ${{ inputs.emitido }}
-      ENTRADA_DESTINO_REF: ${{ inputs.destino_ref }}
-      ENTRADA_FIRMA: ${{ inputs.firma }}
+    # Los pasos suman menos que el trabajo: si uno se pasa, queda tiempo para avisar (R5).
+    timeout-minutes: 12
     steps:
+      # Antes del checkout y sin `env`: el registro muestra el `env` de cada
+      # paso, y una entrada mal puesta (un nombre donde va un id) no debe
+      # llegar a verse. El texto del error es fijo.
+      - name: Validar las entradas
+        id: entradas
+        timeout-minutes: 1
+        shell: python3 {0}
+        run: |
+          import json
+          import os
+          import re
+          import sys
+
+          ID = "[1-9][0-9]{0,17}"
+          FECHA = "[0-9]{4}-[0-9]{2}-[0-9]{2}"
+          FORMAS = {
+              "productos": f"({ID}(,{ID}){{0,4}})?",
+              "categorias": f"({ID}(,{ID}){{0,2}})?",
+              "desde": FECHA,
+              "hasta": FECHA,
+              "emitido": FECHA + "T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",
+              "destino_ref": "[A-Za-z0-9_-]{22}",
+              "firma": "[A-Za-z0-9_-]{43}",
+          }
+          try:
+              with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as evento:
+                  entradas = json.load(evento)["inputs"]
+              bien = set(entradas) <= set(FORMAS) and all(
+                  re.fullmatch(forma, entradas.get(clave, "")) for clave, forma in FORMAS.items())
+          except Exception:
+              bien = False
+          if not bien:
+              sys.exit("Las entradas no tienen la forma esperada. No se hizo nada.")
+          print("Las entradas tienen la forma esperada.")
+
       - uses: actions/checkout@v6.0.0
         timeout-minutes: 1
         with:
@@ -88,6 +121,13 @@ jobs:
         id: pedido
         timeout-minutes: 3
         env:
+          ENTRADA_PRODUCTOS: ${{ inputs.productos }}
+          ENTRADA_CATEGORIAS: ${{ inputs.categorias }}
+          ENTRADA_DESDE: ${{ inputs.desde }}
+          ENTRADA_HASTA: ${{ inputs.hasta }}
+          ENTRADA_EMITIDO: ${{ inputs.emitido }}
+          ENTRADA_DESTINO_REF: ${{ inputs.destino_ref }}
+          ENTRADA_FIRMA: ${{ inputs.firma }}
           PDF_FIRMA_SECRETO: ${{ secrets.PDF_FIRMA_SECRETO }}
           REPORTES_DATABASE_URL: ${{ secrets.REPORTES_DATABASE_URL }}
           REPORTES_ROL: ${{ vars.REPORTES_ROL }}
@@ -98,10 +138,18 @@ jobs:
 
       # Respaldo de R5: solo si falló algo antes (o el tiempo límite) y el paso
       # anterior no llegó a avisar. Usa solo la biblioteca estándar de Python.
+      # Si las entradas no pasaron el primer paso, no se le avisa a nadie.
       - name: Avisar si falló
-        if: ${{ failure() && steps.pedido.outputs.avisado != 'si' }}
+        if: ${{ failure() && steps.entradas.outcome == 'success' && steps.pedido.outputs.avisado != 'si' }}
         timeout-minutes: 1
         env:
+          ENTRADA_PRODUCTOS: ${{ inputs.productos }}
+          ENTRADA_CATEGORIAS: ${{ inputs.categorias }}
+          ENTRADA_DESDE: ${{ inputs.desde }}
+          ENTRADA_HASTA: ${{ inputs.hasta }}
+          ENTRADA_EMITIDO: ${{ inputs.emitido }}
+          ENTRADA_DESTINO_REF: ${{ inputs.destino_ref }}
+          ENTRADA_FIRMA: ${{ inputs.firma }}
           PDF_FIRMA_SECRETO: ${{ secrets.PDF_FIRMA_SECRETO }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}

@@ -28,7 +28,7 @@ SIN_AVISO_A_JULIO = "No pude generar el PDF."  # si el aviso a Julio no salió, 
 
 # El respaldo corre al final del flujo, que ya aceptó el pedido cuando era
 # reciente: se le suma lo que puede durar el flujo (su `timeout-minutes`).
-GRACIA = timedelta(minutes=10)
+GRACIA = timedelta(minutes=12)
 
 API = "https://api.telegram.org"
 TIEMPO_LIMITE_S = 15

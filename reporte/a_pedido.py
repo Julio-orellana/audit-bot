@@ -2,7 +2,8 @@
 
     python -m reporte.a_pedido
 
-Lo corre `.github/workflows/pdf-a-pedido.yml`. Las entradas llegan por `env`:
+Lo corre `.github/workflows/pdf-a-pedido.yml`. Las entradas llegan por el `env` de
+este paso, después de que el primer paso del flujo comprobó su forma:
 `ENTRADA_PRODUCTOS`, `ENTRADA_CATEGORIAS`, `ENTRADA_DESDE`, `ENTRADA_HASTA`,
 `ENTRADA_EMITIDO`, `ENTRADA_DESTINO_REF` y `ENTRADA_FIRMA`. El orden importa
 (plan §1.4):

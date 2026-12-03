@@ -17,7 +17,9 @@
  *   - si las pistas del diccionario ya dicen qué producto buscar, el servidor lo busca antes
  *     de llamar al modelo (`busquedaPrevia`) y le pasa el resultado;
  *   - si la consulta fue una sola y clara, la respuesta la arma el servidor y el modelo no
- *     redacta (`respuesta_directa.ts`).
+ *     redacta (`respuesta_directa.ts`);
+ *   - si pidió un PDF, la conversación termina con `pedir_pdf` y todos los textos son del
+ *     servidor: el modelo no puede prometer un PDF que nadie pidió (`finDePdf`).
  *
  * No envía nada a Telegram ni escribe el registro final: devuelve el texto, los datos del
  * registro y, si el texto es una aclaración, sus opciones; de enviar, registrar y activar
@@ -31,16 +33,17 @@ import { abrirLector, type Consultor, type Lector } from "./consultas";
 import type { Env } from "./env";
 import { ahoraEnGuatemala, datosHasta, periodoCorto } from "./formato";
 import { revisarCifras } from "./guarda_cifras";
-import { crearContexto, ejecutarHerramienta, HERRAMIENTAS } from "./herramientas";
+import { crearContexto, ejecutarHerramienta, herramientasPara } from "./herramientas";
+import type { Resultado as PedidoPdf } from "./herramientas/pedir_pdf";
 import {
   codigoDeError, conversar, crearAdaptador, ErrorModelo,
   type Adaptador, type Conversacion, type Ejecucion, type Limites, type Resultado,
 } from "./modelo";
-import { armarPlantilla } from "./plantilla";
+import { armarPlantilla, deError } from "./plantilla";
 import { registrar, type Registro } from "./registro";
 import { detallePedido, respuestaDirecta } from "./respuesta_directa";
 import { guardarUltima, leerUltima } from "./seguimiento";
-import { buscarSinonimos, formatoPedido } from "./sinonimos";
+import { buscarSinonimos, formatoPedido, pidePdf } from "./sinonimos";
 import {
   busquedasDelDiccionario, instrucciones, INTENCIONES, intencionCerrada, mensajeDeOpcionElegida, mensajeParaModelo,
   noDisponible, preguntaEntreProductos, sinMarkdown, sinPalabrasProhibidas, TEXTOS,
@@ -76,6 +79,8 @@ export interface RespuestaPregunta {
    * se guardan: las activa `index.ts` solo después de entregarle la pregunta al dueño (A2-08).
    */
   aclaracion?: Opcion[];
+  /** El PDF que pidió el dueño, ya validado. Lo pide `index.ts` (`pdf.ts`), que pone también el texto. */
+  pdf?: PedidoPdf;
   /**
    * Lo que se guarda o se cierra sin que el dueño lo espere: la conexión, el gasto real y la
    * última consulta. Ya está en marcha; `index.ts` lo espera después de enviar. Nunca falla.
@@ -177,6 +182,31 @@ function hablaDeDatos(pregunta: string): boolean {
   return buscarSinonimos(pregunta).some((c) => c.clase === "producto" || (c.clase === "intencion" && c.entrada.funcion !== null));
 }
 
+/** Lo que el modelo puede corregir en la ronda siguiente; con lo demás se le contesta al dueño. */
+const PDF_CORREGIBLE: ReadonlySet<string> = new Set([
+  "argumentos_invalidos", "ids_invalidos", "categoria_desconocida", "periodo_invalido", "fecha_invalida", "demasiadas_llamadas",
+]);
+
+/**
+ * Cómo termina un pedido de PDF con lo ejecutado hasta aquí: el pedido listo, o el texto y
+ * la función del registro si no se puede. `null`: no pidió ninguno, o el modelo lo puede corregir.
+ */
+export function finDePdf(ejecuciones: readonly Ejecucion[]): { pdf: PedidoPdf } | { texto: string; funcion: string } | null {
+  const pedidos = ejecuciones.filter((e) => e.nombre === "pedir_pdf");
+  // Uno por mensaje: si el modelo pidió varios, vale el primero y la confirmación dice cuál es.
+  const listo = pedidos.find((e) => codigoDeError(e.resultado) === undefined);
+  if (listo !== undefined) {
+    const pdf = listo.resultado as unknown as PedidoPdf;
+    return pdf.falta_producto ? { texto: TEXTOS.pdfDeQue, funcion: "pdf_de_que" } : { pdf };
+  }
+  const error = pedidos.at(-1)?.resultado.error as Record<string, unknown> | undefined;
+  if (error === undefined || PDF_CORREGIBLE.has(String(error.codigo))) return null;
+  const texto = error.codigo === "periodo_demasiado_largo" ? TEXTOS.pdfMuyLargo
+    : error.codigo === "demasiados_productos" || error.codigo === "demasiadas_categorias" ? TEXTOS.pdfMuchasCosas
+    : deError(error) ?? TEXTOS.pdfRepetir;
+  return { texto, funcion: "pdf_rechazado" };
+}
+
 /** La herramienta con datos que respondió la pregunta (la última), para el registro. */
 function funcionPrincipal(conversacion: Conversacion): string {
   const nombres = conversacion.ejecuciones.map((e) => e.nombre);
@@ -245,14 +275,21 @@ export async function responderPregunta(
   /** Las opciones de una aclaración nueva, ya validadas. `undefined`: el modelo no mandó bloque. */
   let aclaracion: Opcion[] | null | undefined;
   let msPrevia = 0;
+  /** ¿El modelo puede pedir un PDF en este mensaje? */
+  let ofrecePdf = false;
   /** El cierre de la conexión: se empieza al terminar de consultar y no se espera para contestar. */
   let cerrada: Promise<unknown> = Promise.resolve();
   try {
     // Con una opción elegida el modelo no recibe el texto del dueño ni la consulta anterior:
     // solo las consultas que ejecutó el servidor y sus resultados.
     const anteriores = elegidas === null ? ultimas : [];
+    const herramientas = herramientasPara(elegidas === null ? pregunta : "", anteriores);
+    ofrecePdf = herramientas.some((h) => h.name === "pedir_pdf");
     const ejecutar = async (nombre: string, argumentos: unknown) =>
-      conFechasEscritas((await ejecutarHerramienta(nombre, argumentos, contexto)) as Resultado, hoy);
+      conFechasEscritas((await ejecutarHerramienta(
+        // Sin ofrecerla, no existe: un nombre inventado no pide un PDF.
+        nombre === "pedir_pdf" && !ofrecePdf ? "" : nombre, argumentos, contexto,
+      )) as Resultado, hoy);
     const antesDeBuscar = reloj();
     const previas = elegidas === null && opciones.busquedaPrevia !== false
       ? await busquedaPrevia(pregunta, ejecutar, Math.min(BUSQUEDA_PREVIA_MS, vence - reloj()), reloj)
@@ -272,11 +309,14 @@ export async function responderPregunta(
           ),
         },
       }),
-      herramientas: HERRAMIENTAS,
+      herramientas,
       ejecutar,
-      ...(opciones.respuestaDirecta === false ? {} : {
-        redactar: (ejecuciones) => respuestaDirecta(elegidas === null ? pregunta : null, ejecuciones, hoy),
-      }),
+      redactar: (ejecuciones) => {
+        // Con el PDF decidido, la conversación termina: el texto se pone abajo.
+        if (finDePdf(ejecuciones) !== null) return "";
+        return opciones.respuestaDirecta === false ? null
+          : respuestaDirecta(elegidas === null ? pregunta : null, ejecuciones, hoy);
+      },
       vence,
       fatales: ERRORES_FATALES,
       presupuesto: {
@@ -375,6 +415,23 @@ export async function responderPregunta(
     // consulta anterior, aunque el servidor haya buscado antes. Si contesta solo con la
     // búsqueda previa (un precio), se recuerda abajo, cuando su texto pasa la guarda.
     if (propias.length > 0) recordar();
+
+    // ---- PDF a pedido: el texto es siempre del servidor.
+    const fin = finDePdf(conversacion.ejecuciones);
+    if (fin !== null) {
+      return "pdf" in fin ? { texto: "", registro, pdf: fin.pdf } : { texto: fin.texto, registro: { ...registro, funcion: fin.funcion } };
+    }
+    // Pidió un PDF y el modelo terminó sin pedirlo: lo que haya redactado («ya se lo preparo»)
+    // no se envía. Si consultó datos, van con la plantilla; si no, se le pide el pedido completo.
+    // Las demás intenciones cerradas (un saludo, «solo consulto») siguen su camino.
+    if (ofrecePdf && (pidePdf(pregunta) || /\bpdf\b/i.test(texto))) {
+      const intencion = intencionCerrada(textoVisible(texto));
+      if (intencion === null || intencion === "ACLARAR" || intencion === "NO_DISPONIBLE") {
+        const datos = resultados.filter((r) => r.nombre !== "buscar_productos");
+        const plantilla = armarPlantilla(datos, hoy, detalle);
+        return { texto: plantilla === null ? TEXTOS.pdfRepetir : sinPalabrasProhibidas(plantilla), registro: { ...registro, funcion: "pdf_repetir" } };
+      }
+    }
 
     // Si el modelo ya consultó datos (algo más que buscar productos), su texto es una
     // respuesta y no una pregunta: el bloque se ignora y la respuesta sigue su camino.

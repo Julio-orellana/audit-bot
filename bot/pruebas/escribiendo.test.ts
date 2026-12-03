@@ -172,13 +172,13 @@ describe("en el webhook", () => {
 
   test("lo que no consulta nada no muestra «escribiendo…»", async () => {
     const { acciones, peticiones, enviados } = interceptarRed();
-    for (const texto of ["/start", "mandame el pdf de ayer", "Puedes generar un pdf de reporte de gallos de ayer", "hacé un excel de las ventas"]) {
+    for (const texto of ["/start", "mandame una foto del reporte", "hacé un excel de las ventas"]) {
       await llamar(solicitud(update({ texto })));
     }
     expect(acciones).toEqual([]);
     expect(deEscribiendo()).toEqual([]);
     // Los pedidos de archivos: la respuesta fija, sin modelo ni herramientas.
     expect(peticiones).toEqual([]);
-    expect(enviados.map((e) => e.text)).toEqual([TEXTOS.saludo, noDisponible("PDF"), noDisponible("PDF"), noDisponible("Excel")]);
+    expect(enviados.map((e) => e.text)).toEqual([TEXTOS.saludo, noDisponible("imágenes"), noDisponible("Excel")]);
   });
 });

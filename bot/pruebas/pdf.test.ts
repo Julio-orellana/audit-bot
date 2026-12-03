@@ -1,0 +1,388 @@
+/**
+ * 005 · PDF a pedido (T7 a T9): la firma contra los vectores de Python, lo que se resuelve,
+ * los topes y el disparo. `fetch` está simulado: nada llama a GitHub, a Telegram ni al modelo.
+ */
+import { reset } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Consultor, Fila } from "../src/consultas";
+import { URL_DESPACHO_PDF } from "../src/despachar";
+import type { Env } from "../src/env";
+import { escribirEmitido, firmar, referencia, secretoDeFirma, type Entradas } from "../src/firma";
+import { crearContexto, ejecutarHerramienta, HERRAMIENTAS, herramientasPara } from "../src/herramientas";
+import type { Resultado } from "../src/herramientas/pedir_pdf";
+import { procesar } from "../src/index";
+import { AVISO_PDF, claveEnCurso, pedirPdf } from "../src/pdf";
+import { hashChat } from "../src/registro";
+import { pidePdf } from "../src/sinonimos";
+import { confirmacionPdf, TEXTOS } from "../src/textos";
+import { ADMIN, clavesKv, cuerpoDelProveedor, DUENO, env, periodo, SECRETO, TUTEO, URL_OPENAI, type Paso } from "./utiles";
+
+const CON_BASE = (env as unknown as { PRUEBAS_CON_BASE: string }).PRUEBAS_CON_BASE === "1";
+/** El secreto de los vectores de plan §1.1 (`reporte/firma.py` da los mismos valores). */
+const FIRMA_SECRETO = "secreto-de-prueba-0123456789abcdef";
+const TOKEN_GITHUB = "github_pat_inventado";
+const entorno: Env = { ...env, GITHUB_DISPATCH_TOKEN: TOKEN_GITHUB, PDF_FIRMA_SECRETO: FIRMA_SECRETO };
+// Jueves 19/11/2026 a las 12:00 en Guatemala.
+const AHORA = new Date("2026-11-19T12:00:00-06:00");
+
+beforeEach(async () => {
+  await reset();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+// ------------------------------------------------------------------ firma
+
+describe("la firma es la de reporte/firma.py (plan §1.1)", () => {
+  const VECTORES: [string, number, Omit<Entradas, "destino_ref">, string, string][] = [
+    ["vector 1", 123456789,
+      { categorias: "", desde: "2026-12-01", emitido: "2026-12-02T15:04:05Z", hasta: "2026-12-01", productos: "12,34" },
+      "FdL4GEfE_VWdFFYjvuYHxx", "YOrq4YAf_3XSBcJWNhtyNEP0M0Y4J1F5ud24HviS5H8"],
+    ["vector 2", -1001234567890,
+      { categorias: "7", desde: "2026-11-30", emitido: "2026-12-03T03:59:58Z", hasta: "2026-12-02", productos: "" },
+      "fnkwuHDOtWWVfGevgH36Sn", "VyMjfymwOiRMcmiJQcDRnpGNRyQ2E3njyL3c6dBRkJw"],
+  ];
+
+  test.each(VECTORES)("%s", async (_nombre, chat, entradas, ref, firma) => {
+    expect(await referencia(FIRMA_SECRETO, chat)).toBe(ref);
+    expect(await firmar(FIRMA_SECRETO, { ...entradas, destino_ref: ref })).toBe(firma);
+  });
+
+  test("`emitido` va en UTC, al segundo y con Z", () => {
+    expect(escribirEmitido(new Date("2026-12-02T09:04:05.678-06:00"))).toBe("2026-12-02T15:04:05Z");
+  });
+
+  test("el secreto se usa sin espacios en los extremos y con 32 caracteres o más", () => {
+    expect(secretoDeFirma(` ${FIRMA_SECRETO}\n`)).toBe(FIRMA_SECRETO);
+    for (const malo of [undefined, "", "corto", ` ${"x".repeat(31)} `]) expect(secretoDeFirma(malo)).toBeNull();
+  });
+});
+
+// ------------------------------------------------------------------ la herramienta
+
+const CATEGORIAS = ["Cervezas", "Cubetazos", "Gaseosas", "Licores"]
+  .map((categoria, i) => ({ categoria_id: i + 1, categoria, categoria_busqueda: categoria.toLowerCase() }));
+/** Gallo (1) con su cubetazo (2), y Corona (3). */
+const PRODUCTOS: Fila[] = [
+  { producto_id: 1, producto_base_id: 1, producto_base: "Gallo" },
+  { producto_id: 2, producto_base_id: 1, producto_base: "Gallo" },
+  { producto_id: 3, producto_base_id: 3, producto_base: "Corona" },
+];
+const consultor: Consultor = {
+  async consulta(nombre, valores) {
+    if (nombre === "categorias") return CATEGORIAS as never;
+    if (nombre !== "existencias") throw new Error(`no se esperaba ${nombre}`);
+    return PRODUCTOS.filter((p) => (valores!.producto_ids as number[]).includes(p.producto_id as number)) as never;
+  },
+};
+const resolver = (argumentos: Record<string, unknown>) =>
+  ejecutarHerramienta("pedir_pdf", { producto_ids: null, categorias: null, periodo: null, ...argumentos }, crearContexto(consultor, AHORA));
+
+describe("pedir_pdf", () => {
+  test("productos: van los base, sin repetidos", async () => {
+    expect(await resolver({ producto_ids: [2, 1, 3], periodo: periodo("ayer") })).toMatchObject({
+      periodo_resuelto: { desde: "2026-11-18", hasta: "2026-11-18" },
+      productos: [{ producto_id: 1, producto: "Gallo" }, { producto_id: 3, producto: "Corona" }],
+      categoria_ids: [], falta_producto: false,
+    });
+  });
+
+  test("categorías: los ids y los nombres del catálogo", async () => {
+    expect(await resolver({ categorias: ["cerveza", "Cubetazos"], periodo: periodo("semana_pasada") })).toMatchObject({
+      categoria_ids: [1, 2], categorias: ["Cervezas", "Cubetazos"], productos: [],
+    });
+  });
+
+  test("sin producto: un día es el reporte diario; varios días, hay que preguntar de qué", async () => {
+    expect(await resolver({})).toMatchObject({ falta_producto: false, periodo_resuelto: { desde: "2026-11-18" } });
+    expect(await resolver({ periodo: periodo("semana_pasada") })).toMatchObject({ falta_producto: true });
+  });
+
+  test.each([
+    ["productos y categorías a la vez", { producto_ids: [1], categorias: ["Cervezas"] }, "argumentos_invalidos"],
+    ["6 productos", { producto_ids: [1, 2, 3, 4, 5, 6] }, "demasiados_productos"],
+    ["4 categorías", { categorias: CATEGORIAS.map((c) => c.categoria) }, "demasiadas_categorias"],
+    ["una categoría que no existe", { categorias: ["Zapatos"] }, "categoria_desconocida"],
+    ["un producto que no existe", { producto_ids: [99] }, "ids_invalidos"],
+    ["93 días", { producto_ids: [1], periodo: periodo("ultimos_n_dias", { n: 93 }) }, "periodo_demasiado_largo"],
+    ["un día futuro", { producto_ids: [1], periodo: periodo("dia", { desde: { dia: 30, mes: 11, anio: 2026 } }) }, "fecha_futura"],
+  ])("rechaza %s", async (_caso, argumentos, codigo) => {
+    expect(await resolver(argumentos)).toMatchObject({ error: { codigo } });
+  });
+
+  test("92 días sí se puede", async () => {
+    expect(await resolver({ producto_ids: [1], periodo: periodo("ultimos_n_dias", { n: 92 }) })).not.toHaveProperty("error");
+  });
+
+  test("solo se le ofrece al modelo si el dueño pide un PDF, o si contesta de qué lo quiere", () => {
+    const ofrecida = (texto: string, anterior?: string) =>
+      herramientasPara(texto, anterior ? [{ funcion: anterior }] : []).some((h) => h.name === "pedir_pdf");
+    for (const t of ["PDF de gallos de ayer", "pasame el PDF", "un archivo pdf de cervezas", "no me llegó el pdf, mándeme otro"]) {
+      expect(ofrecida(t), t).toBe(true);
+    }
+    for (const t of ["¿a qué hora llega el PDF?", "no me llegó el pdf hoy", "¿cuántos gallos hay?", "mandame el reporte de ayer"]) {
+      expect(pidePdf(t), t).toBe(false);
+      expect(ofrecida(t), t).toBe(false);
+    }
+    expect(ofrecida("de gallos", "pedir_pdf")).toBe(true);
+    expect(ofrecida("de gallos", "ventas")).toBe(false);
+    expect(HERRAMIENTAS.map((h) => h.name)).not.toContain("pedir_pdf");
+  });
+});
+
+// ------------------------------------------------------------------ textos
+
+describe("textos (T9)", () => {
+  test("la confirmación dice qué y de cuándo", () => {
+    const fin = " Le llega en uno o dos minutos.";
+    expect(confirmacionPdf(["Gallo"], "ayer")).toBe(`Listo, le preparo el PDF de Gallo de ayer.${fin}`);
+    expect(confirmacionPdf(["Cervezas", "Cubetazos"], "esta semana")).toBe(`Listo, le preparo el PDF de Cervezas y Cubetazos de esta semana.${fin}`);
+    expect(confirmacionPdf(["Gallo"], "el lunes 30")).toBe(`Listo, le preparo el PDF de Gallo del lunes 30.${fin}`);
+    expect(confirmacionPdf(["Gallo"], "el fin de semana")).toBe(`Listo, le preparo el PDF de Gallo del fin de semana.${fin}`);
+    expect(confirmacionPdf(["Gallo"], "en octubre")).toBe(`Listo, le preparo el PDF de Gallo de octubre.${fin}`);
+    expect(confirmacionPdf(["Gallo"], "del lunes 16 al viernes 20")).toBe(`Listo, le preparo el PDF de Gallo del lunes 16 al viernes 20.${fin}`);
+    expect(confirmacionPdf([], "ayer")).toBe(`Listo, le preparo el PDF de todo el negocio de ayer.${fin}`);
+    expect(confirmacionPdf(["Gallo"], "ayer")).not.toMatch(TUTEO);
+  });
+
+  test("los demás, letra por letra", () => {
+    expect(TEXTOS.pdfTopeChat).toBe("Ya pidió 3 PDF hoy. Mañana puede pedir más.");
+    expect(TEXTOS.pdfEnCurso).toBe("Ya le estoy preparando un PDF. Espere a que llegue para pedir otro.");
+    expect(TEXTOS.pdfFalla).toBe("No pude pedir el PDF. Ya le avisé a Julio.");
+    expect(TEXTOS.pdfDeQue).toBe("¿De qué producto o categoría quiere el PDF?");
+  });
+});
+
+// ------------------------------------------------------------------ red simulada
+
+interface Disparo { ref: string; inputs: Record<string, string> }
+
+/** GitHub contesta `github` en orden (204 después); el modelo, el guion; Telegram, `telegram`. */
+function simular({ github = [], guion = [], telegram = 200 }: { github?: (number | "red")[]; guion?: Paso[]; telegram?: number } = {}) {
+  const disparos: Disparo[] = [];
+  const textos: { chat: number; texto: string }[] = [];
+  const peticiones: Record<string, unknown>[] = [];
+  const lineas: string[] = [];
+  for (const metodo of ["log", "error"] as const) vi.spyOn(console, metodo).mockImplementation((l: string) => void lineas.push(l));
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (entrada, init) => {
+    const url = String(entrada);
+    const cuerpo = JSON.parse(String(init?.body));
+    if (url === URL_DESPACHO_PDF) {
+      disparos.push(cuerpo);
+      const r = github.shift() ?? 204;
+      if (r === "red") throw new TypeError("sin red");
+      return new Response(null, { status: r });
+    }
+    if (url === URL_OPENAI) {
+      peticiones.push(cuerpo);
+      return Response.json(cuerpoDelProveedor("openai", guion[peticiones.length - 1] ?? { texto: "GRACIAS" }));
+    }
+    if (!url.startsWith("https://api.telegram.org/")) throw new Error("dirección sin simular");
+    if (url.endsWith("/sendMessage")) textos.push({ chat: cuerpo.chat_id, texto: cuerpo.text });
+    return Response.json({ ok: telegram === 200 }, { status: telegram });
+  });
+  return { disparos, textos, peticiones, lineas };
+}
+
+const PEDIDO: Resultado = {
+  periodo_resuelto: { desde: "2026-11-18", hasta: "2026-11-18", etiqueta: "miércoles 18 de noviembre de 2026" },
+  productos: [{ producto_id: 12, producto: "Gallo" }, { producto_id: 34, producto: "Corona" }],
+  categoria_ids: [], categorias: [], falta_producto: false,
+};
+let siguiente = 1;
+async function pedir(opciones: { chatId?: number; pedido?: Resultado; entorno?: Env; ahora?: Date } = {}) {
+  const chatId = opciones.chatId ?? DUENO;
+  return pedirPdf(opciones.entorno ?? entorno, {
+    chatId, chat: await hashChat(chatId, SECRETO), id: String(siguiente++), pedido: opciones.pedido ?? PEDIDO,
+    ahora: opciones.ahora ?? AHORA, plazo: { vence: Date.now() + 29_000 }, esperar: async () => undefined,
+  });
+}
+const CONFIRMACION = "Listo, le preparo el PDF de Gallo y Corona de ayer. Le llega en uno o dos minutos.";
+/** Como si el PDF ya hubiera llegado o hubieran pasado los 10 minutos. */
+const liberar = async (chatId = DUENO) => env.ESTADO.delete(claveEnCurso(await hashChat(chatId, SECRETO)));
+
+// ------------------------------------------------------------------ el disparo
+
+describe("el disparo (T8)", () => {
+  test("CA-3: GitHub solo recibe ids, fechas, la hora, la referencia y la firma, y la firma es válida", async () => {
+    const red = simular();
+    expect(await pedir()).toEqual({ texto: CONFIRMACION, funcion: "pedir_pdf" });
+    expect(red.disparos).toHaveLength(1);
+    const { ref, inputs } = red.disparos[0]!;
+    expect(ref).toBe("main");
+    const { firma, ...entradas } = inputs;
+    expect(entradas).toEqual({
+      productos: "12,34", categorias: "", desde: "2026-11-18", hasta: "2026-11-18",
+      emitido: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/), destino_ref: await referencia(FIRMA_SECRETO, DUENO),
+    });
+    expect(firma).toBe(await firmar(FIRMA_SECRETO, entradas as Entradas));
+    const visible = JSON.stringify(red.disparos) + red.lineas.join() + (await clavesKv()).join();
+    for (const secreto of ["Gallo", "Corona", String(DUENO), FIRMA_SECRETO, TOKEN_GITHUB]) expect(visible).not.toContain(secreto);
+  });
+
+  test("uno en preparación por chat: el segundo espera; otro chat sí puede", async () => {
+    const red = simular();
+    await pedir();
+    expect((await pedir()).texto).toBe(TEXTOS.pdfEnCurso);
+    expect((await pedir({ chatId: ADMIN })).texto).toBe(CONFIRMACION);
+    expect(red.disparos).toHaveLength(2);
+    await liberar();
+    expect((await pedir()).texto).toBe(CONFIRMACION);
+  });
+
+  test("la marca de «en preparación» vence a los 10 minutos", async () => {
+    simular();
+    const put = vi.spyOn(entorno.ESTADO, "put");
+    await pedir();
+    expect(put).toHaveBeenCalledWith(expect.stringMatching(/^pdf_en_curso:/), "1", { expirationTtl: 600 });
+  });
+
+  test("CA-5: el cuarto del día recibe el tope y no dispara; al otro día puede", async () => {
+    const red = simular();
+    for (let i = 0; i < 3; i++) {
+      expect((await pedir()).texto).toBe(CONFIRMACION);
+      await liberar();
+    }
+    expect(await pedir()).toEqual({ texto: TEXTOS.pdfTopeChat, funcion: "pdf_tope_chat" });
+    expect(red.disparos).toHaveLength(3);
+    await pedir({ ahora: new Date("2026-11-20T00:01:00-06:00") });
+    expect(red.disparos).toHaveLength(4);
+  });
+
+  test("10 al día entre todos", async () => {
+    const red = simular();
+    for (let i = 0; i < 10; i++) await pedir({ chatId: 7000 + i });
+    expect((await pedir()).texto).toBe(TEXTOS.pdfTopeTodos);
+    expect(red.disparos).toHaveLength(10);
+  });
+
+  test("un error de GitHub se reintenta una vez, firmado otra vez", async () => {
+    const red = simular({ github: [502] });
+    vi.useFakeTimers({ toFake: ["Date"], now: AHORA });
+    try {
+      const chat = await hashChat(DUENO, SECRETO);
+      await pedirPdf(entorno, {
+        chatId: DUENO, chat, id: "1", pedido: PEDIDO, ahora: AHORA, plazo: { vence: Date.now() + 29_000 },
+        esperar: async () => void vi.setSystemTime(Date.now() + 2_000),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(red.disparos.map((d) => d.inputs.emitido)).toEqual(["2026-11-19T18:00:00Z", "2026-11-19T18:00:02Z"]);
+    for (const { inputs: { firma, ...entradas } } of red.disparos) expect(firma).toBe(await firmar(FIRMA_SECRETO, entradas as Entradas));
+    expect(red.textos).toEqual([]);
+  });
+
+  test("si GitHub falla, Julio recibe el aviso, el chat lo sabe y el intento no cuenta", async () => {
+    const red = simular({ github: [500, "red"] });
+    expect(await pedir()).toEqual({ texto: TEXTOS.pdfFalla, funcion: "pdf_fallido" });
+    expect(red.disparos).toHaveLength(2);
+    expect(red.textos).toEqual([{ chat: ADMIN, texto: AVISO_PDF }]);
+    expect(await clavesKv()).toEqual([]);
+    expect((await pedir()).texto).toBe(CONFIRMACION);
+  });
+
+  test("si el aviso a Julio tampoco sale, no se promete", async () => {
+    simular({ github: [500, 500], telegram: 500 });
+    expect((await pedir()).texto).toBe(TEXTOS.pdfFallaSinAviso);
+  });
+
+  test.each([
+    ["sin PDF_FIRMA_SECRETO", { ...entorno, PDF_FIRMA_SECRETO: undefined }, PEDIDO],
+    ["con un secreto corto", { ...entorno, PDF_FIRMA_SECRETO: "corto" }, PEDIDO],
+    ["sin GITHUB_DISPATCH_TOKEN", { ...entorno, GITHUB_DISPATCH_TOKEN: undefined }, PEDIDO],
+    ["con una entrada que el flujo no acepta", entorno, { ...PEDIDO, productos: [{ producto_id: 0, producto: "x" }] }],
+  ])("%s no se llama a GitHub y Julio se entera", async (_caso, conEntorno, pedido) => {
+    const red = simular();
+    expect((await pedir({ entorno: conEntorno as Env, pedido })).texto).toBe(TEXTOS.pdfFalla);
+    expect(red.disparos).toEqual([]);
+    expect(red.textos).toHaveLength(1);
+  });
+
+  test("sin tiempo para pedirlo, no se dispara", async () => {
+    const red = simular();
+    await pedirPdf(entorno, {
+      chatId: DUENO, chat: await hashChat(DUENO, SECRETO), id: "1", pedido: PEDIDO, ahora: AHORA, plazo: { vence: Date.now() + 3_900 },
+    });
+    expect(red.disparos).toEqual([]);
+  });
+});
+
+// ------------------------------------------------------------------ de punta a punta
+
+const llamada = (argumentos: Record<string, unknown>): Paso => ({
+  llamadas: [{ nombre: "pedir_pdf", argumentos: { producto_ids: null, categorias: null, periodo: null, ...argumentos } }],
+});
+
+async function preguntar(texto: string, guion: Paso[], opciones: Parameters<typeof simular>[0] = {}) {
+  const red = simular({ ...opciones, guion });
+  await procesar(entorno, siguiente++, { message_id: 1, chat: { id: DUENO, type: "private" }, text: texto }, AHORA, { busquedaPrevia: false });
+  return { ...red, respuesta: red.textos.filter((t) => t.chat === DUENO).map((t) => t.texto), registro: JSON.parse(red.lineas.at(-1)!) };
+}
+
+describe("de punta a punta, sin base", () => {
+  test("«pasame el PDF»: el reporte de ayer de todo el negocio, con una sola petición al modelo", async () => {
+    const r = await preguntar("pasame el PDF", [llamada({})]);
+    expect(r.respuesta).toEqual(["Listo, le preparo el PDF de todo el negocio de ayer. Le llega en uno o dos minutos."]);
+    expect(r.disparos[0]!.inputs).toMatchObject({ productos: "", categorias: "", desde: "2026-11-18", hasta: "2026-11-18" });
+    expect(r.peticiones).toHaveLength(1);
+    expect(r.registro).toMatchObject({ evento: "mensaje", funcion: "pedir_pdf" });
+  });
+
+  test("varios días sin producto: pregunta de qué, y recuerda el período para la respuesta", async () => {
+    const r = await preguntar("mandame el pdf de la semana pasada", [llamada({ periodo: periodo("semana_pasada") })]);
+    expect(r.respuesta).toEqual([TEXTOS.pdfDeQue]);
+    expect(r.disparos).toEqual([]);
+    vi.restoreAllMocks();
+
+    const s = await preguntar("de todo", [llamada({})]);
+    expect(JSON.stringify(s.peticiones[0])).toContain("Consulta anterior de este chat");
+    expect((s.peticiones[0]!.tools as { name: string }[]).map((t) => t.name)).toContain("pedir_pdf");
+    expect(s.disparos).toHaveLength(1);
+    // Ya se pidió: la pregunta deja de estar pendiente.
+    expect((await clavesKv()).some((k) => k.startsWith("ultima:"))).toBe(false);
+  });
+
+  test("dos pedir_pdf en el mismo mensaje disparan uno solo", async () => {
+    const doble = { llamadas: [...llamada({}).llamadas!, ...llamada({ periodo: periodo("hoy") }).llamadas!] };
+    expect((await preguntar("pdf de ayer y de hoy", [doble])).disparos).toHaveLength(1);
+  });
+
+  test("el modelo no puede prometer un PDF que no pidió, ni pedirlo si el dueño no dijo PDF", async () => {
+    const r = await preguntar("mandame el pdf de gallos", [{ texto: "Con gusto, ya le preparo el PDF." }]);
+    expect(r.respuesta).toEqual([TEXTOS.pdfRepetir]);
+    vi.restoreAllMocks();
+    const s = await preguntar("¿cómo nos fue ayer?", [llamada({}), { texto: "Ya le preparo el PDF." }]);
+    expect(s.disparos).toEqual([]);
+  });
+
+  test("más de 92 días: el límite, sin disparar", async () => {
+    const r = await preguntar("pdf de los últimos 120 días", [llamada({ periodo: periodo("ultimos_n_dias", { n: 120 }) })]);
+    expect(r.respuesta).toEqual([TEXTOS.pdfMuyLargo]);
+    expect(r.disparos).toEqual([]);
+  });
+
+  test("CA-6: el Excel sigue con la respuesta del plan, sin modelo", async () => {
+    const r = await preguntar("mandame un Excel de las ventas", []);
+    expect(r.respuesta).toEqual(["No tengo la capacidad de generar Excel con el plan mensual adquirido para este bot."]);
+    expect([...r.peticiones, ...r.disparos]).toEqual([]);
+  });
+});
+
+describe.skipIf(!CON_BASE)("de punta a punta, contra Postgres", () => {
+  test("«PDF de gallos de ayer»: busca el producto y pide su PDF", async () => {
+    const r = await preguntar("PDF de gallos de ayer", [
+      { llamadas: [{ nombre: "buscar_productos", argumentos: { texto: "gallo" } }] },
+      llamada({ producto_ids: [1], periodo: periodo("ayer") }),
+    ]);
+    expect(r.respuesta).toEqual(["Listo, le preparo el PDF de Gallo de ayer. Le llega en uno o dos minutos."]);
+    expect(r.disparos[0]!.inputs).toMatchObject({ productos: "1", categorias: "", desde: "2026-11-18" });
+  });
+
+  test("«PDF de cervezas de la semana pasada»: los ids de la categoría", async () => {
+    const r = await preguntar("PDF de cervezas de la semana pasada", [llamada({ categorias: ["Cervezas"], periodo: periodo("semana_pasada") })]);
+    expect(r.respuesta).toEqual(["Listo, le preparo el PDF de Cervezas de la semana pasada. Le llega en uno o dos minutos."]);
+    expect(r.disparos[0]!.inputs.categorias).toMatch(/^[1-9]\d*$/);
+  });
+});

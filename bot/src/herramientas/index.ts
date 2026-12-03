@@ -1,7 +1,8 @@
 /**
- * Las 6 herramientas del modelo (CONTRATO §4.3) y su ejecución (§4.4).
+ * Las herramientas del modelo y su ejecución (CONTRATO §4.4): las 6 que consultan (§4.3) y
+ * `pedir_pdf` (005), que no da cifras.
  *
- * `pregunta.ts` le entrega `HERRAMIENTAS` al modelo y ejecuta con `ejecutarHerramienta`
+ * `pregunta.ts` le entrega al modelo las de `herramientasPara` y ejecuta con `ejecutarHerramienta`
  * cada llamada que pide (003-T9 a T12), y también la opción que el dueño elige en una
  * aclaración (`aclaracion.ts`). El banco (`banco/correr.ts`) usa las mismas definiciones.
  */
@@ -11,17 +12,30 @@ import {
   type Ajuste, type Contexto, type Definicion, type Esquema, type ResultadoError,
 } from "./comun";
 import * as existencias from "./existencias";
+import * as pedir_pdf from "./pedir_pdf";
 import * as pendientes_revision from "./pendientes_revision";
 import * as perdidas from "./perdidas";
 import * as resumen from "./resumen";
 import * as ventas from "./ventas";
+import { pidePdf } from "../sinonimos";
 
-const MODULOS = { buscar_productos, existencias, ventas, perdidas, resumen, pendientes_revision } as const;
+const CONSULTAS = { buscar_productos, existencias, ventas, perdidas, resumen, pendientes_revision } as const;
+const MODULOS = { ...CONSULTAS, pedir_pdf } as const;
 
 export type NombreHerramienta = keyof typeof MODULOS;
 
-/** Las definiciones, en el orden del contrato, tal como se entregan al modelo. */
-export const HERRAMIENTAS: readonly Definicion[] = Object.values(MODULOS).map((m) => m.definicion);
+/** Las 6 definiciones de CONTRATO §4.3, en su orden. */
+export const HERRAMIENTAS: readonly Definicion[] = Object.values(CONSULTAS).map((m) => m.definicion);
+/** Las 6 y `pedir_pdf`. */
+export const HERRAMIENTAS_CON_PDF: readonly Definicion[] = Object.values(MODULOS).map((m) => m.definicion);
+
+/**
+ * Las herramientas que se le entregan al modelo. `pedir_pdf` va solo si el dueño pidió un PDF,
+ * o si está contestando de qué lo quiere: en las demás preguntas el modelo no puede pedir uno.
+ */
+export function herramientasPara(pregunta: string, anteriores: readonly { funcion: string }[]): readonly Definicion[] {
+  return pidePdf(pregunta) || anteriores.some((a) => a.funcion === "pedir_pdf") ? HERRAMIENTAS_CON_PDF : HERRAMIENTAS;
+}
 
 export type ResultadoHerramienta = Record<string, unknown> | ResultadoError;
 

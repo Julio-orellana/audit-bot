@@ -33,7 +33,7 @@ export interface EntradaProducto {
   readonly nota?: string;
 }
 
-export type FuncionBot = "buscar_productos" | "existencias" | "ventas" | "perdidas" | "resumen" | "pendientes_revision";
+export type FuncionBot = "buscar_productos" | "existencias" | "ventas" | "perdidas" | "resumen" | "pendientes_revision" | "pedir_pdf";
 
 export interface EntradaIntencion {
   readonly frases: readonly string[];
@@ -233,7 +233,7 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
 // §3 · Intenciones
 // ---------------------------------------------------------------------------
 
-/** Pedir un archivo («mandame el pdf»): no está en el plan y se contesta sin consultar nada. */
+/** Pedir un archivo («hacé un excel»): no está en el plan y se contesta sin consultar nada. */
 const archivo = (formato: string, ...frases: string[]): EntradaIntencion => ({
   frases: normalizadas(...frases),
   significado: `Piden generar o enviar ${formato}: no está en el plan`,
@@ -243,7 +243,15 @@ const archivo = (formato: string, ...frases: string[]): EntradaIntencion => ({
 });
 
 export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
-  archivo("PDF", "pdf", "pdfs"),
+  {
+    // «archivo pdf» va entero: «archivo» a secas es un pedido que no está en el plan.
+    frases: normalizadas("pdf", "archivo pdf", "archivo en pdf", "documento pdf", "documento en pdf"),
+    significado: "Piden un PDF",
+    funcion: "pedir_pdf",
+    nota:
+      "Llame a pedir_pdf una sola vez, aunque también diga ventas, reporte o resumen; no llame a las otras consultas. " +
+      "Use las categorías de ventas. Si no nombró producto ni categoría, los dos van en null: no pregunte cuál.",
+  },
   archivo("Excel", "excel", "exel", "xls", "xlsx", "hoja de cálculo"),
   archivo("gráficas", "gráfica", "gráfico", "graficame", "grafique", "graficar"),
   archivo("imágenes", "imagen", "imágenes", "foto", "captura"),
@@ -449,6 +457,8 @@ const FRASES_COMO_VA: ReadonlySet<string> = new Set(normalizadas("cómo va", "c�
 const ARTICULOS = new Set(["el", "la", "los", "las"]);
 const PREGUNTA_POR_EL_ENVIO =
   /\b(?:a que hora (?:sale|llega|viene|mandan|envian)|llega|llegan|llego|llegaron|llegado|viene|vino|recib\w*|trae|dice|que es)\b/;
+/** «No me llegó el PDF, mándemelo»: aunque hable del envío, está pidiendo uno. */
+const PIDE_QUE_LO_MANDEN = /\b(?:(?:mand|pas|envi|gener|prepar|arm)[ae]me\w*|hagame\w*|haceme\w*)\b/;
 /** Si algo de esto separa «cubetazos» de un producto, son dos cosas y no una. */
 const SEPARADORES = new Set(["y", "e", "o", "u", "ni", "que", "contra", "versus", "vs"]);
 /** «puro pisto», «puro clavo»: ahí «puro» tampoco es un cigarro. */
@@ -651,10 +661,12 @@ function sinContradicciones(
 
   // «¿a qué hora llega el PDF?» pregunta por el reporte de cada mañana: no pide que se genere uno.
   const hablaDelEnvio = PREGUNTA_POR_EL_ENVIO.test(texto.join(" "));
+  const pideOtro = PIDE_QUE_LO_MANDEN.test(texto.join(" "));
 
   return encontradas.flatMap((c): Coincidencia[] => {
     if (c.clase === "intencion") {
       if (c.entrada.clave === "NO_DISPONIBLE" && hablaDelEnvio) return [];
+      if (c.entrada.funcion === "pedir_pdf" && hablaDelEnvio && !pideOtro) return [];
       if (c.entrada.cedeAntePerdidas && hablaDePerdidas) return [];
       if (preguntaLoQueSobra(c)) return [{ ...c, entrada: { frases: c.entrada.frases, ...CUANTO_QUEDO_DE } }];
       if (c.entrada.funcion !== "resumen" || productos.length === 0) return [c];
@@ -714,14 +726,19 @@ export function buscarProductoOCategoria(texto: string): Extract<Coincidencia, {
 }
 
 /**
- * Lo que el dueño pide generar o enviar («PDF», «Excel», «gráficas»…), o `null` si no pide
- * ningún archivo. Se contesta con una respuesta fija, sin modelo (`textos.ts`).
+ * Lo que el dueño pide generar o enviar y no está en el plan («Excel», «gráficas»…), o `null`
+ * si no pide nada de eso. El PDF sí se genera (`pidePdf`). Se contesta con una respuesta fija, sin modelo (`textos.ts`).
  */
 export function formatoPedido(texto: string): string | null {
   for (const c of buscarSinonimos(texto, ["intencion"])) {
     if (c.clase === "intencion" && c.entrada.formato !== undefined) return c.entrada.formato;
   }
   return null;
+}
+
+/** ¿El dueño pide un PDF? «¿A qué hora llega el PDF?» no pide ninguno. */
+export function pidePdf(texto: string): boolean {
+  return buscarSinonimos(texto, ["intencion"]).some((c) => c.clase === "intencion" && c.entrada.funcion === "pedir_pdf");
 }
 
 // ---------------------------------------------------------------------------

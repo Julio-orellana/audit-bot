@@ -47,6 +47,56 @@ Decisiones por defecto, que se pueden cambiar:
 - «Para revisar» incluye también los faltantes **descartados** y los confirmados por **menos** de lo que faltó, porque son la forma de tapar un faltante.
 - Las notas automáticas (`accion = 'nota'`) no van a «Para revisar».
 
+### 2.1 Qué garantiza D2 y qué no (3/12/2026, auditoría A1: A16 y A17)
+
+La tabla de arriba queda como se decidió. Dos frases suyas hay que leerlas así: «una migración nunca se bloquea» y «lo detecta la verificación de versión».
+
+**A16 · No bloquea por dependencias, pero sí puede hacer esperar.** Con funciones de cuerpo en texto, Postgres nunca **rechaza** una migración de Audit App. Pero una lectura abierta retiene `AccessShareLock` sobre cada tabla que ya leyó, hasta que su transacción termina. Un `ALTER TABLE` de Audit App que necesite `AccessExclusiveLock` **espera** a que termine. Mientras espera, lo que llegue después a esa tabla hace cola detrás de él: las lecturas nuevas del PDF y del bot fallan a los 3 s (`lock_timeout` del lector) y lo que escriba la propia app también espera.
+
+Lo que acota una lectura (`db/rol-solo-lectura.sql`): `statement_timeout` de 15 s por consulta e `idle_in_transaction_session_timeout` de 30 s. No hay un tope para la transacción entera (`transaction_timeout` = 0). En la práctica el reporte lee en segundos y cada consulta tarda milisegundos (CA-9). El PDF diario cierra la conexión en cuanto termina de leer; el PDF a pedido la mantiene abierta además mientras dibuja.
+
+**Tiempo de espera y reintento recomendado para el migrador** (Audit App al arrancar, o quien aplique un `ALTER` a mano):
+
+- `SET lock_timeout = '20s'` antes de migrar: más que los 15 s de una consulta, así que la que esté en curso alcanza a terminar.
+- Si falla con SQLSTATE `55P03` (`lock_not_available`), esperar **30 s** y reintentar, hasta **3 intentos**. En 30 s Postgres ya cortó cualquier lectura que se hubiera quedado inactiva.
+- Si a los 3 sigue igual, no insistir: ver qué sesión retiene la tabla (`pg_locks` y `pg_stat_activity`).
+- No dejarlo sin límite: sin `lock_timeout`, el `ALTER` espera lo que haga falta y detiene a todos los que lleguen detrás.
+
+Es una recomendación: este proyecto no puede fijar los ajustes de Audit App y desde aquí no se sabe si hoy fija alguno. `55P03` es un `OperationalError`, de los que `app_desktop.py` atrapa (§1, punto 10); no se ha probado qué hace la app después de atraparlo.
+
+**A17 · La versión del contrato no dice si el esquema de Audit App sigue siendo compatible.** Son dos cosas distintas:
+
+| | Versión del contrato | Compatibilidad con el esquema de Audit App |
+| --- | --- | --- |
+| Qué dice | Qué texto de `db/reportes.sql` está instalado: funciones, parámetros, columnas, tipos y significado (`CONTRATO.md` §5) | Si esas funciones todavía pueden correr sobre las tablas que hay ahora |
+| Cuándo cambia | Cuando este proyecto aplica una migración propia | Cuando Audit App migra |
+| Cómo se ve | `reportes.info().version` | Solo llamando a las funciones |
+
+Un `migrate` incompatible (una columna renombrada o borrada) **no cambia `info()`**: la comprobación de versión pasa y la consulta falla después. Sin hacer nada, se nota tarde: Julio recibe el aviso de que el reporte diario falló con «la base dio un error al leer».
+
+**Cómo se detecta una deriva: probar las funciones después de cada `migrate`** (cada versión nueva de Audit App).
+
+1. En la base ya migrada, como `reportes_lector` o como el dueño, correr las diez. Basta con que respondan: una columna que falta da error aunque no haya ni una fila.
+
+<!-- deriva -->
+```sql
+SELECT count(*) FROM reportes.info();
+SELECT reportes.normalizar('prueba');
+SELECT count(*) FROM reportes.productos();
+SELECT count(*) FROM reportes.ventas(current_date - 6, current_date);
+SELECT count(*) FROM reportes.perdidas(current_date - 6, current_date);
+SELECT count(*) FROM reportes.resumen_diario(current_date - 6, current_date);
+SELECT count(*) FROM reportes.existencias();
+SELECT count(*) FROM reportes.para_revisar(current_date - 6, current_date);
+SELECT count(*) FROM reportes.corte_datos();
+SELECT count(*) FROM reportes.compras(now() - interval '7 days');
+```
+
+2. En local, antes de publicar esa versión de Audit App: actualizar `db/fixtures/esquema_audit_app.sql` con su estructura (T4, sin datos) y correr `db/pruebas`.
+3. Que respondan no prueba que digan lo mismo: un cambio de significado (un `tipo` de movimiento nuevo, otra tabla que reste existencias) no da error. Para eso está la comparación con Audit App de §5 (CA-3 y CA-4).
+
+Pruebas de las dos: `db/pruebas/test_reportes_ca11_migraciones.py`.
+
 ## 3. Contrato de los objetos (versión 1.0.0)
 
 > **Cambio (3/12/2026, feature 006).** El contrato vigente es el **1.2.0** (`db/consultas/CONTRATO.md` §2.9 y §7): hay una décima función, `reportes.compras(desde timestamptz)`, con los lotes de compra que llegaron al servidor después de `desde` y lo que había de su producto base justo después de cada uno. Las nueve de abajo no cambian (en `info()`, solo el número de versión). Se aplica con §7.2.
@@ -287,7 +337,8 @@ Pendiente: <lo que falte, o «nada»>. Reversión disponible: db/migraciones/1.3
 
 | Riesgo | Nivel | Mitigación |
 | --- | --- | --- |
-| Bloquear migraciones de Audit App | Alto | D2 |
+| Bloquear migraciones de Audit App | Alto | D2. Una lectura abierta sí las hace esperar: §2.1 (A16) |
+| Un `migrate` de Audit App deja una función sin poder correr y `info()` no lo dice | Medio | Probar las funciones después de cada `migrate` (§2.1, A17) |
 | Cambiar `factor_equivalencia` reescribe la historia en unidades base y existencias | Medio | Es lo mismo que hace Audit App; se documenta en la guía de entrega |
 | Una corrección de `fecha` cambia días pasados | Bajo | Sale en «Para revisar»; el semanal y el mensual se recalculan al generarse |
 | Lo registrado sin conexión llega tarde | Medio | `corte_datos` en cada PDF; D3 para faltantes |

@@ -985,6 +985,14 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 - **Comprobación de la versión menor (001 T30 y T40).** Cada pieza declara la versión menor mínima que necesitan sus consultas. Con una base de la misma versión mayor y una menor más vieja se detiene antes de leer, con el texto `la base está en reportes X; este código necesita Y` (X, la de la base; Y, la que pide el código). Una menor más nueva pasa; el parche no cuenta.
 - **Qué versión pide cada pieza desde la 1.3.0.** `reporte/` pide **1.3.0** (`VERSION_NECESARIA` en `reporte/datos.py`: usa las dos consultas de arriba). `bot/` pide **1.2.0** (`VERSION_NECESARIA` en `bot/src/consultas.ts`: ninguna de sus consultas pide algo que la 1.2.0 no tenga).
 
+### 5.1 La versión no es la compatibilidad con Audit App (A17)
+
+`reportes.info().version` identifica el contrato desplegado: qué funciones hay y qué devuelven. **No** comprueba que las tablas de Audit App sigan teniendo lo que esas funciones leen. Un `migrate` incompatible no cambia la versión: la comprobación pasa y la consulta falla al leer. Una deriva se detecta **probando las funciones después de cada `migrate`** de Audit App (`plan.md` §2.1 de 001, con las diez llamadas); un cambio de significado, que no da error, solo con la comparación contra Audit App (001 `plan.md` §5).
+
+### 5.2 Una lectura abierta hace esperar a una migración (A16)
+
+Las funciones no crean dependencias, así que Postgres no rechaza ninguna migración de Audit App. Pero la transacción de una lectura retiene `AccessShareLock` sobre las tablas que leyó hasta que termina, y un `ALTER` espera. Quien lea mantiene la transacción lo más corta posible y la cierra en cuanto tiene las filas. El `lock_timeout` y los reintentos recomendados para el migrador están en `plan.md` §2.1 de 001.
+
 ## 6. Cambios respecto a las specs (para que Julio los apruebe al congelar)
 
 | # | Cambio | Por qué |

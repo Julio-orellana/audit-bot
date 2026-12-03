@@ -14,6 +14,7 @@ from decimal import Decimal
 import psycopg
 import pytest
 
+from reporte.datos import ejecutar
 from reportes_base import DIA_D
 
 D = dt.date.fromisoformat(DIA_D)
@@ -97,3 +98,59 @@ def test_borrar_una_tabla_que_no_usamos_o_renombrar_una_usada_no_se_bloquea(duen
     with pytest.raises(psycopg.errors.UndefinedTable):
         with dueno.transaction():
             dueno.execute("SELECT * FROM reportes.productos()")
+
+
+# ------------------------------------------------------------------ A16: una lectura abierta sí hace esperar
+
+
+def test_lectura_abierta_conserva_lock_de_migracion(lector):
+    """La prueba del informe (A16): caracteriza el bloqueo mientras la transacción sigue abierta."""
+    lector.execute("SELECT count(*) FROM reportes.productos()").fetchone()
+    f = lector.execute("""
+        SELECT EXISTS (SELECT FROM pg_locks WHERE pid=pg_backend_pid()
+            AND relation='public.inventario_producto'::regclass
+            AND mode='AccessShareLock' AND granted) AS retenido
+    """).fetchone()
+    assert f["retenido"]
+
+
+def test_el_alter_espera_a_que_termine_la_lectura(lector, dueno):
+    """Lo que dice plan.md §2.1: con `lock_timeout`, 55P03 (un OperationalError); al terminar la lectura, pasa."""
+    alter = "ALTER TABLE public.inventario_producto ADD COLUMN zz_a16 integer"
+    lector.execute("SELECT count(*) FROM reportes.productos()").fetchone()
+    dueno.execute("SET LOCAL lock_timeout = '200ms'")
+    with pytest.raises(psycopg.errors.LockNotAvailable) as error:
+        with dueno.transaction():
+            dueno.execute(alter)
+    assert error.value.sqlstate == "55P03" and isinstance(error.value, psycopg.OperationalError)
+    lector.rollback()  # la lectura termina y suelta el bloqueo
+    dueno.execute(alter)
+
+
+def test_el_lector_tiene_los_limites_que_acotan_la_espera(lector):
+    """De estos valores sale el tiempo de espera recomendado al migrador (plan.md §2.1)."""
+    valores = {n: lector.execute("SELECT current_setting(%s) AS v", (n,)).fetchone()["v"]
+               for n in ("statement_timeout", "idle_in_transaction_session_timeout", "lock_timeout",
+                         "transaction_timeout")}
+    assert valores == {"statement_timeout": "15s", "idle_in_transaction_session_timeout": "30s",
+                       "lock_timeout": "3s", "transaction_timeout": "0"}
+
+
+# ------------------------------------------------------------------ A17: la versión no mira el esquema de Audit App
+
+
+def test_info_antes_y_despues_de_un_cambio_incompatible(dueno):
+    """La prueba del informe (A17): `info()` dice lo mismo aunque una función ya no pueda correr."""
+    antes = ejecutar(dueno, "info")[0]["version"]
+    dueno.execute("ALTER TABLE public.inventario_movimientosalida RENAME motivo TO a1_motivo")
+    assert ejecutar(dueno, "info")[0]["version"] == antes == "1.3.0"
+    with pytest.raises(psycopg.errors.UndefinedColumn):
+        dueno.execute("SELECT * FROM reportes.perdidas(%s,%s)", (D, D))
+
+
+def test_la_deriva_se_ve_al_llamar_la_funcion_aunque_no_haya_filas(dueno):
+    """Por eso basta llamar a cada función después de un `migrate`: no hacen falta datos del día."""
+    dueno.execute("ALTER TABLE public.inventario_movimientosalida RENAME motivo TO a1_motivo")
+    sin_datos = dt.date(1990, 1, 1)
+    with pytest.raises(psycopg.errors.UndefinedColumn):
+        dueno.execute("SELECT count(*) FROM reportes.perdidas(%s,%s)", (sin_datos, sin_datos))

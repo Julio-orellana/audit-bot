@@ -646,7 +646,9 @@ def _comparacion(comparado: Mapping, p: Periodo) -> str:
     centavos = con_centavos(comparado["vendio"], dif)
     flecha = SUBE if dif > 0 else BAJA  # el signo de `vendio_dif` de la consulta: no se resta nada aquí
     texto += f" · {flecha}{ESPACIO_FIJO}{dinero(abs(dif), centavos)} {'más' if dif > 0 else 'menos'} {que}"
-    if comparado["vendio_pct"] is not None:  # nulo solo si el anterior vendió Q0, que ya salió arriba
+    # Nulo es «no comparable»: el anterior vendió Q0 (ya salió arriba) o, desde la 1.3.0, el
+    # porcentaje no cabe en integer (A10). Se omite, sin decir por cuál de los dos falta.
+    if comparado["vendio_pct"] is not None:
         texto += f" ({porcentaje(comparado['vendio_pct'])})"
     return texto
 

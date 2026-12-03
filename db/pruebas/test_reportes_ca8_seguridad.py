@@ -41,6 +41,7 @@ LLAMADAS = {
     "existencias": "SELECT * FROM reportes.existencias()",
     "para_revisar": f"SELECT * FROM reportes.para_revisar('{DIA_D}', '{DIA_D}')",
     "corte_datos": "SELECT * FROM reportes.corte_datos()",
+    "compras": "SELECT * FROM reportes.compras('-infinity')",
 }
 
 

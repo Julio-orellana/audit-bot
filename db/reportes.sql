@@ -1,5 +1,5 @@
 -- =====================================================================
--- audit-bot · db/reportes.sql · versión 1.1.0
+-- audit-bot · db/reportes.sql · versión 1.2.0
 --
 -- Crea el esquema `reportes`: las funciones de SOLO LECTURA que definen
 -- en un solo lugar todos los números del PDF diario y del bot.
@@ -65,9 +65,11 @@
 --     de respaldo creada (spec/features/001-vistas-reportes/plan.md §7).
 --   * Después se ejecuta db/rol-solo-lectura.sql.
 --   * Se puede ejecutar las veces que haga falta: el resultado es el mismo.
---   * Sobre una base que ya tiene la 1.0.0, en producción se usa
---     db/migraciones/1.1.0.sql (mismas funciones, con comprobación de la
---     versión de partida y sin tocar roles ni permisos de tablas).
+--   * Sobre una base que ya tiene una versión anterior, en producción se
+--     usa su migración: db/migraciones/1.1.0.sql sobre la 1.0.0 y
+--     db/migraciones/1.2.0.sql sobre la 1.1.0 (mismas funciones, con
+--     comprobación de la versión de partida y sin tocar roles ni permisos
+--     de tablas).
 --   * Todo va en una transacción. Si algo falla, no queda nada a medias.
 --
 -- REVERSIÓN: al final del archivo.
@@ -182,7 +184,7 @@ TO reportes_definidor;
 GRANT SELECT (id, username, first_name, last_name) ON public.auth_user TO reportes_definidor;
 
 -- ---------------------------------------------------------------------
--- 4. Las funciones (contrato 1.1.0)
+-- 4. Las funciones (contrato 1.2.0)
 -- ---------------------------------------------------------------------
 
 -- 4.1 info: versión del contrato, zona horaria y hora de corte de jornada.
@@ -198,7 +200,7 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 ROWS 1
 AS $cuerpo$
-  SELECT '1.1.0'::text,
+  SELECT '1.2.0'::text,
          'America/Guatemala'::text,
          0::integer   -- D1 = A: el día es la columna `fecha`
 $cuerpo$;
@@ -1027,6 +1029,113 @@ AS $cuerpo$
                  ) AS x(instante))
 $cuerpo$;
 
+-- 4.10 compras (1.2.0, feature 006): una fila por lote de compra que
+--      llegó al servidor después de `desde` (creado_en > desde), con lo
+--      que había de su producto base justo después de ese lote. Es la
+--      referencia del aviso de inventario bajo.
+--        existencias_despues =
+--            compras del producto base con (ocurrido_en, id) <= los del lote
+--          − salidas con ocurrido_en <= el del lote: las propias y las de
+--            cada derivado directo × su factor_equivalencia ACTUAL
+--      Es la regla de existencias() (4.7) cortada en ese instante. Dos
+--      lotes con el mismo ocurrido_en se ordenan por id; una salida con el
+--      mismo ocurrido_en que el lote ya está descontada.
+--      Como en existencias(), el lote de un derivado no suma a las
+--      existencias de su base (Audit App no deja registrarlo). Su fila
+--      sale igual, con la cantidad en unidades de la base, y
+--      existencias_despues es lo que tenía la base en ese instante.
+--      Solo se recorre la historia de los productos base que tienen un
+--      lote nuevo: sin lotes nuevos no se lee ni una salida.
+CREATE OR REPLACE FUNCTION reportes.compras(desde timestamptz)
+RETURNS TABLE (
+  lote_id             bigint,
+  producto_id         bigint,
+  producto_base_id    bigint,
+  producto_base       text,
+  cantidad_base       bigint,
+  ocurrido_en         timestamptz,
+  creado_en           timestamptz,
+  existencias_despues bigint
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $cuerpo$
+  WITH nuevos AS (
+    SELECT l.id,
+           l.producto_id,
+           COALESCE(p.producto_base_id, p.id) AS base_id,
+           COALESCE(b.nombre, p.nombre)::text AS base,
+           l.cantidad::bigint
+             * CASE WHEN p.producto_base_id IS NULL THEN 1 ELSE p.factor_equivalencia END AS cantidad_base,
+           l.ocurrido_en,
+           l.creado_en,
+           -- Falso si su «base» es a su vez un derivado. Audit App no deja
+           -- encadenarlos; existencias() no le da existencias a esa base
+           -- y aquí tampoco: existencias_despues queda nula.
+           b.producto_base_id IS NULL AS base_valida
+      FROM public.inventario_lotecompra l
+      JOIN public.inventario_producto p ON p.id = l.producto_id
+      LEFT JOIN public.inventario_producto b ON b.id = p.producto_base_id
+     WHERE l.creado_en > compras.desde
+  ),
+  bases AS (
+    SELECT DISTINCT n.base_id
+      FROM nuevos n
+     WHERE n.base_valida
+  ),
+  -- Cada producto base con un lote nuevo y sus derivados directos.
+  familia AS (
+    SELECT p.id AS producto_id,
+           x.base_id,
+           p.producto_base_id IS NULL AS es_base,
+           CASE WHEN p.producto_base_id IS NULL THEN 1 ELSE p.factor_equivalencia END AS factor
+      FROM bases x
+      JOIN public.inventario_producto p ON COALESCE(p.producto_base_id, p.id) = x.base_id
+  ),
+  eventos AS (
+    -- Los lotes. Los de un derivado entran con 0: marcan su instante y
+    -- no suman.
+    SELECT f.base_id,
+           l.ocurrido_en,
+           1 AS clase,
+           l.id,
+           CASE WHEN f.es_base THEN l.cantidad::bigint ELSE 0 END AS unidades
+      FROM familia f
+      JOIN public.inventario_lotecompra l ON l.producto_id = f.producto_id
+    UNION ALL
+    -- Todas las salidas, con su signo: ventas, mermas y ajustes. Van
+    -- antes (clase 0) que un lote del mismo instante.
+    SELECT f.base_id,
+           m.ocurrido_en,
+           0,
+           m.id,
+           -(m.cantidad::bigint * f.factor)
+      FROM familia f
+      JOIN public.inventario_movimientosalida m ON m.producto_id = f.producto_id
+  ),
+  corrido AS (
+    SELECT e.clase,
+           e.id,
+           sum(e.unidades) OVER (PARTITION BY e.base_id
+                                 ORDER BY e.ocurrido_en, e.clase, e.id
+                                 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS existencias
+      FROM eventos e
+  )
+  SELECT n.id,
+         n.producto_id,
+         n.base_id,
+         n.base,
+         n.cantidad_base,
+         n.ocurrido_en,
+         n.creado_en,
+         c.existencias::bigint
+    FROM nuevos n
+    LEFT JOIN corrido c ON c.clase = 1 AND c.id = n.id
+   ORDER BY n.creado_en, n.id
+$cuerpo$;
+
 -- ---------------------------------------------------------------------
 -- 5. Dueño y permisos de cada función
 --    * Nadie las ejecuta por defecto: se le quita EXECUTE a PUBLIC.
@@ -1043,6 +1152,7 @@ REVOKE ALL ON FUNCTION reportes.resumen_diario(date, date)           FROM PUBLIC
 REVOKE ALL ON FUNCTION reportes.existencias()                        FROM PUBLIC;
 REVOKE ALL ON FUNCTION reportes.para_revisar(date, date, boolean)    FROM PUBLIC;
 REVOKE ALL ON FUNCTION reportes.corte_datos()                        FROM PUBLIC;
+REVOKE ALL ON FUNCTION reportes.compras(timestamptz)                 FROM PUBLIC;
 
 GRANT CREATE ON SCHEMA reportes TO reportes_definidor;
 
@@ -1055,6 +1165,7 @@ ALTER FUNCTION reportes.resumen_diario(date, date)        OWNER TO reportes_defi
 ALTER FUNCTION reportes.existencias()                     OWNER TO reportes_definidor;
 ALTER FUNCTION reportes.para_revisar(date, date, boolean) OWNER TO reportes_definidor;
 ALTER FUNCTION reportes.corte_datos()                     OWNER TO reportes_definidor;
+ALTER FUNCTION reportes.compras(timestamptz)              OWNER TO reportes_definidor;
 
 REVOKE CREATE ON SCHEMA reportes FROM reportes_definidor;
 
@@ -1085,6 +1196,7 @@ COMMENT ON FUNCTION reportes.resumen_diario(date, date)        IS 'Por día: ven
 COMMENT ON FUNCTION reportes.existencias()                     IS 'Existencias por producto con la regla de Producto.stock_teorico(), último conteo físico y si su producto base tiene compras.';
 COMMENT ON FUNCTION reportes.para_revisar(date, date, boolean) IS 'Correcciones, faltantes sin revisar, descartados o reducidos y registros con el reloj mal puesto.';
 COMMENT ON FUNCTION reportes.corte_datos()                     IS 'Hasta qué hora hay datos en el servidor (registros, correcciones y resoluciones de faltantes).';
+COMMENT ON FUNCTION reportes.compras(timestamptz)              IS 'Lotes de compra que llegaron al servidor después de un instante, con las existencias de su producto base justo después de cada uno.';
 
 -- ---------------------------------------------------------------------
 -- 6. Comprobación final. Si algo no quedó como debe, se deshace todo.
@@ -1092,6 +1204,7 @@ COMMENT ON FUNCTION reportes.corte_datos()                     IS 'Hasta qué ho
 DO $comprobacion$
 DECLARE
   esperadas constant text[] := ARRAY[
+    'compras(desde timestamp with time zone)',
     'corte_datos()',
     'existencias()',
     'info()',
@@ -1186,8 +1299,8 @@ BEGIN
     RAISE EXCEPTION 'reportes.normalizar() no da lo esperado: este archivo se leyó con una codificación que no es UTF-8.';
   END IF;
 
-  IF (SELECT i.version FROM reportes.info() i) IS DISTINCT FROM '1.1.0' THEN
-    RAISE EXCEPTION 'reportes.info() no devuelve la versión 1.1.0.';
+  IF (SELECT i.version FROM reportes.info() i) IS DISTINCT FROM '1.2.0' THEN
+    RAISE EXCEPTION 'reportes.info() no devuelve la versión 1.2.0.';
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
@@ -1196,7 +1309,7 @@ BEGIN
     RAISE EXCEPTION 'reportes.existencias() no termina en la columna con_compras.';
   END IF;
 
-  -- Las nueve responden. Con la ruta `pg_catalog, pg_temp`, una tabla sin
+  -- Las diez responden. Con la ruta `pg_catalog, pg_temp`, una tabla sin
   -- `public.` ya habría fallado al crear la función; esto comprueba además
   -- que leen los datos que hay (por ejemplo, todas las correcciones
   -- guardadas pasan por la validación de para_revisar).
@@ -1207,6 +1320,8 @@ BEGIN
   PERFORM 1 FROM reportes.resumen_diario(CURRENT_DATE, CURRENT_DATE);
   PERFORM 1 FROM reportes.para_revisar(CURRENT_DATE, CURRENT_DATE, true);
   PERFORM 1 FROM reportes.corte_datos();
+  -- Con todos los lotes: recorre la historia completa de cada producto.
+  PERFORM 1 FROM reportes.compras('-infinity');
 
   RAISE NOTICE 'reportes % aplicado: % funciones a nombre de reportes_definidor.',
     (SELECT i.version FROM reportes.info() i), pg_catalog.cardinality(encontradas);

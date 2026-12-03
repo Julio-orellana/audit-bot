@@ -3,7 +3,7 @@
 --
 -- Crea el rol `reportes_lector`, que usan el reporte diario (GitHub
 -- Actions) y el bot (Cloudflare Worker vía Hyperdrive).
--- En esta base puede EJECUTAR las nueve funciones del esquema `reportes`
+-- En esta base puede EJECUTAR las diez funciones del esquema `reportes`
 -- y NADA MÁS. No puede leer ni escribir ninguna tabla de Audit App.
 --
 -- QUIÉN Y CÓMO
@@ -22,6 +22,9 @@
 --     de lectura.
 --   * Se vuelve a ejecutar en la fase 1, después de db/reportes.sql: ahí
 --     da los permisos sobre `reportes`.
+--   * Y después de cada migración que agrega una función (la 1.2.0
+--     agrega `compras`): con una versión anterior de `reportes` se detiene
+--     y dice qué función falta.
 --   * Ejecutarlo varias veces no cambia el resultado.
 --
 -- SI ALGO NO ESTÁ COMO DEBE, NO SE INSTALA (auditoría A1, A03)
@@ -119,6 +122,7 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM reportes_lector;
 DO $$
 DECLARE
   funciones constant text[] := ARRAY[
+    'reportes.compras(timestamp with time zone)',
     'reportes.corte_datos()',
     'reportes.existencias()',
     'reportes.info()',
@@ -143,7 +147,7 @@ BEGIN
     FROM pg_catalog.unnest(funciones) AS f(firma)
    WHERE pg_catalog.to_regprocedure(f.firma) IS NULL;
   IF faltan IS NOT NULL THEN
-    RAISE EXCEPTION 'En el esquema reportes faltan funciones del contrato: %. Aplica antes db/reportes.sql.', faltan;
+    RAISE EXCEPTION 'En el esquema reportes faltan funciones del contrato: %. Aplica antes db/reportes.sql o, si la base ya tiene una versión anterior de reportes, su migración (db/migraciones/).', faltan;
   END IF;
 
   EXECUTE 'GRANT USAGE ON SCHEMA reportes TO reportes_lector';
@@ -176,7 +180,7 @@ BEGIN
   END LOOP;
 
   -- Se deja al lector sin nada en `reportes` y después se le da EXECUTE
-  -- en las nueve funciones del contrato, una por una, por su firma. Si
+  -- en las diez funciones del contrato, una por una, por su firma. Si
   -- alguien crea otra función o una tabla en `reportes`, el lector no la
   -- recibe hasta que se agregue aquí.
   EXECUTE 'REVOKE ALL ON ALL TABLES    IN SCHEMA reportes FROM reportes_lector';
@@ -360,7 +364,7 @@ BEGIN
     RAISE EXCEPTION 'reportes_lector tiene permisos sobre tablas, columnas o secuencias: %. No debe leer ni escribir ninguna. No se instala.', mal;
   END IF;
 
-  -- 4.8 Funciones: con permiso propio, exactamente las nueve de `reportes`
+  -- 4.8 Funciones: con permiso propio, exactamente las diez de `reportes`
   --     (ninguna si el esquema todavía no existe).
   SELECT pg_catalog.string_agg(
            pg_catalog.format('%I.%I(%s)', n.nspname, p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid)),
@@ -375,7 +379,7 @@ BEGIN
     RAISE EXCEPTION 'reportes_lector tiene permisos propios sobre funciones fuera de reportes: %. No se instala.', mal;
   END IF;
   IF hay_reportes THEN
-    -- Sus permisos propios en `reportes` son EXECUTE en las nueve del
+    -- Sus permisos propios en `reportes` son EXECUTE en las diez del
     -- contrato y nada más. Una función de más en el esquema detiene la
     -- instalación: nace ejecutable por PUBLIC (así crea Postgres las
     -- funciones) y el lector, que sí entra al esquema, la podría llamar.
@@ -392,8 +396,8 @@ BEGIN
       RAISE EXCEPTION 'En reportes hay funciones fuera del contrato, o abiertas a PUBLIC: %. No se instala. Las funciones de reportes las crea db/reportes.sql, que les quita EXECUTE a PUBLIC; si es una nueva del contrato, agrégala también a la lista del paso 3.', mal;
     END IF;
     IF (SELECT pg_catalog.count(*) FROM pg_catalog.pg_proc p
-         WHERE p.pronamespace = pg_catalog.to_regnamespace('reportes')) <> 9 THEN
-      RAISE EXCEPTION 'El esquema reportes no tiene exactamente las nueve funciones del contrato.';
+         WHERE p.pronamespace = pg_catalog.to_regnamespace('reportes')) <> 10 THEN
+      RAISE EXCEPTION 'El esquema reportes no tiene exactamente las diez funciones del contrato.';
     END IF;
     IF NOT pg_catalog.has_schema_privilege(lector, 'reportes', 'USAGE') THEN
       RAISE EXCEPTION 'reportes_lector no puede usar el esquema reportes.';
@@ -535,7 +539,7 @@ FROM pg_default_acl d
 WHERE EXISTS (SELECT 1 FROM aclexplode(d.defaclacl) a WHERE a.grantee = 'reportes_lector'::regrole);
 
 -- V7. Las funciones de `reportes` (decisión D2 = B): las ejecuta todas.
--- Esperado: nueve filas, con puede_ejecutar = true y publico_puede = false.
+-- Esperado: diez filas, con puede_ejecutar = true y publico_puede = false.
 SELECT p.proname AS funcion,
        has_function_privilege('reportes_lector', p.oid, 'EXECUTE') AS puede_ejecutar,
        has_function_privilege('public', p.oid, 'EXECUTE')          AS publico_puede

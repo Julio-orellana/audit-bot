@@ -526,7 +526,7 @@ def test_con_la_base_vacia_ninguna_funcion_falla(dueno):
         f"SELECT * FROM reportes.para_revisar('{DIA_D}', '{DIA_D}')",
     ):
         assert dueno.execute(consulta).fetchall() == [], consulta
-    assert dueno.execute("SELECT version FROM reportes.info()").fetchone()["version"] == "1.1.0"
+    assert dueno.execute("SELECT version FROM reportes.info()").fetchone()["version"] == "1.2.0"
 
 
 # ---------------------------------------------------------------- cambios pedidos en la revisión del PR #2

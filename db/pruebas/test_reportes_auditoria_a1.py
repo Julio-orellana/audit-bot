@@ -49,7 +49,7 @@ def test_ruta_con_esquema_temporal_al_final(lector):
         SELECT proname, proconfig FROM pg_proc
         WHERE pronamespace='reportes'::regnamespace AND prosecdef
     """).fetchall()
-    assert len(filas) == 9
+    assert len(filas) == 10
     assert all(f["proconfig"] == ["search_path=pg_catalog, pg_temp"] for f in filas)
 
 
@@ -61,7 +61,7 @@ def test_una_tabla_temporal_con_nombre_de_tipo_del_sistema_no_cambia_nada(entorn
         for tipo in ("text", "date", "jsonb", "numeric", "int4", "int8", "bool", "timestamptz"):
             con.execute(psycopg.sql.SQL("CREATE TEMP TABLE {} (x integer)").format(psycopg.sql.Identifier(tipo)))
         con.execute("SET search_path = pg_temp, reportes, public")
-        assert con.execute("SELECT version, zona FROM reportes.info()").fetchone() == ("1.1.0", "America/Guatemala")
+        assert con.execute("SELECT version, zona FROM reportes.info()").fetchone() == ("1.2.0", "America/Guatemala")
         assert con.execute("SELECT reportes.normalizar('Ron Zacapà')").fetchone()[0] == "ron zacapa"
         assert str(con.execute(
             "SELECT vendio FROM reportes.resumen_diario('2026-11-18', '2026-11-18')").fetchone()[0]) == "575.00"
@@ -480,7 +480,7 @@ def test_volver_a_instalar_quita_los_permisos_por_defecto_de_la_version_anterior
     assert "reportes.a1_nueva()" in str(error.value)
 
 
-def test_el_lector_tiene_execute_exactamente_en_las_nueve_del_contrato(lector):
+def test_el_lector_tiene_execute_exactamente_en_las_diez_del_contrato(lector):
     propios = lector.execute("""
         SELECT format('%s.%s(%s)', p.pronamespace::regnamespace, p.proname,
                       pg_get_function_identity_arguments(p.oid)) AS funcion,
@@ -490,6 +490,7 @@ def test_el_lector_tiene_execute_exactamente_en_las_nueve_del_contrato(lector):
          ORDER BY 1
     """).fetchall()
     assert [(f["funcion"], f["privilege_type"]) for f in propios] == [
+        ("reportes.compras(desde timestamp with time zone)", "EXECUTE"),
         ("reportes.corte_datos()", "EXECUTE"),
         ("reportes.existencias()", "EXECUTE"),
         ("reportes.info()", "EXECUTE"),
@@ -562,6 +563,7 @@ def test_endurecer_public_no_lo_ejecuta_nadie():
     rutas = list((RAIZ / ".github").rglob("*.yml")) + [
         RAIZ / "bot" / "pruebas" / "preparar_base.sh", RAIZ / "db" / "pruebas" / "conftest.py",
         RAIZ / "db" / "reportes.sql", RAIZ / "db" / "migraciones" / "1.1.0.sql",
+        RAIZ / "db" / "migraciones" / "1.2.0.sql", RAIZ / "db" / "migraciones" / "1.2.0-reversion.sql",
     ]
     for ruta in rutas:
         if ruta.exists():
@@ -593,7 +595,7 @@ def test_parte_a_quita_las_tablas_temporales_al_lector_y_no_al_dueno(admin):
     # Las funciones no necesitan TEMP, y el archivo del lector deja de avisarlo.
     with admin.transaction():
         admin.execute("SET LOCAL ROLE reportes_lector")
-        assert admin.execute("SELECT version FROM reportes.info()").fetchone()["version"] == "1.1.0"
+        assert admin.execute("SELECT version FROM reportes.info()").fetchone()["version"] == "1.2.0"
     avisos = _instalar_lector_como_dueno(admin)
     assert not any("tablas temporales" in a for a in avisos)
     admin.execute("RESET ROLE")

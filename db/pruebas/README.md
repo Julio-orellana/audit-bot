@@ -44,6 +44,8 @@ La base se arma como en Neon: el dueño de las tablas (`audit_app_dueno`) **no e
 | `test_reportes_ca11_migraciones.py` | CA-11: cambiar el tipo de una columna usada pasa sin error |
 | `test_reportes_reglas.py` | Reglas del contrato: negativos, redondeo, cada tipo de `para_revisar`, D1 y D3 |
 | `test_reportes_paridad_audit_app.py` | Ensayo local de CA-3 y CA-4 contra las fórmulas de Audit App transcritas |
+| `test_reportes_compras.py` | Contrato 1.2.0 (006): `reportes.compras(desde)` con lotes de base y de derivado, empates y salidas antes y después; `existencias_despues` contra `existencias()` reconstruida a la hora de cada lote y contra la regla escrita en Python con movimientos al azar; el lector la ejecuta y no lee tablas; `compras_desde.sql` y su cursor; y `db/verificacion/compras_contra_existencias.sql` |
+| `test_reportes_migracion_1_2_0.py` | `db/migraciones/1.2.0.sql` y su reversión: copia literal de `reportes.sql`, los diez cuerpos y sus md5, 1.1.0 → 1.2.0 igual que instalar de cero, lo que no acepta, el lector conserva lo suyo y gana `compras`, huella de Audit App, reversión y reaplicación. A la 1.1.0 se llega con la propia reversión (`reportes_migraciones.py`); las pruebas de la 1.1.0 de `test_reportes_migracion.py` parten de ahí |
 | `test_reportes_auditoria_a1.py` | Auditoría A1, lo corregido en 1.1.0: ruta de búsqueda (A01), `con_compras` (A05), conteos corregidos (A06), clases de valor del detalle (A07), corte de datos (A08), enteros de diez dígitos (A12), «alcanza para» (A13), las guardas del lector (A03, A04) y lo que viene de PUBLIC (A02, A19), con `db/endurecer-public.sql` ensayado en una transacción que se deshace |
 | `test_reportes_migracion.py` | `db/migraciones/1.1.0.sql` y su reversión: copia literal de `reportes.sql`, 1.0.0 → 1.1.0 igual que instalar de cero, lo que no acepta, permisos del lector y huella |
 | `test_consultas_contrato.py` | 001-T9: columnas y tipos de las 16 consultas según `db/consultas/CONTRATO.md` §3, y dinero con 2 decimales |
@@ -61,6 +63,6 @@ El repositorio es público (002 spec R7): las pruebas del PDF comparan con `repo
 
 `db/endurecer-public.sql` es una propuesta que nadie aplica: ni estas pruebas al armar la base ni los flujos. Solo se ensaya dentro de transacciones que se deshacen.
 
-`reportes_base.py` tiene las rutas y los nombres comunes, `reportes_ayudas.py` inserta filas de prueba y `reportes_referencia.py` es la transcripción a Python de `MotorStockCosto` y `resumen_general()` de Audit App (commit `29762c2`).
+`reportes_base.py` tiene las rutas y los nombres comunes, `reportes_migraciones.py` lleva la base de una versión a otra y guarda los md5 de cada una, `reportes_ayudas.py` inserta filas de prueba y `reportes_referencia.py` es la transcripción a Python de `MotorStockCosto` y `resumen_general()` de Audit App (commit `29762c2`).
 
 CA-3 y CA-4 se miden de verdad con `db/verificacion/comparar_con_audit_app.py`, dentro de `manage.py shell` de Audit App y sobre la rama `prueba-reportes`. CA-9 y CA-10 también son de la rama de Neon.

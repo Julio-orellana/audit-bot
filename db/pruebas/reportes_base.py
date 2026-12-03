@@ -19,8 +19,11 @@ REPORTES = DB / "reportes.sql"
 ROL_LECTOR = DB / "rol-solo-lectura.sql"
 HUELLA = DB / "verificacion" / "huella.sql"
 PERMISOS = DB / "verificacion" / "permisos_fuera_de_reportes.sql"
+COMPRAS_CONTRA_EXISTENCIAS = DB / "verificacion" / "compras_contra_existencias.sql"
 MIGRACION = DB / "migraciones" / "1.1.0.sql"
 REVERSION_MIGRACION = DB / "migraciones" / "1.1.0-reversion.sql"
+MIGRACION_1_2_0 = DB / "migraciones" / "1.2.0.sql"
+REVERSION_1_2_0 = DB / "migraciones" / "1.2.0-reversion.sql"
 ENDURECER = DB / "endurecer-public.sql"
 
 BASE = "reportes_pruebas"
@@ -31,8 +34,12 @@ DEFINIDOR = "reportes_definidor"
 # Día D de los casos de referencia (spec.md §6).
 DIA_D = "2026-11-18"
 
-# Las funciones del contrato 1.1.0 y sus parámetros.
+# La versión del contrato que instala db/reportes.sql.
+VERSION = "1.2.0"
+
+# Las funciones del contrato 1.2.0 y sus parámetros.
 FUNCIONES = {
+    "compras": "desde timestamp with time zone",
     "corte_datos": "",
     "existencias": "",
     "info": "",

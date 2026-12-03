@@ -53,7 +53,7 @@ def _estado(conninfo: str) -> dict:
 
 def test_dos_veces_seguidas_sin_error_y_sin_cambios(entorno):
     antes = _estado(entorno.dueno)
-    assert len(antes["funciones"]) == 9
+    assert len(antes["funciones"]) == 10
 
     aplicar(entorno.dueno, REPORTES)
     aplicar(entorno.dueno, REPORTES)
@@ -94,7 +94,7 @@ def test_volver_a_aplicar_el_rol_lector_y_reportes_no_cambia_nada(entorno):
 
     assert _estado(entorno.dueno) == antes
     with psycopg.connect(entorno.lector) as con:
-        assert con.execute("SELECT version FROM reportes.info()").fetchone()[0] == "1.1.0"
+        assert con.execute("SELECT version FROM reportes.info()").fetchone()[0] == "1.2.0"
 
 
 def test_si_algo_falla_no_queda_nada_a_medias(entorno):

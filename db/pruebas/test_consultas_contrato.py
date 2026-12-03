@@ -109,6 +109,11 @@ COLUMNAS = {
         "tipo": TEXT, "fecha": DATE, "registrado_por": TEXT, "registros": BIGINT, "cantidad": BIGINT,
         "monto": DINERO, "primero": TSTZ, "ultimo": TSTZ,
     },
+    "compras_desde": {
+        "lote_id": BIGINT, "producto_id": BIGINT, "producto_base_id": BIGINT, "producto_base": TEXT,
+        "cantidad_base": BIGINT, "ocurrido_en": TSTZ, "creado_en": TSTZ, "existencias_despues": BIGINT,
+        "siguiente_desde": TEXT,
+    },
 }
 
 # Valores de ejemplo para ejecutar cada consulta sobre el día D.
@@ -129,6 +134,8 @@ EJEMPLO = {
     "buscar_productos": {"texto": "gallo"},
     "categorias": {},
     "registros_tardios": consultas.ventana_registros_tardios(D),
+    # Los dos lotes de los casos de referencia llegaron el día D−1.
+    "compras_desde": {"desde": dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc)},
 }
 
 

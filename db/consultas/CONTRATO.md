@@ -2,7 +2,7 @@
 
 | Campo | Valor |
 | --- | --- |
-| Versión del contrato | **1.1.0** (la que devuelve `reportes.info()`). Historial en §7. |
+| Versión del contrato | **1.2.0** (la que devuelve `reportes.info()`). Historial en §7. |
 | Estado | Propuesto el 25/11/2026 para congelar. Después se cambia solo con un PR propio (`roadmap.md`). |
 | Fuentes | 001 `plan.md` §3 y §4 · 003 `spec.md` §4 · `banco-preguntas.md` §10 |
 | Lo cumplen | `db/reportes.sql` (funciones), `db/consultas/*.sql` (día 2), `reporte/` y `bot/src/herramientas/` |
@@ -68,7 +68,7 @@ Quitar la «s» final de los plurales («gallos» → «gallo») es trabajo de q
 
 Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_catalog, pg_temp`, cuerpo en texto y dueño `reportes_definidor`. El lector (`reportes_lector`) solo tiene `EXECUTE`, dado función por función.
 
-**Ruta de búsqueda (1.1.0, auditoría A1 · A01).** El esquema temporal va nombrado y al final: si no se nombra, Postgres lo mira antes que `pg_catalog` para tablas y tipos. `public` no está en la ruta, así que dentro de las funciones toda tabla de Audit App se escribe `public.tabla` y toda función propia `reportes.función`; sin su esquema, la función no se puede crear. La comprobación final de `db/reportes.sql` y CA-8 exigen la ruta exacta en las nueve.
+**Ruta de búsqueda (1.1.0, auditoría A1 · A01).** El esquema temporal va nombrado y al final: si no se nombra, Postgres lo mira antes que `pg_catalog` para tablas y tipos. `public` no está en la ruta, así que dentro de las funciones toda tabla de Audit App se escribe `public.tabla` y toda función propia `reportes.función`; sin su esquema, la función no se puede crear. La comprobación final de `db/reportes.sql` y CA-8 exigen la ruta exacta en todas.
 
 | Función | Devuelve |
 | --- | --- |
@@ -81,12 +81,13 @@ Todas son `LANGUAGE sql STABLE SECURITY DEFINER`, con `SET search_path = pg_cata
 | `reportes.existencias()` | 1 fila por producto (base y derivados) |
 | `reportes.para_revisar(desde date, hasta date, incluir_abiertos boolean DEFAULT true)` | 1 fila por elemento |
 | `reportes.corte_datos()` | 1 fila |
+| `reportes.compras(desde timestamptz)` | 1 fila por lote de compra con `creado_en > desde`. **1.2.0: nueva** (§2.9) |
 
 ### 2.1 `info()`
 
 | Columna | Tipo | Regla |
 | --- | --- | --- |
-| `version` | `text` | Semver del contrato: `1.1.0` |
+| `version` | `text` | Semver del contrato: `1.2.0` |
 | `zona` | `text` | `America/Guatemala` |
 | `hora_corte_jornada` | `integer` | `0` (D1 = A) |
 
@@ -250,6 +251,34 @@ Claves de `detalle`:
 | --- | --- | --- |
 | `ultimo_en_servidor` | `timestamptz` | El mayor entre `max(creado_en)` de salidas, compras y conteos, `max(fecha)` de correcciones y `max(resuelta_en)` de las discrepancias. Nulo si no hay nada. **1.1.0 (A08):** se agrega `resuelta_en`, porque descartar o confirmar un faltante sale en `para_revisar` y, sin esto, el corte podía quedar antes de algo que el mismo reporte muestra. |
 | `ultimo_ocurrido_en` | `timestamptz` | `max(ocurrido_en)` de salidas, compras y conteos, **sin** los que tienen `reloj_sospechoso` |
+
+### 2.9 `compras(desde)` — **1.2.0: nueva**
+
+Una fila por lote de compra que llegó al servidor **después** de `desde` (`creado_en > desde`, sin incluirlo), de cualquier producto, activo o no. Con `desde` nulo no devuelve filas. La pidió el aviso de inventario bajo (006, plan §1): `existencias_despues` es su referencia.
+
+Columnas, en este orden:
+
+- `lote_id`, de tipo `bigint`.
+- `producto_id`, de tipo `bigint`: el producto del lote, tal como se registró.
+- `producto_base_id`, de tipo `bigint`, y `producto_base`, de tipo `text`: como en `productos()` (§2.2).
+- `cantidad_base`, de tipo `bigint`: la cantidad del lote en unidades de su producto base (`cantidad × factor` actual; en un producto base, la cantidad tal cual).
+- `ocurrido_en`, de tipo `timestamptz`: hora del equipo que registró el lote.
+- `creado_en`, de tipo `timestamptz`: hora en que llegó al servidor. Es por la que filtra `desde`.
+- `existencias_despues`, de tipo `bigint`: lo que había del producto base justo después del lote.
+
+**Cómo se calcula `existencias_despues`.** Es la regla de `existencias()` (§2.6) cortada en el instante del lote:
+
+- suman los lotes del producto base con (`ocurrido_en`, `id`) menor o igual que los del lote: dos lotes con el mismo `ocurrido_en` se ordenan por `id`, y el propio lote ya está sumado;
+- restan todas las salidas (ventas, mermas y ajustes, con su signo) con `ocurrido_en` menor o igual que el del lote: las del producto base y las de cada derivado directo por su factor **actual**. Una salida con el mismo `ocurrido_en` que el lote ya está descontada.
+
+Con esto, si después del lote no hay más compras ni salidas del producto, `existencias_despues` es igual a `existencias().existencias` de su base.
+
+- **Lote de un derivado.** Audit App no deja registrarlo (`LoteCompra.clean()`), y ni `stock_teorico()` ni `existencias()` lo suman a su base. Si existiera, su fila sale con `cantidad_base = cantidad × factor`, pero `existencias_despues` es lo que tenía la base en ese instante, **sin** ese lote: así cuadra con lo que después dirá `existencias()`.
+- **Nula** solo si el producto base del lote es a su vez un derivado (Audit App no deja encadenarlos): `existencias()` tampoco le da existencias a esa base.
+- Los registros con el reloj adelantado (`reloj_sospechoso`) cuentan con la hora que traen, igual que en `existencias()` cuentan siempre.
+- Solo se recorre la historia de los productos base que tienen un lote nuevo: sin lotes nuevos no se lee ninguna salida.
+
+> Van descritas en una lista y no en una tabla a propósito, como `con_compras` en §2.6: `bot/pruebas/campos.test.ts` exige que cada columna de estas tablas tenga un tipo en `bot/src/campos.ts`, y el PR de la 1.2.0 (J1) no toca `bot/`. Faltan ahí `lote_id` (`interno`), `cantidad_base` y `existencias_despues` (`cantidad`) y, de §3.17, `siguiente_desde` (`interno`). Cuando la sesión del Worker de 006 los clasifique, las dos listas pasan a ser tablas.
 
 ## 3. Consultas compartidas (`db/consultas/*.sql`)
 
@@ -561,6 +590,21 @@ Columnas, en este orden:
 `total_importe` cuadra al centavo con la suma de `base_importe` de los mismos productos (§3.7) o con `total_importe` de las mismas categorías (§3.8). Con varios productos base, las unidades de la fila suman productos distintos: ahí solo se muestra `importe` (§3.7).
 
 > Van descritas en una lista y no en una tabla a propósito, como `con_compras` en §2.6: `bot/pruebas/campos.test.ts` exige que cada columna de estas tablas tenga un tipo en `bot/src/campos.ts`, y el PR de 005 (H1) no toca `bot/`. Los siete nombres ya tienen ahí el tipo que les toca. Hoy la usa solo el PDF a pedido; si el bot la llega a usar, la lista pasa a ser una tabla y la consulta se agrega a `bot/src/consultas.ts`.
+### 3.17 `compras_desde.sql` — **Cambio: nueva (3/12/2026, contrato 1.2.0)**
+
+| Parámetro | Tipo | Regla |
+| --- | --- | --- |
+| `:desde` | `timestamptz` | El cursor de la revisión: se devuelven los lotes con `creado_en` **posterior**. En la primera revisión, la hora actual (006 R2) |
+
+Una fila por lote de `reportes.compras(:desde)` (§2.9). Orden: `creado_en` ↑ y, para desempatar, `lote_id` ↑, de modo que la última fila de cada `producto_base_id` es la de su lote que llegó de último al servidor. Sin filas = no llegó ningún lote.
+
+Columnas, en este orden: las ocho de §2.9, con sus mismos tipos, y además:
+
+- `siguiente_desde`, de tipo `text`: el `creado_en` de la fila escrito con sus microsegundos (ISO 8601, por ejemplo `2026-12-03T16:05:00.123456-06:00`). El de la última fila se guarda como cursor y se pasa tal cual en `:desde` la siguiente vez. No se arma con el `Date` de `creado_en`: en TypeScript solo guarda milisegundos (§1.2) y, con ese cursor recortado, el mismo lote volvería a salir.
+
+No trae `activo`: quien la usa lee después `existencias.sql` (§3.11) de esos productos base, que sí lo trae (006 R5).
+
+> Las columnas van en lista por lo mismo que en §2.9. Hoy no la usa ninguna pieza: la usará la revisión de inventario del Worker (006, sesión O), que la agrega a `bot/src/consultas.ts`.
 
 ## 4. Herramientas del bot (esquemas JSON, modo estricto)
 
@@ -913,6 +957,7 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 | 13 | `buscar_productos`: con al menos una coincidencia directa devuelve **solo** las directas (§4.6, 29/11/2026). Aprobado por Julio. Antes devolvía todas las filas de la consulta | Evita el ruido de letras a media palabra («ron» en «corona»), que el modelo podía sumar o listar como si fuera lo pedido. No cambia ningún esquema de §4.3, ninguna función ni ninguna consulta |
 | 14 | `ventas` acepta en `producto_ids` cualquier id de `buscar_productos` y lo pasa a su producto base; motivo `presentacion_cambiada_por_su_base` en `ajustes` (§4.4, §4.5; 29/11/2026). Cambia la descripción de `producto_ids` en `ventas` (§4.3) | En el banco, el modelo barato confundía `producto_base_id` (ventas) con `producto_id` (existencias). Quitar la distinción en el servidor sale más barato que subir de modelo. No cambia ninguna función ni ninguna consulta |
 | 15 | Consulta nueva `ventas_por_dia.sql` (§3.16; 2/12/2026) | 005: las ventas por día del PDF a pedido de un producto o una categoría. Es solo un archivo de consulta sobre `reportes.ventas()`: no cambia ninguna función ni la versión de `reportes` |
+| 16 | Función nueva `reportes.compras(desde)` y consulta nueva `compras_desde.sql` (§2.9 y §3.17; 3/12/2026). Contrato 1.2.0 | 006: el aviso de inventario bajo toma como referencia lo que había justo después de cada carga, y esa cuenta tiene que salir de la misma regla que `existencias()`. Versión menor (§5): se agrega una función; las nueve que había no cambian (en `info()`, solo el número de versión) |
 
 ## 7. Historial de versiones
 
@@ -920,3 +965,4 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 | --- | --- | --- |
 | 1.0.0 | 25/11/2026 | Primera versión, en producción desde ese día. |
 | 1.1.0 | 29/11/2026 | Correcciones de la auditoría A1 (`spec/features/001-vistas-reportes/auditoria-a1.md`). **Columna nueva:** `existencias().con_compras`, al final (A05). **Endurecimiento sin cambio de firmas:** ruta `pg_catalog, pg_temp` en las nueve funciones (A01); en `para_revisar`, la cantidad de los conteos corregidos (A06), la clase de valor de cada clave del detalle (A07) y las cantidades de diez dígitos (A12); `corte_datos().ultimo_en_servidor` cuenta `resuelta_en` (A08); `alcanza_para` con cociente entero exacto (A13). `existencias.sql` toma `con_inventario` de `con_compras`. Se aplica con `db/migraciones/1.1.0.sql`. Versión menor (§5): ninguna función, parámetro ni columna se quita, se renombra ni cambia de tipo. |
+| 1.2.0 | 3/12/2026 | Lo que necesita el aviso de inventario bajo (006). **Función nueva:** `compras(desde timestamptz)`, con `existencias_despues` (§2.9), y su consulta `compras_desde.sql` (§3.17). `info()` dice `1.2.0`. Las otras ocho funciones no cambian ni una letra (mismo md5 del cuerpo que en la 1.1.0). El lector gana `EXECUTE` en `compras`. Se aplica con `db/migraciones/1.2.0.sql`. Versión menor (§5): nada se quita, se renombra ni cambia de tipo. |

@@ -131,7 +131,7 @@ Sesión de `cc/001-sql-130`. Decisiones de Julio del 3/12/2026 sobre cada hallaz
 - [ ] T42. Si el PDF o el bot quieren decir algo distinto cuando un faltante no se pudo valorar (A14: `monto` nulo en una discrepancia), hoy escriben la frase sin el monto. Es texto de `reporte/textos.py` y `bot/src/plantilla.ts`; en datos válidos no ocurre.
   - [x] PDF (3/12/2026): con `monto` nulo, la frase del faltante sin revisar dice «(sin valorar)» donde iría el monto. Es la única frase de una discrepancia que lleva monto. Prueba en `reporte/pruebas/test_textos.py`.
   - [ ] Bot: `bot/src/plantilla.ts` sigue escribiendo la frase sin el monto.
-- [ ] T43. `ventas_por_dia.sql` (005) genera la misma serie de días que `resumen_por_dia.sql` y no valida sus límites: la tarea de A18 nombraba solo `resumen_por_dia` y `para_revisar`. Lo usa solo el PDF a pedido, que no deja pasar de 92 días. Decide Julio si se le aplica la misma validación de §1.5.
+- [x] T43. **Hecho (3/12/2026):** misma validación que `resumen_por_dia.sql`, sin migración (CONTRATO §1.5 y §3.16; pruebas en `test_reportes_auditoria_a1_1_3_0.py`). `ventas_por_dia.sql` (005) generaba la misma serie de días que `resumen_por_dia.sql` y no validaba sus límites: la tarea de A18 nombraba solo `resumen_por_dia` y `para_revisar`. La usa solo el PDF a pedido, que no deja pasar de 92 días.
 
 ### En Neon (lo hace Claude en el chat; Julio repite la comparación)
 

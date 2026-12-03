@@ -836,7 +836,54 @@ def test_el_texto_del_error_es_el_mismo_en_la_funcion_y_en_la_consulta():
     en_funcion = patron.findall(REPORTES.read_text(encoding="utf-8"))
     en_consulta = patron.findall(consultas.cargar("resumen_por_dia").texto)
     assert len(en_funcion) == 1 and en_funcion == en_consulta
+    assert patron.findall(consultas.cargar("ventas_por_dia").texto) == en_funcion  # 001 T43
     assert en_funcion[0].startswith(MENSAJE_RANGO) and ":" not in en_funcion[0] and "%" not in en_funcion[0]
+
+
+# ---------------------------------------------------------------- 001 T43 · ventas_por_dia.sql, los mismos límites
+
+# Las dos formas de pedirla: por productos base y por categorías.
+LISTAS = {
+    "productos": dict(producto_base_ids=[1], categoria_ids=None),
+    "categorías": dict(producto_base_ids=None, categoria_ids=[1]),
+}
+
+
+@pytest.mark.parametrize("lista", sorted(LISTAS))
+@pytest.mark.parametrize("caso", sorted(RANGOS_INVALIDOS))
+def test_ventas_por_dia_rechaza_los_mismos_limites(lector, caso, lista):
+    desde, hasta = RANGOS_INVALIDOS[caso]
+    error = _error_de_rango(lector, lambda: ejecutar(lector, "ventas_por_dia", desde=desde, hasta=hasta,
+                                                     **LISTAS[lista]))
+    _es_el_error_propio(error, desde, hasta)
+
+
+@pytest.mark.parametrize("modo", MODOS_DE_PLAN)
+def test_ventas_por_dia_valida_antes_de_leer_ninguna_tabla(dueno, modo):
+    dueno.execute(psycopg.sql.SQL("SET LOCAL plan_cache_mode = {}").format(psycopg.sql.Identifier(modo)))
+    ay.salida(dueno, 1, HOY, "venta", 1, precio="1.00")
+    por_dia = consultas.cargar("ventas_por_dia")
+    for lista in LISTAS.values():
+        valido = dict(desde=HOY, hasta=HOY, **lista)
+        assert len(dueno.execute(por_dia.sql, valido, prepare=True).fetchall()) == 1  # deja el plan en la sesión
+        leidas = _lecturas_de_tablas(dueno)
+        assert leidas > 0
+        for desde, hasta in RANGOS_INVALIDOS.values():
+            valores = dict(desde=desde, hasta=hasta, **lista)
+            for _ in range(7):  # psycopg prepara la sentencia a la quinta
+                error = _error_de_rango(dueno, lambda: dueno.execute(por_dia.sql, valores, prepare=True))
+                _es_el_error_propio(error, desde, hasta)
+        assert _lecturas_de_tablas(dueno) == leidas
+        assert len(dueno.execute(por_dia.sql, valido, prepare=True).fetchall()) == 1
+        assert _lecturas_de_tablas(dueno) > leidas
+
+
+@pytest.mark.parametrize("lista", sorted(LISTAS))
+def test_ventas_por_dia_admite_366_dias_y_no_367(lector, lista):
+    bisiesto = dict(desde=date(2028, 1, 1), hasta=date(2028, 12, 31), **LISTAS[lista])
+    assert len(ejecutar(lector, "ventas_por_dia", **bisiesto)) == 366
+    uno_mas = bisiesto | dict(desde=date(2027, 12, 31))
+    _es_el_error_propio(_error_de_rango(lector, lambda: ejecutar(lector, "ventas_por_dia", **uno_mas)))
 
 
 # ---------------------------------------------------------------- con la 1.2.0, cada hallazgo seguía ahí

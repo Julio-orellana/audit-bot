@@ -10,20 +10,51 @@
 -- rango y van en cada fila: cuadran al centavo con esas dos consultas.
 -- Los días se generan con aritmética de fechas (date + entero), así no
 -- dependen de la zona horaria de la sesión.
-WITH dias AS (
+-- Límites del calendario (001 T43), los mismos de resumen_por_dia.sql
+-- (CONTRATO §1.5). Los dos tienen que ser días de verdad (ni nulos ni
+-- infinitos), con desde <= hasta y como mucho 366 días contando los dos.
+-- Si no, falla con SQLSTATE 22023 antes de restar las fechas, de generar
+-- la serie y de leer tablas. El mensaje lleva un texto fijo, nunca los
+-- valores. El error lo da pg_size_bytes(), que rechaza con ese SQLSTATE
+-- un texto que no es un tamaño (con un rango válido recibe '0'). La serie
+-- y las funciones parten de `rango`, que se calcula primero
+-- (MATERIALIZED). ventas() y productos() van juntas en una subconsulta
+-- LATERAL que OFFSET 0 mantiene entera: así ninguna de las dos lee nada
+-- antes de que `rango` dé su fila.
+WITH rango AS MATERIALIZED (
+  SELECT CASE WHEN pg_size_bytes(
+                     CASE WHEN CASE
+                                 WHEN :desde::date IS NULL OR :hasta::date IS NULL THEN false
+                                 WHEN NOT (isfinite(:desde::date) AND isfinite(:hasta::date)) THEN false
+                                 WHEN :desde::date > :hasta::date THEN false
+                                 ELSE :hasta::date - :desde::date <= 365
+                               END
+                          THEN '0'
+                          ELSE 'reportes, rango de fechas no válido (días finitos, desde <= hasta y 366 días como máximo)'
+                     END) = 0
+              THEN :hasta::date - :desde::date
+         END AS dias
+),
+dias AS (
   SELECT (:desde::date + n)::date AS fecha
-    FROM generate_series(0, :hasta::date - :desde::date) AS g(n)
+    FROM rango AS x
+   CROSS JOIN LATERAL generate_series(0, x.dias) AS g(n)
 ),
 vendido AS (
-  SELECT v.fecha,
-         sum(v.cantidad)::bigint        AS cantidad,
-         sum(v.unidades_base)::bigint   AS unidades_base,
-         round(sum(v.importe), 2)       AS importe
-    FROM reportes.ventas(:desde::date, :hasta::date) AS v
-    JOIN reportes.productos() AS p ON p.producto_id = v.producto_id
-   WHERE v.producto_base_id = ANY (:producto_base_ids::bigint[])
-      OR p.categoria_id = ANY (:categoria_ids::bigint[])
-   GROUP BY v.fecha
+  SELECT s.fecha,
+         sum(s.cantidad)::bigint        AS cantidad,
+         sum(s.unidades_base)::bigint   AS unidades_base,
+         round(sum(s.importe), 2)       AS importe
+    FROM rango AS y
+   CROSS JOIN LATERAL (
+          SELECT v.fecha, v.cantidad, v.unidades_base, v.importe
+            FROM reportes.ventas(:desde::date, :desde::date + y.dias) AS v
+            JOIN reportes.productos() AS p ON p.producto_id = v.producto_id
+           WHERE v.producto_base_id = ANY (:producto_base_ids::bigint[])
+              OR p.categoria_id = ANY (:categoria_ids::bigint[])
+          OFFSET 0
+         ) AS s
+   GROUP BY s.fecha
 )
 SELECT d.fecha,
        COALESCE(x.cantidad, 0)::bigint                              AS cantidad,

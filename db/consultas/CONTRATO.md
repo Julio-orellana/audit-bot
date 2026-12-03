@@ -67,7 +67,7 @@ Quitar la «s» final de los plurales («gallos» → «gallo») es trabajo de q
 
 ### 1.5 Límites de calendario y la vía del historial (1.3.0, A18)
 
-Dos entradas trabajan sobre un **calendario** y validan sus límites antes de leer nada: la consulta `resumen_por_dia.sql` (§3.5), que genera una fila por día, y la función `reportes.para_revisar()` (§2.7), y con ella `para_revisar.sql` (§3.12). En las dos:
+Tres entradas trabajan sobre un **calendario** y validan sus límites antes de leer nada: las consultas `resumen_por_dia.sql` (§3.5) y `ventas_por_dia.sql` (§3.16), que generan una fila por día, y la función `reportes.para_revisar()` (§2.7), y con ella `para_revisar.sql` (§3.12). En las tres:
 
 - `desde` y `hasta` son dos días de verdad: ni nulos ni `infinity` ni `-infinity`;
 - `desde ≤ hasta`;
@@ -77,7 +77,7 @@ Si no se cumple, fallan con **SQLSTATE `22023`** (`invalid_parameter_value`) ant
 
 > Las funciones son `LANGUAGE sql` y las consultas, una sola sentencia: en SQL no existe `RAISE`. El error lo produce `pg_size_bytes()`, que rechaza con ese SQLSTATE un texto que no es un tamaño, por lo que Postgres antepone su propia frase (`invalid size: "…"`, o su traducción según el idioma del servidor) al texto fijo. Con un rango válido recibe `'0'` y no pasa nada.
 
-Antes de la 1.3.0: con un límite nulo, `resumen_por_dia.sql` devolvía cero filas y `para_revisar()` solo lo abierto; con el rango al revés, cero filas; con más de 366 días, una fila por día sin tope; y con una fecha infinita, `resumen_por_dia.sql` fallaba con el error de la resta (SQLSTATE 22008).
+Antes de la 1.3.0: con un límite nulo, `resumen_por_dia.sql` devolvía cero filas y `para_revisar()` solo lo abierto; con el rango al revés, cero filas; con más de 366 días, una fila por día sin tope; y con una fecha infinita, `resumen_por_dia.sql` fallaba con el error de la resta (SQLSTATE 22008). `ventas_por_dia.sql` hacía lo mismo que `resumen_por_dia.sql` hasta el 3/12/2026 (001 T43). Es un archivo de consulta: valida también contra una base anterior y no lleva migración.
 
 **La vía del historial.** Lo que de verdad necesita «desde siempre» lo pide a las funciones que **no** generan un calendario, y que por eso siguen aceptando `-infinity` e `infinity`:
 
@@ -85,7 +85,7 @@ Antes de la 1.3.0: con un límite nulo, `resumen_por_dia.sql` devolvía cero fil
 - `reportes.resumen_diario('-infinity', 'infinity')`: el primer día con datos del PDF a pedido (`reporte/datos.py`, `primer_dia()`). Devuelve una fila por día **con** movimientos, no un calendario.
 - `reportes.compras('-infinity')`: todos los lotes (la comprobación final de `db/reportes.sql` y de las migraciones).
 
-`resumen.sql`, `resumen_comparado.sql`, `perdidas.sql` y las consultas de ventas tampoco generan un calendario propio ni validan el tamaño del rango: lo limita quien llama (§4.4). `ventas_por_dia.sql` (§3.16) sí genera una serie y **no** se cambió en la 1.3.0 (la usa solo el PDF a pedido, que no deja pasar de 92 días).
+`resumen.sql`, `resumen_comparado.sql`, `perdidas.sql` y las consultas de ventas tampoco generan un calendario propio ni validan el tamaño del rango: lo limita quien llama (§4.4). El PDF a pedido, que es quien usa `ventas_por_dia.sql`, además no deja pasar de 92 días.
 
 ## 2. Funciones del esquema `reportes` (lo que leen las consultas)
 
@@ -613,7 +613,7 @@ Ventas y mermas con `fecha` **anterior** a `:antes_de` cuyo `creado_en` cae en `
 | `:producto_base_ids` | `bigint[]` | Sí | Ids de productos **base**, con todas sus presentaciones (§3.7). El id de un derivado no coincide con nada |
 | `:categoria_ids` | `bigint[]` | Sí | Categoría del producto **tal como se vendió** (§3.8) |
 
-Una fila por **cada día calendario** del rango, en orden de `fecha`; un día sin ventas va en cero. Se pasa **una** de las dos listas y la otra nula. Con las dos nulas no coincide nada y todos los días salen en cero: para el total del negocio está `resumen_por_dia.sql` (§3.5).
+Una fila por **cada día calendario** del rango, en orden de `fecha`; un día sin ventas va en cero. `:desde` y `:hasta` cumplen §1.5 (001 T43): dos días finitos, `desde ≤ hasta` y 366 días como máximo, o la consulta falla con SQLSTATE `22023` antes de leer ninguna tabla. Se pasa **una** de las dos listas y la otra nula. Con las dos nulas no coincide nada y todos los días salen en cero: para el total del negocio está `resumen_por_dia.sql` (§3.5).
 
 Columnas, en este orden:
 
@@ -1000,6 +1000,7 @@ No es la columna `coincidencia` de §3.13: una fila `contiene` puede ser directa
 | 15 | Consulta nueva `ventas_por_dia.sql` (§3.16; 2/12/2026) | 005: las ventas por día del PDF a pedido de un producto o una categoría. Es solo un archivo de consulta sobre `reportes.ventas()`: no cambia ninguna función ni la versión de `reportes` |
 | 16 | Función nueva `reportes.compras(desde)` y consulta nueva `compras_desde.sql` (§2.9 y §3.17; 3/12/2026). Contrato 1.2.0 | 006: el aviso de inventario bajo toma como referencia lo que había justo después de cada carga, y esa cuenta tiene que salir de la misma regla que `existencias()`. Versión menor (§5): se agrega una función; las nueve que había no cambian (en `info()`, solo el número de versión) |
 | 17 | Contrato 1.3.0 (3/12/2026): cinco hallazgos de la auditoría A1 que habían quedado para después. **A11:** el dinero es `numeric` sin precisión fija, con `round(…, 2)` (§1.2). **A10:** un porcentaje que no cabe en `integer` sale nulo, «no comparable» (§1.2 y §3.4). **A14:** la cadena de derivados sube hasta 32 niveles y detecta ciclos; sin producto base resuelto, el `monto` de la discrepancia sale nulo (§2.7). **A15:** `ventas()` y `perdidas()` reciben `llegada_desde` y `llegada_hasta`, opcionales, y `registros_tardios.sql` y `confirmadas_despues.sql` los usan (§2.3, §2.4, §3.10 y §3.15). **A18:** `resumen_por_dia.sql` y `para_revisar()` validan los límites del calendario y fallan con SQLSTATE 22023 (§1.5) | Decisiones de Julio del 3/12/2026 sobre cada hallazgo. Lo que reciben el PDF y el bot no cambia: mismas columnas, mismos nombres, mismos tipos (el dinero sigue siendo `numeric` con dos decimales) y mismos valores para todo lo que ya funcionaba. Versión menor (§5): nada se quita ni se renombra, y los parámetros nuevos son opcionales |
+| 18 | `ventas_por_dia.sql` valida sus límites igual que `resumen_por_dia.sql`: SQLSTATE 22023 con texto fijo, antes de leer tablas (§1.5 y §3.16; 3/12/2026, 001 T43) | Genera la misma serie de días y había quedado fuera de A18. Es solo un archivo de consulta: no hay migración ni cambia la versión de `reportes`. Lo que se pedía dentro del contrato devuelve lo mismo (§5) |
 
 ## 7. Historial de versiones
 

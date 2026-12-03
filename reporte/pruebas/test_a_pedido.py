@@ -15,6 +15,7 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs
 
 import pytest
@@ -339,6 +340,43 @@ def test_estilo_margenes_y_palabras(corrida, pedido, desde):
     afirmar_sin_comillas_angulares(texto_pdf(documento), "PDF a pedido")  # el motivo de prueba las trae
     afirmar_sin_prohibidas(texto_pdf(documento), "PDF a pedido")
     afirmar_contiene(texto_pdf(documento), {"páginas": f"Página 1 de {paginas(documento)}"})
+
+
+def _en_rojo(leido) -> tuple[list[str], bytes]:
+    """Los textos que `pdf_pedido` escribe en rojo, y el PDF."""
+    rojos = []
+    original = pdf._Lienzo.texto
+
+    def anotar(self, x, y, s, size=9.5, font=pdf.NORMAL, color=pdf.NAVY, *a, **kw):
+        if color == pdf.ROJO and self.c is not None:  # sin la pasada que solo mide
+            rojos.append(s)
+        return original(self, x, y, s, size, font, color, *a, **kw)
+
+    with patch.object(pdf._Lienzo, "texto", anotar):
+        documento = pdf_pedido.dibujar(textos_pedido.armar(leido, D, D, JUEVES))
+    return rojos, documento
+
+
+def test_a4a_10_un_nombre_que_empieza_con_menos_no_va_en_rojo(corrida):
+    """Sin pérdidas ni negativos, nada va en rojo: tampoco un nombre como «− Edición especial»."""
+    leido = a_pedido.leer(corrida.datos, a_pedido.Pedido((1,), (), D, D))
+    leido["perdidas"] = []
+    for fila in (leido["ventas"][1], leido["existencias"][1]):
+        fila["producto"] = "− Edición especial"
+    rojos, documento = _en_rojo(leido)
+    afirmar("− Edición especial 2 12 Q300.50" in texto_pdf(documento), "el nombre está en la tabla de ventas")
+    afirmar_igual(rojos, [], "y nada sale en rojo")
+    afirmar(operador_color(pdf.ROJO) not in contenido_crudo(documento, 1), "ni un solo trazo rojo en la página")
+
+
+def test_a4a_10_el_rojo_sale_del_valor_y_del_significado(corrida):
+    """En rojo: las existencias en negativo (un aviso) y las pérdidas. El nombre de al lado, no."""
+    leido = a_pedido.leer(corrida.datos, a_pedido.Pedido((1,), (), D, D))
+    leido["existencias"][0]["existencias"] = -3
+    leido["existencias"][1].update(producto="− Edición especial", alcanza_para=-1)
+    rojos, _documento = _en_rojo(leido)
+    afirmar_igual(rojos, ["QUEDAN", "−3", "−3", "−1", "PÉRDIDAS", "Q48"],
+                  "la tarjeta QUEDAN, la celda de lo que queda, para cuánto alcanza, y las pérdidas con su costo")
 
 
 def test_rojo_solo_si_hay_perdidas(corrida):

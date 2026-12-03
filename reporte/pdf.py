@@ -454,17 +454,21 @@ def _tabla(l: _Lienzo, x: float, y: float, ancho_total: float, columnas: list[Co
         if fila.tono == "fuerte":
             l.rect(x, y - alto, ancho_total, alto, GRIS)
         cx = x
-        for texto_lineas, col, ancho in zip(lineas, columnas, anchos):
+        for celda, texto_lineas, col, ancho in zip(fila.celdas, lineas, columnas, anchos):
+            # El rojo sale de lo que la celda significa, nunca de cómo empieza un texto (A4a-10):
+            # la columna de pérdidas, o una cifra en negativo (existencias que no cuadran: un aviso).
+            # Un nombre que empiece con «−» va del color de siempre.
+            if col.rojo or (col.cifra and celda.startswith(MENOS)):
+                color = ROJO
+            else:
+                color = TENUE if fila.tono == "gris" else NAVY
+            fuente = _fuente_celda(col, fila.tono)
             yy = y - 15
             for linea in texto_lineas:
-                color = TENUE if fila.tono == "gris" else NAVY
-                if col.rojo or linea.startswith(MENOS):  # pérdidas, y existencias en negativo (un aviso)
-                    color = ROJO
-                fuente = SEMI if col.alinear == "right" and fila.tono != "gris" else NORMAL
-                if col.alinear == "right":
+                if col.cifra:
                     l.texto(cx + ancho - _PAD, yy, linea, 9.5, fuente, color, "right")
                 else:
-                    l.texto(cx + _PAD, yy, linea, 9.5, SEMI if fila.tono == "fuerte" else NORMAL, color)
+                    l.texto(cx + _PAD, yy, linea, 9.5, fuente, color)
                 yy -= _LEADING
             cx += ancho
         y -= alto

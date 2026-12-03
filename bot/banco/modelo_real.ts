@@ -15,8 +15,8 @@ import { FallaDelModelo, type EntradaModelo, type Modelo, type NombreHerramienta
 
 export interface OpcionesModeloReal {
   adaptador: Adaptador;
-  /** Las 6 definiciones de `src/herramientas`. */
-  herramientas: readonly Definicion[];
+  /** Las que el Worker le entrega al modelo en esa pregunta: `herramientasPara`. */
+  herramientas: (pregunta: string, anteriores: readonly { funcion: string }[]) => readonly Definicion[];
   /** Tiempo límite de cada petición; por defecto, el del Worker (15 s). */
   porLlamadaMs?: number;
   /** Reintentos ante una falla pasajera del proveedor (429, 5xx, red o tiempo). */
@@ -110,7 +110,9 @@ export function modeloReal(opciones: OpcionesModeloReal): ModeloReal {
         const turno = await adaptador.pedir({
           instrucciones: instrucciones(entrada.ahora),
           mensajes,
-          herramientas,
+          herramientas: herramientas(entrada.texto, entrada.historial.flatMap(
+            (m) => (m.rol === "consulta_anterior" ? [{ funcion: m.llamada.nombre }] : []),
+          )),
           permitirHerramientas: true,
           paralelas: false,
           maxTokensSalida: LIMITES.maxTokensSalida,

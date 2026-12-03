@@ -35,9 +35,11 @@ describe("respuestas fijas", () => {
   });
 
   test("los pedidos de archivos, letra por letra: lo que no está en el plan (2/12)", () => {
-    expect(noDisponible("PDF")).toBe("No tengo la capacidad de generar PDF con el plan mensual adquirido para este bot.");
+    expect(noDisponible("Excel")).toBe("No tengo la capacidad de generar Excel con el plan mensual adquirido para este bot.");
     const casos: [string, string | null][] = [
-      ["mandame el pdf de ayer", "PDF"], ["pasame el PDF", "PDF"], ["Puedes generar un pdf de reporte de gallos de ayer", "PDF"],
+      // El PDF ya se genera (005): no recibe esta respuesta.
+      ["mandame el pdf de ayer", null], ["pasame el PDF", null], ["Puedes generar un pdf de reporte de gallos de ayer", null],
+      ["mandame un archivo pdf de gallos", null], ["mandame el pdf y el excel", "Excel"],
       ["hacé un excel de las ventas", "Excel"], ["generá una gráfica de la semana", "gráficas"], ["graficame las ventas", "gráficas"],
       ["mandame una foto del reporte", "imágenes"], ["¿me pasás un archivo con las ventas?", "archivos"],
       // Estas no piden ningún archivo.

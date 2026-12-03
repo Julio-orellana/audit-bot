@@ -14,8 +14,8 @@
  *        envía la plantilla con ellos y un aviso de que puede faltar información.
  *   Cualquier otra ruta o método → 404.
  *
- * Los comandos, los mensajes que no son texto y los pedidos de archivos (PDF, Excel, gráficas)
- * reciben un texto fijo, sin modelo.
+ * Los comandos, los mensajes que no son texto y los pedidos de archivos (Excel, gráficas)
+ * reciben un texto fijo, sin modelo. El PDF sí se genera: lo pide `pdf.ts` (005).
  * Todo lo de una pregunta está en pregunta.ts.
  *
  * Cron Triggers (solo en [env.produccion]): `scheduled` pide a GitHub el reporte diario en PDF
@@ -26,6 +26,7 @@ import { CRON_REPORTE, despacharReporte } from "./despachar";
 import type { Env } from "./env";
 import { revisarInventario } from "./inventario_bajo";
 import { LIMITES } from "./modelo";
+import { pedirPdf } from "./pdf";
 import { responderPregunta, type OpcionesPregunta } from "./pregunta";
 import { hashChat, registrar, type Evento, type Registro } from "./registro";
 import { formatoPedido } from "./sinonimos";
@@ -123,7 +124,7 @@ function respuestaFija(mensaje: Mensaje): { funcion: string; texto: string } | n
   if (comando) return { funcion: "ayuda", texto: TEXTOS.ayuda };
   // Una pregunta de verdad es corta: lo demás no se le entrega al modelo (A2-09).
   if (mensaje.text.length > MAX_PREGUNTA) return { funcion: "muy_largo", texto: TEXTOS.muyLargo };
-  // «mandame el pdf de ayer», «hacé un excel»: no está en el plan. Sin datos ni herramientas.
+  // «hacé un excel», «graficame las ventas»: no está en el plan. Sin datos ni herramientas.
   const formato = formatoPedido(mensaje.text);
   if (formato !== null) return { funcion: "no_disponible", texto: noDisponible(formato) };
   return null;
@@ -233,12 +234,13 @@ export async function procesar(
     const msAdmision = reloj() - inicio;
     // «escribiendo…»: el primero se espera (800 ms como mucho) antes de consultar; después se repite hasta enviar.
     dejarDeEscribir = await mostrarEscribiendo(env, chatId, chat, ctx);
-    const { texto, registro, aclaracion, cierre } = await responderPregunta(
+    const { texto, registro, aclaracion, pdf, cierre } = await responderPregunta(
       env, chat, mensaje.text!, ahora, inicio + limites.totalMs, topes, reserva, opciones,
     );
+    const delPdf = pdf && await pedirPdf(env, { chatId, chat, id: String(updateId), pedido: pdf, ahora, plazo });
     dejarDeEscribir();
     const antesDeEnviar = reloj();
-    const entregado = await responder(env, chatId, texto, chat, plazo);
+    const entregado = await responder(env, chatId, delPdf?.texto ?? texto, chat, plazo);
     const listo = reloj();
     if (aclaracion !== undefined) {
       const guardada = entregado && await activarAclaracion(env, chat, aclaracion, ahora, admision.secuencia);
@@ -246,7 +248,7 @@ export async function procesar(
     }
     // `duracion_ms` es lo que esperó el dueño: hasta que su respuesta quedó enviada.
     const linea: Registro = {
-      ...registro, chat, duracion_ms: listo - inicio, ms_admision: msAdmision, ms_envio: listo - antesDeEnviar,
+      ...registro, ...(delPdf && { funcion: delPdf.funcion }), chat, duracion_ms: listo - inicio, ms_admision: msAdmision, ms_envio: listo - antesDeEnviar,
     };
     registrar(linea);
     await cierre;

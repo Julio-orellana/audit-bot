@@ -1,6 +1,6 @@
 # Bot de preguntas (`bot/`)
 
-Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta, se la pasa al modelo con 6 herramientas de solo lectura, revisa cada cifra de la respuesta contra los resultados (guarda de cifras) y contesta. La spec está en `spec/features/003-bot-preguntas/`.
+Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta, se la pasa al modelo con 6 herramientas de solo lectura (y una más, `pedir_pdf`, si pide un PDF), revisa cada cifra de la respuesta contra los resultados (guarda de cifras) y contesta. La spec está en `spec/features/003-bot-preguntas/`.
 
 ## Cómo está armado
 
@@ -9,7 +9,7 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 | `src/index.ts` | Webhook: secreto, tope de bytes del cuerpo, lista blanca, 200 inmediato, admisión (duplicados y topes), reserva del gasto y entrega con plazo |
 | `src/pregunta.ts` | Una pregunta de punta a punta: búsqueda previa → modelo → herramientas → intención cerrada o guarda → texto. Si las pistas del diccionario ya dicen qué producto buscar (y no es ambiguo), el servidor lo busca antes de llamar al modelo y le pasa el resultado |
 | `src/modelo/` | Interfaz común y los adaptadores de OpenAI (Responses API) y Anthropic (Messages API); rondas y tiempos límite en `conversar.ts` |
-| `src/herramientas/` | Las 6 funciones fijas, con esquema estricto (`db/consultas/CONTRATO.md` §4) |
+| `src/herramientas/` | Las 6 funciones fijas, con esquema estricto (`db/consultas/CONTRATO.md` §4), y `pedir_pdf` (005), que resuelve qué PDF se pide y no da cifras |
 | `src/guarda_cifras.ts` y `src/plantilla.ts` | Ningún número sale sin respaldo; si falta, se envía la plantilla armada con los resultados |
 | `src/respuesta_directa.ts` | Cuándo contesta el servidor con la plantilla, sin la segunda petición al modelo: una sola consulta clara y una pregunta que el diccionario entiende entera |
 | `src/campos.ts` | El tipo de cada campo de los resultados (dinero, cantidad, fecha…). Una columna nueva se clasifica aquí: sin tipo no respalda nada y `pruebas/campos.test.ts` falla |
@@ -20,6 +20,7 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 | `src/registro.ts` | Registros sin texto: evento, función y códigos son listas cerradas |
 | `src/despachar.ts` | Cron Trigger de producción (6:47 a. m.): lanza el flujo del reporte diario en PDF en GitHub (abajo, «Reporte diario a la hora») |
 | `src/inventario_bajo.ts` | Cron Trigger de producción: avisa a los dueños cuando un producto llega al 20 % de su última carga o se agota (abajo, «Aviso de inventario bajo») |
+| `src/pdf.ts` y `src/firma.ts` | PDF a pedido (005): topes, firma y disparo de `pdf-a-pedido.yml` (abajo, «PDF a pedido») |
 | `banco/` | Banco de preguntas para elegir el modelo |
 
 ## Pruebas
@@ -175,6 +176,30 @@ La primera revisión después de desplegar solo anota la hora: cuentan las carga
 
 **Si algo falla,** Julio recibe un texto fijo y el motivo queda en los registros (`npx --no-install wrangler tail --env produccion`) como `"evento":"inventario_fallido"`, con un código y sin cifras. La próxima revisión retoma desde donde quedó.
 
+## PDF a pedido (005)
+
+«PDF de gallos de ayer» → el bot confirma en una línea y el flujo `pdf-a-pedido.yml` de GitHub le manda el PDF a ese mismo chat en uno o dos minutos.
+
+- **Qué se puede pedir:** de 1 a 5 productos, o de 1 a 3 categorías, hasta 92 días. Sin producto ni categoría, un día es el reporte diario de ese día; con varios días, el bot pregunta «¿De qué producto o categoría quiere el PDF?» y recuerda el período 15 minutos.
+- **El modelo solo dice qué se pide.** `pedir_pdf` se le ofrece solo si el dueño pidió un PDF. El servidor valida, revisa los topes, firma y dispara una vez por mensaje, y todos los textos son fijos.
+- **Topes:** 3 por chat al día, 10 entre todos y 1 en preparación por chat, que se libera a los 10 minutos. Solo cuentan los pedidos que GitHub aceptó. Están en KV, que no es atómico: dos pedidos en el mismo instante podrían pasar los dos (como en A2-04).
+- **Lo que ve GitHub** (el repositorio es público): ids, fechas, la hora del pedido, la referencia del chat y la firma. Nunca nombres ni el chat id.
+- **Si GitHub no acepta el pedido**, se reintenta una vez; si tampoco, Julio recibe un aviso fijo y el chat lo sabe.
+
+### Cargar el secreto de la firma
+
+`PDF_FIRMA_SECRETO` tiene que ser **el mismo valor** en el Worker y en GitHub, de 32 caracteres o más. GitHub no deja leer un secreto ya guardado: si no tiene el valor a mano, cree uno nuevo y cárguelo en los dos sitios.
+
+```bash
+cd bot
+openssl rand -hex 32                                                       # solo si hace falta uno nuevo
+gh secret set PDF_FIRMA_SECRETO                                            # lo pide en la terminal
+npx --no-install wrangler secret put PDF_FIRMA_SECRETO --env produccion    # el mismo valor
+npx --no-install wrangler deploy --env produccion
+```
+
+Usa también `GITHUB_DISPATCH_TOKEN`, el mismo del reporte diario. Sin alguno de los dos, el bot no llama a GitHub y Julio recibe el aviso. Con valores distintos no hay aviso: el flujo termina sin enviar nada y el PDF no llega.
+
 ## Seguridad: auditoría A2 (29/11/2026)
 
 Lo que se corrigió antes de abrir el bot a los dueños. El detalle de cada regla está en `spec/features/003-bot-preguntas/` (spec R1 a R6; plan §2, §5 y §6).
@@ -206,7 +231,7 @@ Al cambiar de modelo: los dos precios del entorno tienen que ser los de ese mode
 
 ```bash
 npm run banco                          # modelo falso que contesta lo esperado, conjunto núcleo: 84/84
-npm run banco -- --conjunto=completo   # el banco entero: 184/184
+npm run banco -- --conjunto=completo   # el banco entero: 191/191
 npm run banco -- --modelo=errado       # modelo falso que se equivoca: termina con código 1
 ```
 

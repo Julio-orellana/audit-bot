@@ -9,6 +9,7 @@ import {
   resolverContrato, TIPOS_CASO,
   type Banco, type Caso, type CatalogoJson, type LlamadaEsperada,
 } from "../banco/ejecutar";
+import { definicion as pedirPdf } from "../src/herramientas/pedir_pdf";
 import { TIPOS_PERIODO } from "../src/herramientas/periodo";
 import { normalizar } from "../src/normalizar";
 import { validarEsquema } from "./validar_esquema";
@@ -72,6 +73,8 @@ function conPeriodo<T>(valor: T): T {
 const herramientas = new Map(
   bloquesJson(seccion("### 4.3 Las seis herramientas", "### 4.4")).map(h => [h.name as string, conPeriodo(h)]),
 );
+/** `pedir_pdf` no está en el contrato: su esquema es el de su módulo. */
+const esquemaDe = (nombre: string) => (nombre === "pedir_pdf" ? pedirPdf : herramientas.get(nombre)!).parameters as unknown as Esq;
 
 describe("las herramientas de CONTRATO §4.3", () => {
   test("son las seis del banco", () => {
@@ -114,8 +117,7 @@ describe("preguntas.json", () => {
     for (const caso of banco.casos) {
       for (const esperada of llamadas(caso)) {
         const { nombre, argumentos } = llamadaEsperada(esperada, catalogo);
-        const herramienta = herramientas.get(nombre)!;
-        expect(validarEsquema(herramienta.parameters as Esq, argumentos), `${caso.id} ${nombre}`).toEqual([]);
+        expect(validarEsquema(esquemaDe(nombre), argumentos), `${caso.id} ${nombre}`).toEqual([]);
       }
     }
   });
@@ -205,7 +207,7 @@ describe("banco completo: las tablas de §4 a §7", () => {
       expect(seccion).toContain(`| ${nombre} | ${nucleo.casos.filter(cuenta).length} | ${banco.casos.filter(cuenta).length} |`);
     for (const tipo of TIPOS_CASO) fila(tipo.replaceAll("_", " "), c => c.tipo === tipo);
     const sinHerramienta = (c: Caso) => c.tipo !== "normal" && c.tipo !== "seguimiento";
-    for (const herramienta of HERRAMIENTAS) {
+    for (const herramienta of [...HERRAMIENTAS, "pedir_pdf"]) {
       fila(`\`${herramienta}\``, c => (c.tipo === "normal" || c.tipo === "seguimiento") && c.esperado.herramienta === herramienta);
     }
     fila("ninguna (ambiguas, escritura y fuera de alcance)", sinHerramienta);
@@ -241,10 +243,10 @@ describe("banco completo: las tablas de §4 a §7", () => {
     }
   });
 
-  test("hay 84 casos de núcleo y 184 en el completo, que incluye al núcleo", () => {
+  test("hay 84 casos de núcleo y 191 en el completo, que incluye al núcleo", () => {
     expect(nucleo.casos).toHaveLength(84);
-    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(184);
-    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(100);
+    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(191);
+    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(107);
     expect(filtrarConjunto(banco, "completo").referencia).toBe(nucleo.referencia);
   });
 
@@ -256,7 +258,7 @@ describe("banco completo: las tablas de §4 a §7", () => {
         const filas = buscarEnCatalogo(catalogo, esperada.busqueda!).productos;
         // `ventas` pide productos base o la presentación que nombró el dueño (`V14-d`);
         // `existencias`, el producto que salió en la búsqueda.
-        const campos = esperada.herramienta === "ventas" ? ["producto_base_id", "producto_id"] : ["producto_id"];
+        const campos = esperada.herramienta === "ventas" || esperada.herramienta === "pedir_pdf" ? ["producto_base_id", "producto_id"] : ["producto_id"];
         const ids = new Set(filas.flatMap(f => campos.map(campo => f[campo])));
         for (const clave of esperada.productos) {
           expect(ids.has(catalogo.porClave.get(clave)!.id), `${caso.id}: «${esperada.busqueda}» no trae ${clave}`).toBe(true);

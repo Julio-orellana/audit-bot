@@ -330,7 +330,7 @@ const SECCIONES: Record<string, (r: Objeto, c: Contexto) => string[]> = {
 };
 
 /** Lo que se puede decir de un error de herramienta sin inventar nada. */
-function deError(error: Objeto): string | null {
+export function deError(error: Objeto): string | null {
   switch (error.codigo) {
     case "fecha_futura":
       return "Solo tengo datos hasta hoy.";

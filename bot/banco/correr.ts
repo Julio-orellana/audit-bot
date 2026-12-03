@@ -103,7 +103,7 @@ async function prepararModeloReal(): Promise<{ modelo: ModeloReal; proveedor: st
   // Las herramientas del Worker necesitan los ganchos de cargador.ts; el resto lo carga Node solo.
   const { registrarCargador } = await import("./cargador.ts");
   registrarCargador();
-  const { HERRAMIENTAS } = await import("../src/herramientas/index.ts");
+  const { herramientasPara } = await import("../src/herramientas/index.ts");
   const { crearAdaptador } = await import("../src/modelo/index.ts");
   const { modeloReal } = await import("./modelo_real.ts");
   // Precios: los de la línea de comandos o, si el modelo es el de algún entorno de wrangler.toml, los suyos.
@@ -113,7 +113,7 @@ async function prepararModeloReal(): Promise<{ modelo: ModeloReal; proveedor: st
   const entrada = Number(argumentos.get("precio-entrada") || conocido?.precioEntrada);
   const salida = Number(argumentos.get("precio-salida") || conocido?.precioSalida);
   const precios: [number, number] | null = Number.isFinite(entrada) && Number.isFinite(salida) ? [entrada, salida] : null;
-  return { modelo: modeloReal({ adaptador, herramientas: HERRAMIENTAS }), proveedor, precios, esfuerzo };
+  return { modelo: modeloReal({ adaptador, herramientas: herramientasPara }), proveedor, precios, esfuerzo };
 }
 
 /** `--en-seco`: una pregunta contra un proveedor de mentira, para comprobar la carga y la petición. */

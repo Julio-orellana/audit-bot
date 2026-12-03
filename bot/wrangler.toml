@@ -9,7 +9,8 @@
 # Secretos (wrangler secret put [--env produccion], nunca aquí ni en .dev.vars del repositorio):
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_CHAT_IDS, TELEGRAM_CHAT_ID_ADMIN,
 #   OPENAI_API_KEY o ANTHROPIC_API_KEY (según MODELO_PROVEEDOR), INTERNO_SECRETO (004).
-#   Solo en produccion: GITHUB_DISPATCH_TOKEN (002, el Cron Trigger del reporte diario).
+#   Solo en produccion: GITHUB_DISPATCH_TOKEN (002, el Cron Trigger del reporte diario; 005, el PDF a pedido)
+#   y PDF_FIRMA_SECRETO (005, el mismo valor que en GitHub).
 name = "aylupita-reportes-bot"
 main = "src/index.ts"
 compatibility_date = "2026-11-20"

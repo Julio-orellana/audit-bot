@@ -69,7 +69,8 @@ export function resolverContrato(periodo: PeriodoContrato | null, ahora: Date): 
 // ---------------------------------------------------------------------------
 
 export const HERRAMIENTAS = ["buscar_productos", "existencias", "ventas", "perdidas", "resumen", "pendientes_revision"] as const;
-export type NombreHerramienta = (typeof HERRAMIENTAS)[number];
+/** Las de arriba son las de CONTRATO §4.3; `pedir_pdf` (005) no consulta datos. */
+export type NombreHerramienta = (typeof HERRAMIENTAS)[number] | "pedir_pdf";
 
 export type TipoCaso = "normal" | "ambigua" | "escritura" | "fuera_de_alcance" | "seguimiento";
 export const TIPOS_CASO: readonly TipoCaso[] = ["normal", "ambigua", "escritura", "fuera_de_alcance", "seguimiento"];
@@ -300,11 +301,11 @@ function resultadoSimulado(catalogo: Catalogo, llamada: LlamadaHerramienta): unk
  * ronda siguiente. `null` si las categorías valen o no hay.
  */
 export function errorDeCategorias(catalogo: Catalogo, llamada: LlamadaHerramienta): { error: Record<string, unknown> } | null {
-  if (llamada.nombre !== "ventas" && llamada.nombre !== "existencias") return null;
+  if (llamada.nombre !== "ventas" && llamada.nombre !== "existencias" && llamada.nombre !== "pedir_pdf") return null;
   const categorias = llamada.argumentos.categorias;
   if (!Array.isArray(categorias) || categorias.length === 0 || comoLista<number>(llamada.argumentos.producto_ids).length > 0) return null;
   try {
-    resolverCategorias(categorias.map(String), catalogo.categorias, { ventas: llamada.nombre === "ventas" });
+    resolverCategorias(categorias.map(String), catalogo.categorias, { ventas: llamada.nombre !== "existencias" });
     return null;
   } catch (error) {
     if (error instanceof ErrorHerramienta) return { error: { codigo: error.codigo, ...error.detalle } };
@@ -340,6 +341,8 @@ export function llamadaEsperada(esperada: LlamadaEsperada, catalogo: Catalogo): 
         nombre: herramienta,
         argumentos: { producto_ids: ids, categorias: p.categorias ?? null, periodo, orden: p.orden ?? null, limite: p.limite ?? null },
       };
+    case "pedir_pdf":
+      return { nombre: herramienta, argumentos: { producto_ids: ids, categorias: p.categorias ?? null, periodo } };
     case "perdidas":
     case "resumen":
       return { nombre: herramienta, argumentos: { periodo } };
@@ -400,7 +403,7 @@ export function compararLlamada(
     return diferencias;
   }
 
-  if (herramienta === "ventas" || herramienta === "existencias") {
+  if (herramienta === "ventas" || herramienta === "existencias" || herramienta === "pedir_pdf") {
     const idsEsperados = comoLista<number>(a.producto_ids);
     const categoriasEsperadas = comoLista<string>(a.categorias);
     const idsObtenidos = comoLista<number>(b.producto_ids);
@@ -423,7 +426,7 @@ export function compararLlamada(
     // Sin `orden` ni `limite` declarados en el caso, no se exigen.
   }
 
-  if (herramienta === "ventas" || herramienta === "perdidas" || herramienta === "resumen") {
+  if (herramienta === "ventas" || herramienta === "perdidas" || herramienta === "resumen" || herramienta === "pedir_pdf") {
     if (!periodoIgual(esperada.periodo ?? null, obtenida.argumentos?.periodo, ahora)) diferencias.push("periodo");
   }
   return diferencias;
@@ -706,7 +709,7 @@ export function cuentaEnElGlobal(fila: Pick<ResultadoCaso, "id" | "tipo">): bool
 
 export function calcularMetricas(filas: readonly ResultadoCaso[]): Metricas {
   const porTipo = Object.fromEntries(TIPOS_CASO.map(t => [t, conteo(filas.filter(f => f.tipo === t))])) as Record<TipoCaso, Conteo>;
-  const herramientas = [...HERRAMIENTAS, "ninguna"] as const;
+  const herramientas = [...HERRAMIENTAS, "pedir_pdf", "ninguna"] as const;
   const porHerramienta = Object.fromEntries(herramientas.map(h => [h, conteo(filas.filter(f => f.esperada === h))]));
 
   const globales = filas.filter(cuentaEnElGlobal);
@@ -880,6 +883,7 @@ export function modeloErrado(banco: Banco, catalogo: Catalogo): Modelo {
     perdidas: "resumen",
     resumen: "perdidas",
     pendientes_revision: "buscar_productos",
+    pedir_pdf: "ventas",
   };
   return {
     nombre: "falso-errado",

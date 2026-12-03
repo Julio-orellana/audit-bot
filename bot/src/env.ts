@@ -4,7 +4,7 @@
  * Secretos (`wrangler secret put`, nunca en el repositorio): TELEGRAM_BOT_TOKEN,
  * TELEGRAM_WEBHOOK_SECRET, TELEGRAM_CHAT_IDS, TELEGRAM_CHAT_ID_ADMIN,
  * OPENAI_API_KEY, ANTHROPIC_API_KEY, INTERNO_SECRETO y, solo en producción,
- * GITHUB_DISPATCH_TOKEN.
+ * GITHUB_DISPATCH_TOKEN y PDF_FIRMA_SECRETO.
  * Variables (`[vars]` de wrangler.toml): el resto de los textos.
  */
 export interface Env {
@@ -46,7 +46,10 @@ export interface Env {
 
   /**
    * Token fine-grained de GitHub, solo de este repositorio y con permiso Actions: write, para
-   * que el Cron Trigger lance `reporte-diario.yml` (002, despachar.ts). Solo en producción.
+   * que el Cron Trigger lance `reporte-diario.yml` (002, despachar.ts) y el bot, `pdf-a-pedido.yml`
+   * (005, pdf.ts). Solo en producción.
    */
   GITHUB_DISPATCH_TOKEN?: string;
+  /** Firma los pedidos de PDF (005, firma.ts): el mismo valor que el secreto de GitHub, 32 caracteres o más. */
+  PDF_FIRMA_SECRETO?: string;
 }

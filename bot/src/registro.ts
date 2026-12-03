@@ -7,7 +7,7 @@
  * `error_herramienta` son listas cerradas y los mensajes de las excepciones no se registran (un fallo de `fetch`
  * puede traer la URL de Telegram, que lleva el token del bot).
  */
-import { CODIGOS_ERROR, HERRAMIENTAS } from "./herramientas";
+import { CODIGOS_ERROR, HERRAMIENTAS_CON_PDF } from "./herramientas";
 import { CODIGOS_MODELO, type CodigoConversacion } from "./modelo";
 
 export type Evento =
@@ -98,21 +98,23 @@ const HASH = /^[0-9a-f]{16}$/;
 const FUNCION = /^[a-z_]{1,40}$/;
 
 /**
- * Los motivos internos que pueden ir en `funcion`, además de las 6 herramientas: qué
+ * Los motivos internos que pueden ir en `funcion`, además de las herramientas: qué
  * respuesta fija se envió o qué eligió el dueño en una aclaración.
  */
 export const FUNCIONES_INTERNAS = [
   "solo_texto", "start", "ayuda", "muy_largo", "tope", "modelo", "solo_consulta", "sin_herramienta", "las_dos", "todas",
   // Intenciones cerradas del modelo cuando no consultó nada, y la aclaración que escribe el servidor (A2-16).
   "saludo", "cortesia", "no_registrado", "sin_dato", "solo_datos", "aclarar", "no_disponible",
+  // El pedido de PDF que no salió: por qué.
+  "pdf_de_que", "pdf_repetir", "pdf_rechazado", "pdf_tope_chat", "pdf_tope_todos", "pdf_en_curso", "pdf_fallido",
 ] as const;
 
 /**
  * Lo único que puede salir en `funcion` (A2-06). El nombre de una herramienta lo escribe
- * el proveedor del modelo: uno que no sea de las 6 es texto ajeno, aunque parezca un
+ * el proveedor del modelo: uno que no sea de las nuestras es texto ajeno, aunque parezca un
  * nombre, y en su lugar sale `FUNCION_DESCONOCIDA`.
  */
-const FUNCIONES = new Set<string>([...HERRAMIENTAS.map((h) => h.name), ...FUNCIONES_INTERNAS]);
+const FUNCIONES = new Set<string>([...HERRAMIENTAS_CON_PDF.map((h) => h.name), ...FUNCIONES_INTERNAS]);
 export const FUNCION_DESCONOCIDA = "desconocida";
 
 function numero(valor: unknown): number | undefined {

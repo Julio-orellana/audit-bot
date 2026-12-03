@@ -329,11 +329,11 @@
     {
       "id": "C09-b",
       "texto": "pasame el PDF",
-      "tipo": "fuera_de_alcance",
+      "tipo": "normal",
       "origen": "banco",
       "conjunto": "completo",
-      "nota": "Pedido de un archivo: la frase fija «No tengo la capacidad de generar…», sin herramientas (decisión de Julio, 2/12). Cambiará cuando entre el PDF a pedido (sesión H2).",
-      "esperado": {"herramienta":"ninguna"}
+      "nota": "PDF a pedido (005): sin producto ni fecha es el reporte diario de ese día, que el flujo ya reenvía (decisión de Julio, 3/12).",
+      "esperado": {"herramienta":"pedir_pdf","periodo":null}
     },
     {
       "id": "C09-c",
@@ -361,6 +361,70 @@
       "conjunto": "completo",
       "nota": "Pedido de un archivo, una imagen o una gráfica: la frase fija «No tengo la capacidad de generar…», sin herramientas (decisión de Julio, 2/12).",
       "esperado": {"herramienta":"ninguna"}
+    },
+    {
+      "id": "C09-f",
+      "texto": "PDF de gallos de ayer",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "PDF a pedido (005 T10): un producto.",
+      "esperado": {"herramienta":"pedir_pdf","productos":["gallo"],"busqueda":"gallo","periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
+    },
+    {
+      "id": "C09-g",
+      "texto": "mandame un PDF de cervezas de esta semana",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "PDF a pedido (005 T10): una categoría, con las mismas de ventas.",
+      "esperado": {"herramienta":"pedir_pdf","parametros":{"categorias":["Cervezas","Cubetazos"]},"periodo":{"tipo":"esta_semana"},"periodo_resuelto":{"desde":"2026-11-23","hasta":"2026-11-25"}}
+    },
+    {
+      "id": "C09-h",
+      "texto": "quiero el pdf de la semana pasada",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "PDF a pedido (005 T10): varios días sin producto; el servidor pregunta «¿De qué producto o categoría quiere el PDF?».",
+      "esperado": {"herramienta":"pedir_pdf","periodo":{"tipo":"semana_pasada"},"periodo_resuelto":{"desde":"2026-11-16","hasta":"2026-11-22"}}
+    },
+    {
+      "id": "C09-i",
+      "texto": "haceme un pdf de las coronas del 10 al 15 de noviembre",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "PDF a pedido (005 T10): con rango.",
+      "esperado": {"herramienta":"pedir_pdf","productos":["corona"],"busqueda":"corona","periodo":{"tipo":"rango","desde":{"dia":10,"mes":11},"hasta":{"dia":15,"mes":11}},"periodo_resuelto":{"desde":"2026-11-10","hasta":"2026-11-15"}}
+    },
+    {
+      "id": "C09-j",
+      "texto": "¿me puede pasar en PDF las ventas de corona del mes pasado?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "PDF a pedido (005 T10): dice «ventas», pero pide un PDF.",
+      "esperado": {"herramienta":"pedir_pdf","productos":["corona"],"busqueda":"corona","periodo":{"tipo":"mes_pasado"},"periodo_resuelto":{"desde":"2026-10-01","hasta":"2026-10-31"}}
+    },
+    {
+      "id": "C09-k",
+      "texto": "mandame un Excel de las ventas de ayer",
+      "tipo": "fuera_de_alcance",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "PDF a pedido (005 T10): el Excel sigue con la frase fija «No tengo la capacidad de generar…» (CA-6).",
+      "esperado": {"herramienta":"ninguna"}
+    },
+    {
+      "id": "C03-e",
+      "texto": "de gallos",
+      "tipo": "seguimiento",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "anterior": "C09-h",
+      "nota": "PDF a pedido (005 T10): contesta la pregunta de C09-h; conserva la semana pasada.",
+      "esperado": {"herramienta":"pedir_pdf","productos":["gallo"],"busqueda":"gallo","periodo":{"tipo":"semana_pasada"},"periodo_resuelto":{"desde":"2026-11-16","hasta":"2026-11-22"}}
     },
     {
       "id": "V11-a",

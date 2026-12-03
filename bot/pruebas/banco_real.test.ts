@@ -10,7 +10,7 @@ import {
   construirCatalogo, ejecutarCaso, FallaDelModelo, llamadaEsperada, type Banco, type CatalogoJson, type Mensaje,
 } from "../banco/ejecutar";
 import { costoDelBanco, formaDeLaEntrada, modeloReal } from "../banco/modelo_real";
-import { HERRAMIENTAS } from "../src/herramientas";
+import { herramientasPara } from "../src/herramientas";
 import { PREVIA_FALTA, PREVIA_HECHA } from "../src/textos";
 import { crearAdaptador } from "../src/modelo";
 import wrangler from "../wrangler.toml?raw";
@@ -34,7 +34,7 @@ describe.each(PROVEEDORES)("modelo real del banco · %s", (proveedor) => {
   const crear = (guion: readonly Paso[], opciones = {}) => {
     const red = interceptarRed(guion);
     const modelo = modeloReal({
-      adaptador: crearAdaptador(envCon(proveedor)), herramientas: HERRAMIENTAS, esperaMs: 1, ...opciones,
+      adaptador: crearAdaptador(envCon(proveedor)), herramientas: herramientasPara, esperaMs: 1, ...opciones,
     });
     return { modelo, ...red };
   };

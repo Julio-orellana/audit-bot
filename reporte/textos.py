@@ -588,6 +588,7 @@ class Contenido:
     en_columnas: bool = False  # el gráfico: columnas (mensual) o barras horizontales
     # Solo el general: (cifra, si va en rojo) del período anterior, debajo de cada una de `calculo`.
     anterior: tuple[tuple[str, bool], ...] = ()
+    sin_comparacion: str = ""  # solo el general: la línea que va en lugar de `anterior`
 
     @property
     def dia(self) -> date:
@@ -657,9 +658,14 @@ def _anterior(p: Periodo) -> tuple[str, str]:
     return f"que en {_mes(p.hasta_ant)}", f"En {_mes(p.hasta_ant)}"
 
 
-def _comparacion(comparado: Mapping, p: Periodo, anterior_completo: bool = True) -> str:
+SIN_COMPARACION_HOY = "Sin comparación: el período incluye hoy, que todavía no termina."
+
+
+def _comparacion(comparado: Mapping, p: Periodo, anterior_completo: bool = True, incluye_hoy: bool = False) -> str:
     productos = comparado["productos_vendidos"]
     texto = f"{entero(productos)} {plural(productos, 'producto', 'productos')}"
+    if incluye_hoy:
+        return texto  # lo dice `SIN_COMPARACION_HOY`, debajo de la cuenta
     if not anterior_completo:
         return f"{texto} · no hay datos completos de los {p.dias} días anteriores"
     que, nombre = _anterior(p)
@@ -878,10 +884,10 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
 
     # Tarjetas y cuenta muestran las mismas cifras: van con el mismo formato.
     centavos = con_centavos(vendio, costo, perdida, ganancia, comparado["vendio_dif"])
-    # El general compara las cuatro cifras, si el período anterior tiene datos completos.
-    completo = leido.get("anterior_completo", True)
+    # El general compara las cuatro cifras, si ya terminó y el período anterior tiene datos completos.
+    completo, incluye_hoy = leido.get("anterior_completo", True), leido.get("incluye_hoy", False)
     anterior, gastos = (), GASTOS_NO_INCLUIDOS
-    if p.tipo == "general" and completo and comparado["dias_con_datos_ant"] > 0:
+    if p.tipo == "general" and completo and not incluye_hoy and comparado["dias_con_datos_ant"] > 0:
         centavos = centavos or con_centavos(*(comparado[f"{m}_ant"] for m in ("vendio", "costo", "perdida", "ganancia")))
         anterior = _cuenta_anterior(comparado, centavos)
         gastos = f"Antes: {rango_largo(p.desde_ant, p.hasta_ant)}. {gastos}"
@@ -909,7 +915,7 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
         muestra=SELLO_MUESTRA if muestra else None,
         sin_ventas=None if hubo_ventas else _sin_ventas(p),
         tarjetas=(
-            Tarjeta("VENDIÓ", dinero(vendio, centavos), _comparacion(comparado, p, completo), False, "Q"),
+            Tarjeta("VENDIÓ", dinero(vendio, centavos), _comparacion(comparado, p, completo, incluye_hoy), False, "Q"),
             Tarjeta("GANANCIA", dinero(ganancia, centavos), "ya restado lo perdido",
                     ganancia < 0, "+"),
             Tarjeta("PÉRDIDAS", dinero(perdida, centavos), "producto quebrado o faltante",
@@ -947,6 +953,7 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
         nombre_archivo=nombre_archivo_periodo(p),
         en_columnas=_en_columnas(p),
         anterior=anterior,
+        sin_comparacion=SIN_COMPARACION_HOY if incluye_hoy else "",
     )
 
 

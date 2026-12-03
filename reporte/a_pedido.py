@@ -191,8 +191,9 @@ def armar(datos: modulo_datos.Datos, pedido: Pedido, ahora: datetime, primer_dia
             leido = generar.leer(datos, p)
         else:
             p = periodo_general(pedido.desde, pedido.hasta)
-            # Si el período anterior empieza antes de que haya datos, comparar engañaría.
-            leido = {**generar.leer(datos, p), "anterior_completo": p.desde_ant >= primer_dia}
+            # Comparar engañaría si el período anterior empieza antes de que haya datos o si este no ha terminado.
+            leido = {**generar.leer(datos, p), "anterior_completo": p.desde_ant >= primer_dia,
+                     "incluye_hoy": p.hasta >= ahora.astimezone(GUATEMALA).date()}
         contenido, documento = generar.armar_pdf(leido, p)
     else:
         contenido = textos_pedido.armar(leer(datos, pedido), pedido.desde, pedido.hasta, ahora)

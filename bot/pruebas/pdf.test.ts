@@ -197,7 +197,7 @@ describe("textos (T9)", () => {
   });
 
   test("el estado dice qué y a qué hora se pidió", () => {
-    const fin = " Suele llegar en uno o dos minutos; si en 15 minutos no le llega, pídamelo de nuevo.";
+    const fin = " Suele llegar en uno o dos minutos; si en 5 minutos no le llega, pídamelo de nuevo.";
     expect(estadoPdf("3:05 p. m.", ["Gallo"], "ayer")).toBe(`Su PDF de Gallo de ayer lo pedí a las 3:05 p. m.${fin}`);
     expect(estadoPdf("1:05 p. m.", [], "la semana pasada", true)).toBe(`Su PDF del reporte general de la semana pasada lo pedí a la 1:05 p. m.${fin}`);
     expect(estadoPdf("3:05 p. m.", [], "ayer")).toBe(`Su PDF de todo el negocio de ayer lo pedí a las 3:05 p. m.${fin}`);
@@ -258,7 +258,7 @@ async function pedir(opciones: { chatId?: number; pedido?: Resultado; entorno?: 
   });
 }
 const CONFIRMACION = "Listo, le preparo el PDF de Gallo y Corona de ayer. Le llega en uno o dos minutos.";
-/** Como si el PDF ya hubiera llegado o hubieran pasado los 10 minutos. */
+/** Como si el PDF ya hubiera llegado o hubieran pasado los 5 minutos. */
 const liberar = async (chatId = DUENO) => env.ESTADO.delete(claveEnCurso(await hashChat(chatId, SECRETO)));
 
 // ------------------------------------------------------------------ el disparo
@@ -290,13 +290,13 @@ describe("el disparo (T8)", () => {
     expect((await pedir()).texto).toBe(CONFIRMACION);
   });
 
-  test("la marca de «en preparación» vence a los 10 minutos y dice qué es y cuándo se pidió", async () => {
+  test("la marca de «en preparación» vence a los 5 minutos y dice qué es y cuándo se pidió", async () => {
     simular();
     const put = vi.spyOn(entorno.ESTADO, "put");
     await pedir();
     expect(put).toHaveBeenCalledWith(expect.stringMatching(/^pdf_en_curso:/), JSON.stringify({
       en: AHORA.getTime(), nombres: ["Gallo", "Corona"], desde: "2026-11-18", hasta: "2026-11-18",
-    }), { expirationTtl: 600 });
+    }), { expirationTtl: 300 });
   });
 
   test("CA-5: el cuarto del día recibe el tope y no dispara; al otro día puede", async () => {
@@ -448,7 +448,7 @@ describe("de punta a punta, sin base", () => {
       const r = await preguntar(texto, []);
       expect(r.respuesta, texto).toEqual([
         "Su PDF del reporte general de la semana pasada lo pedí a las 12:00 p. m. " +
-        "Suele llegar en uno o dos minutos; si en 15 minutos no le llega, pídamelo de nuevo.",
+        "Suele llegar en uno o dos minutos; si en 5 minutos no le llega, pídamelo de nuevo.",
       ]);
       expect([...r.peticiones, ...r.disparos]).toEqual([]);
       expect(r.registro).toMatchObject({ funcion: "pdf_estado" });

@@ -567,9 +567,9 @@ def _tarjetas(l: _Lienzo, k: Contenido, y: float) -> float:
 def _cuenta(l: _Lienzo, k: Contenido, y: float) -> float:
     """Franja ASÍ SE CALCULÓ LA GANANCIA: vendió − costó − perdido = ganancia, en una línea.
 
-    El reporte general lleva debajo de cada cifra la del período anterior.
+    El reporte general lleva debajo de cada cifra la del período anterior, o una línea que dice por qué no.
     """
-    alto = 92 if k.anterior else 76
+    alto = 92 if k.anterior or k.sin_comparacion else 76
     l.rect(M, y - alto, ANCHO, alto, GRIS)
     l.texto(M + 14, y - 20, "ASÍ SE CALCULÓ LA GANANCIA", 10.5, SEMI, NAVY)
     operadores = [MENOS, MENOS, "="]
@@ -590,6 +590,8 @@ def _cuenta(l: _Lienzo, k: Contenido, y: float) -> float:
         texto = f"Antes {valor}"
         l.texto(centro, y - 79, texto, _tamano_que_cabe(texto, NORMAL, 9.5, ancho_cifra), NORMAL,
                 ROJO if rojo else TENUE, "center")
+    if k.sin_comparacion:
+        l.texto(M + ANCHO / 2, y - 79, k.sin_comparacion, 9.5, NORMAL, TENUE, "center")
     y -= alto + 14
     return l.parrafo(M, y, k.gastos, ANCHO, 9, NORMAL, TENUE) - 4
 

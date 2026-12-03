@@ -308,6 +308,7 @@ def test_varios_dias_llevan_una_barra_por_dia(corrida):
 # ------------------------------------------------------------------ el reporte general (R8)
 
 VARIOS_DIAS = {"productos": "", "desde": "2026-11-16", "hasta": "2026-11-19"}
+VIERNES = JUEVES + timedelta(days=1)  # esos días ya terminaron
 
 
 def _con_anterior(corrida) -> None:
@@ -319,7 +320,7 @@ def _con_anterior(corrida) -> None:
 
 def test_r8_varios_dias_sin_producto_es_el_reporte_general(corrida):
     _con_anterior(corrida)
-    afirmar(corrida(**VARIOS_DIAS) == 0, "termina bien")
+    afirmar(corrida(**VARIOS_DIAS, ahora=VIERNES) == 0, "termina bien")
     afirmar_igual(corrida.enviados, [("sendDocument", DUENOS[0], "")], "un documento, solo a ese chat")
     texto = corrida.texto()
     afirmar_contiene(texto, {
@@ -343,10 +344,20 @@ def test_r8_varios_dias_sin_producto_es_el_reporte_general(corrida):
 def test_r8_un_periodo_anterior_sin_datos_completos_no_se_compara(corrida):
     _con_anterior(corrida)
     corrida.datos.primer = date(2026, 11, 13)  # el período anterior empieza el 12
-    afirmar(corrida(**VARIOS_DIAS) == 0, "termina bien")
+    afirmar(corrida(**VARIOS_DIAS, ahora=VIERNES) == 0, "termina bien")
     texto = corrida.texto()
     afirmar_contiene(texto, {"lo dice": "no hay datos completos de los 4 días anteriores"})
     afirmar("Antes" not in texto and "(+15%)" not in texto, "sin cifras de un período a medias")
+
+
+@pytest.mark.parametrize("ahora", [JUEVES, CASI_MEDIANOCHE], ids=["hoy", "hoy, un minuto antes de la medianoche"])
+def test_r8_un_periodo_que_incluye_hoy_no_se_compara(corrida, ahora):
+    _con_anterior(corrida)
+    afirmar(corrida(**VARIOS_DIAS, ahora=ahora) == 0, "termina bien")
+    texto = corrida.texto()
+    linea = "Sin comparación: el período incluye hoy, que todavía no termina."
+    afirmar_igual(texto.count(linea), 1, "lo dice una vez")
+    afirmar(all(s not in texto for s in ("Antes", "(+15%)", "días anteriores", "▲", "▼")), "sin ninguna comparación")
 
 
 @pytest.mark.parametrize(("desde", "puntos", "en_columnas"), [

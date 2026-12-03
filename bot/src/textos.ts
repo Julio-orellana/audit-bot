@@ -95,7 +95,7 @@ export function confirmacionPdf(nombres: readonly string[], periodo: string, var
 export function estadoPdf(hora: string, nombres: readonly string[], periodo: string, variosDias = false): string {
   const { general, que } = quePdf(nombres, periodo, variosDias);
   return `Su PDF ${general ? "del" : "de"} ${que} lo pedí a ${/^1:/.test(hora) ? "la" : "las"} ${hora} ` +
-    "Suele llegar en uno o dos minutos; si en 15 minutos no le llega, pídamelo de nuevo.";
+    "Suele llegar en uno o dos minutos; si en 5 minutos no le llega, pídamelo de nuevo.";
 }
 
 /**

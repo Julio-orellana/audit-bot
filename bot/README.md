@@ -193,7 +193,7 @@ La primera revisión después de desplegar solo anota la hora: cuentan las carga
 - **Qué se puede pedir:** de 1 a 5 productos, o de 1 a 3 categorías, hasta 92 días. Sin producto ni categoría, un día es el reporte diario de ese día y varios días son el reporte general del período. El bot no pregunta de qué. «Todo», «todos los productos», «general», «completo» y «el reporte» cuentan como sin producto ni categoría (`src/pedido_pdf.ts`).
 - **Preguntas por un PDF ya pedido** («¿ya está mi pdf?», «no me ha llegado»): las contesta el servidor con un texto fijo, sin modelo y sin pedir otro. El estado sale de la marca «en preparación» de KV, que guarda qué PDF es y a qué hora se pidió.
 - **El modelo solo dice qué se pide.** `pedir_pdf` se le ofrece solo si el dueño pidió un PDF. El servidor valida, revisa los topes, firma y dispara una vez por mensaje, y todos los textos son fijos.
-- **Topes:** 3 por chat al día, 10 entre todos y 1 en preparación por chat, que se libera a los 10 minutos. Solo cuentan los pedidos que GitHub aceptó. Están en KV, que no es atómico: dos pedidos en el mismo instante podrían pasar los dos (como en A2-04).
+- **Topes:** 3 por chat al día, 10 entre todos y 1 en preparación por chat, que se libera a los 5 minutos. Solo cuentan los pedidos que GitHub aceptó. Están en KV, que no es atómico: dos pedidos en el mismo instante podrían pasar los dos (como en A2-04).
 - **Lo que ve GitHub** (el repositorio es público): ids, fechas, la hora del pedido, la referencia del chat y la firma. Nunca nombres ni el chat id.
 - **Si GitHub no acepta el pedido**, se reintenta una vez; si tampoco, Julio recibe un aviso fijo y el chat lo sabe.
 

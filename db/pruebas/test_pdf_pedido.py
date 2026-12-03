@@ -41,6 +41,7 @@ from test_reporte_pdf import ADMIN, CARLOS, D, DUENOS, GALLO, GT, LIMITE_BYTES, 
 JUEVES = datetime(2026, 11, 19, 10, 0, tzinfo=GT)  # «ayer» es el día de referencia, miércoles 18
 LUNES, DOMINGO = date(2026, 11, 16), date(2026, 11, 22)
 DOMINGO_EN_LA_NOCHE = datetime(2026, 11, 22, 22, 15, tzinfo=GT)  # «esta semana» va del lunes 16 a hoy
+DICIEMBRE = datetime(2026, 12, 1, 10, 0, tzinfo=GT)  # noviembre ya terminó
 SECRETO = "secreto-de-prueba-0123456789abcdef"
 
 
@@ -136,7 +137,7 @@ def test_ca13_las_cifras_del_general_son_las_de_las_consultas(dueno):
     armar_mes(dueno)
     _octubre(dueno)
     datos, pedido = Datos(dueno, {}), Pedido((), (), date(2026, 11, 1), date(2026, 11, 30))
-    nombre, documento, _ = a_pedido.armar(datos, pedido, JUEVES, date(2026, 10, 1))
+    nombre, documento, _ = a_pedido.armar(datos, pedido, DICIEMBRE, date(2026, 10, 1))
     afirmar_igual(nombre, "general-2026-11-01-a-2026-11-30.pdf", "el archivo")
     total = datos.una("resumen_comparado", desde=pedido.desde, hasta=pedido.hasta,
                       desde_ant=date(2026, 10, 2), hasta_ant=date(2026, 10, 31))

@@ -32,7 +32,7 @@ Con el mismo estilo del reporte diario (A4, Montserrat y los colores del reporte
 
 Las mismas secciones del reporte diario, con los datos del período. El título lleva el período en palabras («DEL LUNES 23 AL DOMINGO 29 DE NOVIEMBRE DE 2026»):
 
-1. **Resumen:** lo que vendió, lo que costó, las pérdidas y la ganancia, con la comparación contra los mismos días justo antes. Si ese período anterior empieza antes del primer día con datos, no se compara y el PDF lo dice.
+1. **Resumen:** lo que vendió, lo que costó, las pérdidas y la ganancia, con la comparación contra los mismos días justo antes. Si ese período anterior empieza antes del primer día con datos, no se compara y el PDF lo dice. Si el período incluye hoy, tampoco: en lugar de la comparación va la línea «Sin comparación: el período incluye hoy, que todavía no termina.» (decisión de Julio, 3/12/2026).
 2. **Ventas por día** hasta 31 días; si son más, por semana (de lunes a domingo, recortada al período).
 3. **Productos más y menos vendidos** y **ventas por categoría**.
 4. **Inventario actual**, **pérdidas** y **para revisar** del período.
@@ -62,7 +62,7 @@ Las mismas secciones del reporte diario, con los datos del período. El título 
 - **R7. Fechas sin datos** (decisión de Julio, 3/12/2026): un período con un día futuro (en la hora de Guatemala) o que empieza antes del primer día con datos no genera PDF, porque saldría en cero y no se distinguiría de un día sin ventas. El chat recibe el texto fijo «No hay datos para esas fechas. El primer día con datos es el <fecha>.» y Julio no recibe nada: no es una falla. Vale también para el reporte diario reenviado. El primer día con datos es el más antiguo con ventas o pérdidas.
 - **R8. Sin producto ni categoría** (decisión de Julio, 3/12/2026): el bot no pregunta de qué. Un día es el reporte diario; varios días, el reporte general. «Todo», «todos los productos», «general», «completo», «de todo» y «el reporte» cuentan como sin producto ni categoría.
   - **Pregunta pendiente de una versión anterior:** la respuesta del dueño se resuelve con ella y su período. Si no se entiende, el bot dice una sola vez «Dígame un producto, una categoría o "todo".» Nunca hace la misma pregunta dos veces seguidas.
-- **R9. Preguntas por un PDF ya pedido** («¿en cuánto tiempo tienes el pdf?», «¿ya está mi pdf?», «no me ha llegado»): no son un pedido nuevo. Las contesta el servidor con un texto fijo, según haya o no un PDF en preparación en ese chat.
+- **R9. Preguntas por un PDF ya pedido** («¿en cuánto tiempo tienes el pdf?», «¿ya está mi pdf?», «no me ha llegado»): no son un pedido nuevo. Las contesta el servidor con un texto fijo, según haya o no un PDF en preparación en ese chat. Un PDF cuenta como «en preparación» durante 5 minutos desde que se pidió (decisión de Julio, 3/12/2026). El texto le dice al dueño que, si en esos 5 minutos no le llega, lo pida de nuevo.
 
 ## Criterios de aceptación
 
@@ -76,7 +76,7 @@ Las mismas secciones del reporte diario, con los datos del período. El título 
 - **CA-8:** el mismo pedido, con las mismas entradas y la misma firma, ejecutado otra vez 16 minutos después termina sin leer la base y sin enviar el PDF: Julio recibe un aviso fijo y el chat, nada.
 - **CA-9:** un PDF de mañana, o de un día anterior al primer día con datos, no llega: el chat recibe el texto fijo de R7. Lo mismo con «mandame el PDF» de ese día.
 - **CA-10:** una entrada con otra forma (un nombre en lugar de un id) termina el flujo en su primer paso, y ese texto no aparece en el registro.
-- **CA-11:** el reporte general de una semana tiene las cifras de las consultas compartidas para esos días, y las ventas por día suman el total, al centavo. Uno de más de 31 días lleva las ventas por semana.
+- **CA-11:** el reporte general de una semana tiene las cifras de las consultas compartidas para esos días, y las ventas por día suman el total, al centavo. Uno de más de 31 días lleva las ventas por semana. Uno que incluye hoy no lleva comparación y lo dice.
 - **CA-12:** «Dame un pdf con el reporte de la semana pasada» dispara el reporte general, sin preguntar de qué producto.
 - **CA-13:** con una pregunta pendiente, «Todos los productos» dispara el reporte general de su período; una respuesta que no se entiende recibe la insistencia de R8 una sola vez.
 - **CA-14:** con un PDF en preparación, «En cuanto tiempo tienes el pdf» recibe su estado; sin ninguno, el texto que lo dice. En los dos casos no se llama al modelo ni se dispara el flujo.

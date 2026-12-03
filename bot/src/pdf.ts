@@ -4,7 +4,7 @@
  *
  * Claves de KV (namespace ESTADO), con el hash del chat, nunca su id:
  *   pdf:<AAAA-MM-DD>:<hash chat>:<update_id>   un PDF pedido   TTL 2 días
- *   pdf_en_curso:<hash chat>                   hay uno en preparación   TTL 10 minutos
+ *   pdf_en_curso:<hash chat>                   hay uno en preparación   TTL 5 minutos
  *                                              (guarda qué PDF es y a qué hora se pidió, para `estadoDelPdf`)
  *
  * Las dos se escriben ANTES de llamar a GitHub y se borran si el disparo falla: solo cuentan
@@ -24,8 +24,8 @@ import { momentoGuatemala } from "./topes";
 
 export const MAX_POR_CHAT = 3;
 export const MAX_ENTRE_TODOS = 10;
-/** El flujo tarda uno o dos minutos; si algo falla allá, el chat no queda bloqueado más que esto. */
-export const TTL_EN_CURSO_S = 10 * 60;
+/** El flujo tarda uno o dos minutos; si algo falla allá, el chat no queda bloqueado más que esto. `estadoPdf` lo dice. */
+export const TTL_EN_CURSO_S = 5 * 60;
 const TTL_PEDIDO_S = 2 * 86_400;
 
 export const ESPERA_REINTENTO_PDF_MS = 1_000;

@@ -83,7 +83,7 @@ Si las entradas no pasaron el primer paso del flujo, ninguno de los tres corre.
 
 ### 2.1 Cómo decide el bot (spec R8 y R9)
 
-1. **¿Pregunta por un PDF ya pedido?** (`preguntaPorSuPdf`, en `bot/src/pedido_pdf.ts`.) Lo contesta el servidor con la marca `pdf_en_curso:<hash chat>`, que guarda qué PDF es y a qué hora se pidió. Algunas frases («¿a qué hora llega el PDF?») solo cuentan si hay uno en preparación; si no, son por el reporte de cada mañana.
+1. **¿Pregunta por un PDF ya pedido?** (`preguntaPorSuPdf`, en `bot/src/pedido_pdf.ts`.) Lo contesta el servidor con la marca `pdf_en_curso:<hash chat>`, que guarda qué PDF es y a qué hora se pidió, y vence a los 5 minutos. Algunas frases («¿a qué hora llega el PDF?») solo cuentan si hay uno en preparación; si no, son por el reporte de cada mañana.
 2. **¿Hay un PDF pendiente y contestó «todo»?** El servidor lo pide con su período, sin el modelo. Cualquier otra respuesta va al modelo con el pendiente. Desde esta versión no quedan pendientes nuevos: el caso se acaba 15 minutos después de desplegar.
 3. **Lo demás** va al modelo, que llama a `pedir_pdf`. Si el mensaje dice «todo», «general» o parecido y no nombra nada más, el servidor descarta los productos y categorías que el modelo haya puesto.
 
@@ -102,7 +102,7 @@ Si las entradas no pasaron el primer paso del flujo, ninguno de los tres corre.
 - **Relojes:** el flujo compara `emitido` con el reloj del equipo de GitHub. Si el bot fuera más de 2 minutos adelantado, o GitHub tardara más de 15 minutos en arrancar el flujo, el pedido termina en «pedido vencido», en verde: Julio recibe un aviso fijo, el chat no recibe nada y el usuario lo vuelve a pedir.
 - **Una entrada con otra forma:** el flujo termina en rojo en su primer paso y no le avisa a nadie por Telegram. Solo puede pasar con un disparo a mano o con un error del bot, que valida antes de disparar.
 - **`PDF_FIRMA_SECRETO` distinto en el Worker y en GitHub:** todos los pedidos terminan en «firma inválida», en verde y sin avisar a nadie (CA-4). Si no llega ningún PDF, es lo primero que hay que revisar.
-- **Retrasos de GitHub:** workflow_dispatch suele arrancar enseguida, a diferencia de schedule. Si a los 10 minutos no llegó, el usuario puede volver a pedirlo; el tope cuenta solo los envíos que sí salieron.
+- **Retrasos de GitHub:** workflow_dispatch suele arrancar enseguida, a diferencia de schedule. Si a los 5 minutos no llegó, el usuario puede volver a pedirlo (si el primero solo venía atrasado, le llegan los dos); el tope cuenta solo los envíos que sí salieron.
 
 ## 5. Orden
 

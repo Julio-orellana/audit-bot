@@ -149,9 +149,15 @@ def test_sin_artefactos_ni_secretos_de_mas(trabajo):
             afirmar(re.fullmatch(r"[\w.-]+(/[\w.-]+)+@v\d+\.\d+\.\d+", paso["uses"]) is not None, "versión exacta")
 
 
-def test_el_aviso_de_respaldo_solo_si_nadie_aviso(trabajo):
-    generar, avisar = trabajo["steps"][-2:]
+def test_el_aviso_de_respaldo_solo_si_falta_algun_aviso(trabajo):
+    generar, avisar = (paso for paso in trabajo["steps"] if paso.get("name") in CON_ENTRADAS)
     afirmar_igual((generar["id"], generar["run"]), ("pedido", "python -m reporte.a_pedido"), "el paso principal")
     afirmar_igual(avisar["if"], "${{ failure() && steps.entradas.outcome == 'success'"
-                                " && steps.pedido.outputs.avisado != 'si' }}", "condición del respaldo")
-    afirmar_igual(avisar["run"], "python -m reporte.aviso_pedido", "el respaldo")
+                                " && steps.pedido.outputs.avisos != 'completos' }}", "condición del respaldo")
+    afirmar_igual((avisar["id"], avisar["run"]), ("respaldo", "python -m reporte.aviso_pedido"), "el respaldo")
+    # A4a-04: el respaldo sabe qué aviso ya salió y reintenta solo el que falta.
+    afirmar_igual({clave: valor for clave, valor in avisar["env"].items() if clave.startswith("AVISO_")},
+                  {"AVISO_JULIO": "${{ steps.pedido.outputs.aviso_julio }}",
+                   "AVISO_CHAT": "${{ steps.pedido.outputs.aviso_chat }}"}, "lo que ya consta, por destinatario")
+    afirmar_igual(set(aviso_pedido.Avisos("enviado", "enviado").salidas()), {"aviso_julio", "aviso_chat", "avisos"},
+                  "las mismas salidas que escribe Python")

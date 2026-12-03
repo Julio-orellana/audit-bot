@@ -36,6 +36,8 @@ SECRETO = "secreto-de-prueba-que-no-debe-salir"
 BIEN = {"productos": "1", "categorias": "", "desde": D.isoformat(), "hasta": D.isoformat()}
 AVISOS = [("sendMessage", ADMIN, aviso_pedido.PARA_JULIO),
           ("sendMessage", DUENOS[0], "No pude generar el PDF. Ya le avisé a Julio.")]
+COMPLETOS = "aviso_julio=enviado\naviso_chat=enviado\navisos=completos\n"  # lo que se le anota al flujo
+NO, RARO = (403, {"ok": False}), (200, {"ok": False})
 HACE_UN_MINUTO = firma.escribir_emitido(JUEVES - timedelta(minutes=1))  # la hora del pedido: el flujo corre a JUEVES
 
 
@@ -345,6 +347,26 @@ def test_muchas_perdidas_dicen_cuantas_faltan(corrida):
 # ------------------------------------------------------------------ R5: fallas
 
 
+class UrlFalsa:
+    """Hace las veces de `urlopen` en el aviso de respaldo: anota cada llamada y responde `cuerpo`."""
+
+    def __init__(self, cuerpo=b'{"ok":true,"result":{"message_id":1}}'):
+        self.llamadas, self.cuerpo = [], cuerpo
+
+    def __call__(self, url, data, timeout):
+        campos = parse_qs(data.decode())
+        self.llamadas.append(("sendMessage", campos["chat_id"][0], campos["text"][0]))
+        return io.BytesIO(self.cuerpo)
+
+
+def _pedido_firmado() -> dict:
+    """El entorno del paso de respaldo para un pedido de hace un minuto del primer dueño."""
+    valores = {**BIEN, "destino_ref": firma.referencia(SECRETO, DUENOS[0]), "emitido": HACE_UN_MINUTO}
+    return {**ENTORNO, "PDF_FIRMA_SECRETO": SECRETO, "ENTRADA_FIRMA": firma.firmar(SECRETO, valores),
+            **{f"ENTRADA_{k.upper()}": v for k, v in valores.items()}}
+
+
+
 @pytest.mark.parametrize("error", [
     modulo_datos.ErrorConexion("no se pudo conectar a " + URL), RuntimeError("Gallo vendió Q500"), KeyError("Gallo"),
 ], ids=["base caída", "error inesperado", "dato que falta"])
@@ -352,7 +374,9 @@ def test_r5_avisa_a_julio_y_al_chat(tmp_path, error):
     corrida = Corrida(tmp_path, error=error)
     afirmar(corrida() == 1, "termina con error")
     afirmar_igual(corrida.enviados, AVISOS, "dos textos fijos, sin datos ni la causa")
-    afirmar_igual(corrida.resultado.read_text(), "avisado=si\n", "el paso de respaldo no los repite")
+    afirmar_igual(corrida.resultado.read_text(), COMPLETOS, "el paso de respaldo no los repite")
+    afirmar_igual(corrida.salida.getvalue().splitlines()[-2:],
+                  ["[reporte] Aviso a Julio: enviado.", "[reporte] Aviso al chat: enviado."], "un renglón por destinatario")
 
 
 def test_r5_si_telegram_rechaza_el_documento(tmp_path):
@@ -362,35 +386,91 @@ def test_r5_si_telegram_rechaza_el_documento(tmp_path):
 
 
 def test_r5_no_dice_que_aviso_a_julio_si_no_pudo(tmp_path):
-    corrida = Corrida(tmp_path, error=RuntimeError(), telegram=Simulado((403, {"ok": False})))
+    corrida = Corrida(tmp_path, error=RuntimeError(), telegram=Simulado(NO, NO))
     corrida()
-    afirmar_igual(corrida.enviados[1], ("sendMessage", DUENOS[0], "No pude generar el PDF."), "no promete de más")
+    afirmar_igual(corrida.enviados[2], ("sendMessage", DUENOS[0], "No pude generar el PDF."), "no promete de más")
+    afirmar_igual(corrida.resultado.read_text(), "aviso_julio=pendiente\naviso_chat=enviado\navisos=pendientes\n",
+                  "y el aviso a Julio queda pendiente")
 
 
 def test_r5_sin_el_secreto_solo_se_entera_julio(corrida):
     afirmar(corrida(entorno={"PDF_FIRMA_SECRETO": ""}) == 1, "termina con error")
     afirmar_igual(corrida.enviados, AVISOS[:1], "no se sabe qué chat fue")
+    afirmar_igual(corrida.resultado.read_text(), "aviso_julio=enviado\naviso_chat=sin-chat\navisos=completos\n",
+                  "no queda nada pendiente")
+    afirmar_igual(corrida.salida.getvalue().splitlines()[-1], "[reporte] Aviso al chat: no se sabe qué chat fue.",
+                  "el registro lo dice")
 
 
-class UrlFalsa:
-    def __init__(self):
-        self.llamadas = []
+# ------------------------------------------------------------------ A4a-04: el resultado por destinatario
 
-    def __call__(self, url, data, timeout):
-        campos = parse_qs(data.decode())
-        self.llamadas.append(("sendMessage", campos["chat_id"][0], campos["text"][0]))
-        return io.BytesIO(b"{}")
+
+def test_a4a_04_un_aviso_que_no_sale_queda_pendiente_y_no_se_da_por_hecho(tmp_path):
+    """Julio recibe el suyo y el del chat falla las dos veces: antes se anotaba todo como avisado."""
+    corrida = Corrida(tmp_path, error=RuntimeError(), telegram=Simulado((200, {"ok": True}), NO, NO))
+    afirmar(corrida() == 1, "termina con error")
+    afirmar_igual(corrida.enviados, [AVISOS[0], AVISOS[1], AVISOS[1]], "a Julio una vez; al chat, el aviso y un reintento")
+    afirmar_igual(corrida.resultado.read_text(), "aviso_julio=enviado\naviso_chat=pendiente\navisos=pendientes\n",
+                  "el del chat queda pendiente para el paso de respaldo")
+    afirmar_igual(corrida.salida.getvalue().splitlines()[-2:],
+                  ["[reporte] Aviso a Julio: enviado.", "[reporte] Aviso al chat: no se pudo confirmar."], "el registro")
+
+
+@pytest.mark.parametrize("respuestas", [(NO,), ((200, {"ok": True}), NO), (RARO,) * 4 + ((200, {"ok": True}),)],
+                         ids=["Julio, al segundo intento", "el chat, al segundo intento", "200 sin ok: true"])
+def test_a4a_04_lo_pendiente_se_reintenta_una_vez(tmp_path, respuestas):
+    corrida = Corrida(tmp_path, error=RuntimeError(), telegram=Simulado(*respuestas))
+    afirmar(corrida() == 1, "termina con error")
+    afirmar_igual(corrida.resultado.read_text(), COMPLETOS, "con el reintento salieron los dos")
+    afirmar_igual(corrida.enviados[-1], AVISOS[1], "y al chat se le dice que Julio ya sabe")
+
+
+@pytest.mark.parametrize(("antes", "esperados"), [
+    ({"AVISO_JULIO": "enviado", "AVISO_CHAT": "pendiente"}, AVISOS[1:]),
+    ({"AVISO_JULIO": "pendiente", "AVISO_CHAT": "enviado"}, AVISOS[:1]),
+    ({"AVISO_JULIO": "", "AVISO_CHAT": ""}, AVISOS), ({}, AVISOS),
+    ({"AVISO_JULIO": "enviado", "AVISO_CHAT": "enviado"}, []),
+], ids=["falta el chat", "falta Julio", "el paso anterior no anotó nada", "sin anotaciones", "no falta ninguno"])
+def test_a4a_04_el_respaldo_reintenta_solo_lo_pendiente(tmp_path, antes, esperados):
+    url, salida, anotado = UrlFalsa(), io.StringIO(), tmp_path / "salida-del-respaldo"
+    entorno = {**_pedido_firmado(), **antes, "GITHUB_OUTPUT": str(anotado)}
+    afirmar(aviso_pedido.main(entorno=entorno, ahora=JUEVES, abrir_url=url, salida=salida) == 0, "termina bien")
+    afirmar_igual(url.llamadas, esperados, "solo los que faltaban, con los mismos textos")
+    afirmar_igual(anotado.read_text(), COMPLETOS, "y lo deja anotado")
+
+
+# ------------------------------------------------------------------ A4a-06: qué cuenta como enviado
+
+
+@pytest.mark.parametrize("cuerpo", [
+    b'{"ok":false}', b'{"ok":false,"error_code":403,"description":"Forbidden"}', b"", b"{}", b"ok", b"[]", b"true",
+    b'"ok"', b'{"ok":"true"}', b'{"ok":1}', b'{"ok":null}', b'{"ok":true', b"\xff\xfe", b"<html>ok: true</html>",
+    b'{"ok":true,"relleno":"' + b"x" * aviso_pedido.MAX_RESPUESTA + b'"}',
+], ids=["ok: false", "un error de Telegram", "vacía", "sin ok", "texto suelto", "una lista", "true suelto", "un texto",
+        "ok como texto", "ok: 1", "ok nulo", "JSON cortado", "bytes que no son UTF-8", "HTML", "demasiado larga"])
+def test_a4a_06_sin_un_json_con_ok_true_el_aviso_no_consta(tmp_path, cuerpo):
+    url, salida, anotado = UrlFalsa(cuerpo), io.StringIO(), tmp_path / "salida-del-respaldo"
+    entorno = {**_pedido_firmado(), "GITHUB_OUTPUT": str(anotado)}
+    afirmar(aviso_pedido.main(entorno=entorno, ahora=JUEVES, abrir_url=url, salida=salida) == 1, "termina con error")
+    afirmar_igual(salida.getvalue(), "[reporte] Aviso a Julio: no se pudo confirmar.\n"
+                                     "[reporte] Aviso al chat: no se pudo confirmar.\n", "no dice que salieron")
+    afirmar_igual(anotado.read_text(), "aviso_julio=pendiente\naviso_chat=pendiente\navisos=pendientes\n", "pendientes")
+    afirmar_igual(url.llamadas, [AVISOS[0]] * 2 + [("sendMessage", DUENOS[0], "No pude generar el PDF.")] * 2,
+                  "dos intentos a cada uno, y al chat no se le dice que Julio ya sabe")
+
+
+def test_a4a_06_una_respuesta_con_ok_true_si_consta():
+    afirmar(aviso_pedido.confirmado(io.BytesIO(b'{"ok":true,"result":{"message_id":7}}')), "la respuesta normal")
 
 
 def test_r5_el_aviso_de_respaldo(tmp_path):
     """Si falla la instalación o se acaba el tiempo, avisa el paso que solo usa la biblioteca estándar."""
-    valores = {**BIEN, "destino_ref": firma.referencia(SECRETO, DUENOS[0]), "emitido": HACE_UN_MINUTO}
-    entorno = {**ENTORNO, "PDF_FIRMA_SECRETO": SECRETO, "ENTRADA_FIRMA": firma.firmar(SECRETO, valores),
-               **{f"ENTRADA_{k.upper()}": v for k, v in valores.items()}}
+    entorno = _pedido_firmado()
     url, salida = UrlFalsa(), io.StringIO()
     afirmar(aviso_pedido.main(entorno=entorno, ahora=JUEVES, abrir_url=url, salida=salida) == 0, "termina bien")
     afirmar_igual(url.llamadas, AVISOS, "los mismos textos")
-    afirmar_igual(salida.getvalue(), "[reporte] Avisos enviados.\n", "el registro, sin datos")
+    afirmar_igual(salida.getvalue(), "[reporte] Aviso a Julio: enviado.\n[reporte] Aviso al chat: enviado.\n",
+                  "el registro, sin datos")
     ajeno = UrlFalsa()
     aviso_pedido.main(entorno={**entorno, "ENTRADA_PRODUCTOS": "2"}, ahora=JUEVES, abrir_url=ajeno, salida=salida)
     afirmar(not ajeno.llamadas, "con una firma inválida no le escribe a nadie")

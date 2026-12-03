@@ -136,13 +136,17 @@ jobs:
           TELEGRAM_CHAT_ID_ADMIN: ${{ secrets.TELEGRAM_CHAT_ID_ADMIN }}
         run: python -m reporte.a_pedido
 
-      # Respaldo de R5: solo si falló algo antes (o el tiempo límite) y el paso
-      # anterior no llegó a avisar. Usa solo la biblioteca estándar de Python.
-      # Si las entradas no pasaron el primer paso, no se le avisa a nadie.
+      # Respaldo de R5: solo si falló algo antes (o el tiempo límite) y falta
+      # algún aviso. Reintenta solo los que el paso anterior no dejó anotados
+      # como enviados (auditoría A4a-04). Usa solo la biblioteca estándar de
+      # Python. Si las entradas no pasaron el primer paso, no se le avisa a nadie.
       - name: Avisar si falló
-        if: ${{ failure() && steps.entradas.outcome == 'success' && steps.pedido.outputs.avisado != 'si' }}
+        id: respaldo
+        if: ${{ failure() && steps.entradas.outcome == 'success' && steps.pedido.outputs.avisos != 'completos' }}
         timeout-minutes: 1
         env:
+          AVISO_JULIO: ${{ steps.pedido.outputs.aviso_julio }}
+          AVISO_CHAT: ${{ steps.pedido.outputs.aviso_chat }}
           ENTRADA_PRODUCTOS: ${{ inputs.productos }}
           ENTRADA_CATEGORIAS: ${{ inputs.categorias }}
           ENTRADA_DESDE: ${{ inputs.desde }}

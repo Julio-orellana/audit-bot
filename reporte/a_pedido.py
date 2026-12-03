@@ -189,14 +189,6 @@ def armar(datos: modulo_datos.Datos, pedido: Pedido, ahora: datetime) -> tuple[s
 # ------------------------------------------------------------------ punto de entrada
 
 
-def _marcar_avisado(entorno: Mapping[str, str]) -> None:
-    """Le dice al flujo que los avisos ya salieron, para que el paso de respaldo no los repita."""
-    ruta = entorno.get("GITHUB_OUTPUT")
-    if ruta:
-        with open(ruta, "a", encoding="utf-8") as archivo:
-            archivo.write("avisado=si\n")
-
-
 def main(
     *,
     entorno: Mapping[str, str] | None = None,
@@ -244,9 +236,12 @@ def main(
         registro(f"Falló: {error if propio else generar.causa_segura(error)}.")
     if token:
         telegram = telegram or Telegram(token, cliente=cliente_http, esperar=esperar)
-        salieron = aviso_pedido.avisar(telegram.enviar_mensaje, admin, chat)
-        registro("Avisos enviados." if salieron else "No salieron todos los avisos.")
-        _marcar_avisado(entorno)
+        enviar = telegram.enviar_mensaje
+        avisos = aviso_pedido.avisar(lambda destino, texto: enviar(destino, texto).ok, admin, chat)
+        for linea in avisos.lineas():
+            registro(linea)
+        # Lo que quede pendiente lo reintenta el paso de respaldo del flujo, y solo eso (A4a-04).
+        aviso_pedido.anotar(entorno, avisos.salidas())
     return FALLO
 
 

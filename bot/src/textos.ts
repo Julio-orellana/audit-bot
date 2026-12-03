@@ -52,13 +52,16 @@ export const TEXTOS = {
     "No me quedó claro qué necesita. Escríbame la pregunta completa, por ejemplo: " +
     "«¿cuántos Gallos se vendieron ayer?» o «¿cuántas cervezas quedan?».",
   // ---- PDF a pedido (005). La confirmación es `confirmacionPdf`.
-  pdfDeQue: "¿De qué producto o categoría quiere el PDF?",
+  /** No se entendió la respuesta a «¿de qué producto o categoría?». Sale una sola vez. */
+  pdfDeQue: 'Dígame un producto, una categoría o "todo".',
   /** Pidió un PDF y el modelo no llegó a pedirlo: no encontró el producto o no entendió. */
   pdfRepetir: "No me quedó claro de qué quiere el PDF. Escríbame el pedido completo, por ejemplo: «PDF de Gallo de ayer».",
   pdfMuyLargo: "Un PDF cubre como máximo 92 días. Pídalo de menos días.",
   pdfMuchasCosas: "Un PDF lleva como máximo 5 productos o 3 categorías. Pídalo con menos.",
   pdfTopeChat: "Ya pidió 3 PDF hoy. Mañana puede pedir más.",
   pdfTopeTodos: "Hoy ya se pidieron 10 PDF entre todos. Mañana puede pedir más.",
+  /** Preguntó por su PDF y no hay ninguno en preparación. Si lo hay: `estadoPdf`. */
+  pdfNinguno: "No tengo ningún PDF en preparación. Si quiere uno, dígame de qué y de cuándo.",
   pdfEnCurso: "Ya le estoy preparando un PDF. Espere a que llegue para pedir otro.",
   pdfFalla: "No pude pedir el PDF. Ya le avisé a Julio.",
   /** Si el aviso a Julio tampoco salió, no se promete (005 R5). */
@@ -71,13 +74,28 @@ const enLista = (nombres: readonly string[]) =>
   (nombres.length > 1 ? `${nombres.slice(0, -1).join(", ")} y ${nombres.at(-1)}` : nombres.join(""));
 
 /**
- * «Listo, le preparo el PDF de Gallo de ayer…». `nombres` son los del catálogo (ninguno: todo
- * el negocio) y `periodo`, el de `periodoCorto`: «ayer», «el lunes 30», «en octubre».
+ * Qué PDF es: «Gallo de ayer» o, sin producto ni categoría y con varios días, «reporte general
+ * de la semana pasada». `nombres` son los del catálogo y `periodo`, el de `periodoCorto`:
+ * «ayer», «el lunes 30», «en octubre».
  */
-export function confirmacionPdf(nombres: readonly string[], periodo: string): string {
-  const que = nombres.length > 0 ? enLista(nombres.map((n) => n.replace(/\s+/g, " ").trim())) : "todo el negocio";
+function quePdf(nombres: readonly string[], periodo: string, variosDias: boolean): { general: boolean; que: string } {
   const cuando = /^del /.test(periodo) ? periodo : `de ${periodo.replace(/^en /, "")}`.replace(/^de el /, "del ");
-  return `Listo, le preparo el PDF de ${que} ${cuando}. Le llega en uno o dos minutos.`;
+  const general = nombres.length === 0 && variosDias;
+  const que = general ? "reporte general" : nombres.length > 0 ? enLista(nombres.map((n) => n.replace(/\s+/g, " ").trim())) : "todo el negocio";
+  return { general, que: `${que} ${cuando}` };
+}
+
+/** «Listo, le preparo el PDF de Gallo de ayer…». */
+export function confirmacionPdf(nombres: readonly string[], periodo: string, variosDias = false): string {
+  const { general, que } = quePdf(nombres, periodo, variosDias);
+  return `Listo, le preparo el ${general ? que : `PDF de ${que}`}. Le llega en uno o dos minutos.`;
+}
+
+/** Preguntó por su PDF y sigue en preparación. `hora`: «3:05 p. m.». */
+export function estadoPdf(hora: string, nombres: readonly string[], periodo: string, variosDias = false): string {
+  const { general, que } = quePdf(nombres, periodo, variosDias);
+  return `Su PDF ${general ? "del" : "de"} ${que} lo pedí a ${/^1:/.test(hora) ? "la" : "las"} ${hora} ` +
+    "Suele llegar en uno o dos minutos; si en 15 minutos no le llega, pídamelo de nuevo.";
 }
 
 /**
@@ -289,6 +307,8 @@ Sirven para entender la pregunta, no para calcular períodos.`;
 export interface ConsultaAnterior {
   funcion: string;
   parametros: unknown;
+  /** Solo en un `pedir_pdf` pendiente: ya se le insistió una vez con `pdfDeQue`. */
+  insistido?: true;
 }
 
 const SIN_REFERENCIA = /\s*\(§[^)]*\)/g;

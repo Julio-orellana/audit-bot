@@ -109,6 +109,16 @@ Para cambiar de modelo se editan `MODELO_ID` y los dos precios del entorno, y se
 
 `MODELO_ESFUERZO` (opcional, solo con OpenAI) baja el esfuerzo de razonamiento del modelo. Antes de ponerlo en `wrangler.toml` se mide con `npm run banco -- --modelo=real --esfuerzo=low`: tiene que cumplir `banco-preguntas.md` §8.
 
+### Ver los registros en el panel de Cloudflare
+
+Producción guarda sus registros en Workers Logs (`[env.produccion.observability]` en `wrangler.toml`), así que no hace falta tener `wrangler tail` corriendo cuando algo pasa:
+
+1. En el panel de Cloudflare, abra **Workers & Pages**.
+2. Elija **aylupita-reportes-bot-produccion**.
+3. Abra **Observability**.
+
+Ahí se filtra por texto o por campo: `escribiendo_estado`, `"evento":"error"`, `inventario_fallido`… Son las mismas líneas de `wrangler tail`, sin texto de los dueños ni cifras. Cloudflare las guarda como máximo 7 días. Las peticiones no se guardan (`invocation_logs = false`): llevan el secreto del webhook en un encabezado. El entorno de desarrollo no guarda registros.
+
 ### Ver cuánto tarda cada fase
 
 ```bash
@@ -180,7 +190,8 @@ La primera revisión después de desplegar solo anota la hora: cuentan las carga
 
 «PDF de gallos de ayer» → el bot confirma en una línea y el flujo `pdf-a-pedido.yml` de GitHub le manda el PDF a ese mismo chat en uno o dos minutos.
 
-- **Qué se puede pedir:** de 1 a 5 productos, o de 1 a 3 categorías, hasta 92 días. Sin producto ni categoría, un día es el reporte diario de ese día; con varios días, el bot pregunta «¿De qué producto o categoría quiere el PDF?» y recuerda el período 15 minutos.
+- **Qué se puede pedir:** de 1 a 5 productos, o de 1 a 3 categorías, hasta 92 días. Sin producto ni categoría, un día es el reporte diario de ese día y varios días son el reporte general del período. El bot no pregunta de qué. «Todo», «todos los productos», «general», «completo» y «el reporte» cuentan como sin producto ni categoría (`src/pedido_pdf.ts`).
+- **Preguntas por un PDF ya pedido** («¿ya está mi pdf?», «no me ha llegado»): las contesta el servidor con un texto fijo, sin modelo y sin pedir otro. El estado sale de la marca «en preparación» de KV, que guarda qué PDF es y a qué hora se pidió.
 - **El modelo solo dice qué se pide.** `pedir_pdf` se le ofrece solo si el dueño pidió un PDF. El servidor valida, revisa los topes, firma y dispara una vez por mensaje, y todos los textos son fijos.
 - **Topes:** 3 por chat al día, 10 entre todos y 1 en preparación por chat, que se libera a los 10 minutos. Solo cuentan los pedidos que GitHub aceptó. Están en KV, que no es atómico: dos pedidos en el mismo instante podrían pasar los dos (como en A2-04).
 - **Lo que ve GitHub** (el repositorio es público): ids, fechas, la hora del pedido, la referencia del chat y la firma. Nunca nombres ni el chat id.

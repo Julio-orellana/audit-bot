@@ -250,7 +250,7 @@ export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
     funcion: "pedir_pdf",
     nota:
       "Llame a pedir_pdf una sola vez, aunque también diga ventas, reporte o resumen; no llame a las otras consultas. " +
-      "Use las categorías de ventas. Si no nombró producto ni categoría, los dos van en null: no pregunte cuál.",
+      "Use las categorías de ventas. Si no nombró producto ni categoría, o dijo todo, general o completo, los dos van en null: no pregunte cuál.",
   },
   archivo("Excel", "excel", "exel", "xls", "xlsx", "hoja de cálculo"),
   archivo("gráficas", "gráfica", "gráfico", "graficame", "grafique", "graficar"),
@@ -735,6 +735,9 @@ export function formatoPedido(texto: string): string | null {
   }
   return null;
 }
+
+/** «mándeme otro», «haceme uno»: pide que se lo manden, aunque también diga que no llegó. */
+export const pideQueLoManden = (texto: string) => PIDE_QUE_LO_MANDEN.test(palabras(texto).join(" "));
 
 /** ¿El dueño pide un PDF? «¿A qué hora llega el PDF?» no pide ninguno. */
 export function pidePdf(texto: string): boolean {

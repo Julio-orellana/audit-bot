@@ -52,7 +52,8 @@ describe("respuestas fijas", () => {
 
   test("ya no existe el aviso de «en preparación»", () => {
     expect(TEXTOS).not.toHaveProperty("enPreparacion");
-    expect(Object.values(TEXTOS).join(" ")).not.toMatch(/preparaci[oó]n|pronto/i);
+    // «No tengo ningún PDF en preparación» sí (005 R9): habla de uno que se puede pedir.
+    expect(Object.entries(TEXTOS).filter(([k]) => k !== "pdfNinguno").join(" ")).not.toMatch(/preparaci[oó]n|pronto/i);
   });
 });
 

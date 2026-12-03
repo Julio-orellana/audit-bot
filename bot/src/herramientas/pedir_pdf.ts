@@ -18,7 +18,7 @@ export const definicion = {
   name: "pedir_pdf",
   description:
     "Pide un PDF, que le llega al dueño al chat en uno o dos minutos. Solo si el dueño dijo PDF. Una sola llamada " +
-    "por mensaje, con todo lo que nombró. Sin productos ni categorías es el reporte de todo el negocio.",
+    "por mensaje, con todo lo que nombró. Sin productos ni categorías es el reporte de todo el negocio, de uno o de varios días.",
   strict: true,
   parameters: {
     type: "object",
@@ -53,8 +53,6 @@ export interface Resultado {
   /** Las categorías del catálogo: los ids y los nombres. */
   categoria_ids: number[];
   categorias: string[];
-  /** Varios días sin producto ni categoría: no hay PDF de eso y hay que preguntar de qué lo quiere. */
-  falta_producto: boolean;
 }
 
 const DIA_MS = 86_400_000;
@@ -81,8 +79,7 @@ export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
   // las pedidas: se devuelve el error para que el modelo corrija la llamada.
   if (producto_ids !== null && argumentos.categorias?.length) throw new ErrorHerramienta("argumentos_invalidos", { campo: "$.categorias" });
   const periodo_resuelto = resolver(argumentos.periodo, contexto.ahora);
-  const cuantos = dias(periodo_resuelto.desde, periodo_resuelto.hasta);
-  if (cuantos > MAX_DIAS) throw new ErrorHerramienta("periodo_demasiado_largo", { maximo: MAX_DIAS });
+  if (dias(periodo_resuelto.desde, periodo_resuelto.hasta) > MAX_DIAS) throw new ErrorHerramienta("periodo_demasiado_largo", { maximo: MAX_DIAS });
 
   const categorias = await idsDeCategorias(argumentos.categorias, contexto, { ventas: true });
   if (categorias !== null && categorias.ids.length > MAX_CATEGORIAS) {
@@ -91,17 +88,10 @@ export async function ejecutar(argumentos: Argumentos, contexto: Contexto) {
   const productos = producto_ids === null ? [] : await productosBase(producto_ids, contexto);
   return conAjustes({
     periodo_resuelto, productos,
+    // Sin producto ni categoría, `a_pedido.py` manda el reporte diario (un día) o el general (varios).
     categoria_ids: categorias?.ids ?? [], categorias: categorias?.nombres ?? [],
-    // `a_pedido.py` reenvía el reporte diario de un día; de varios, necesita saber de qué.
-    falta_producto: productos.length === 0 && categorias === null && cuantos > 1,
   } satisfies Resultado, ajustesDePeriodo(argumentos.periodo));
 }
 
-/**
- * Para el seguimiento solo se recuerda el pedido al que le falta de qué es: así «de gallos»
- * contesta «¿de qué producto o categoría?» con el mismo período. Uno ya pedido no se
- * recuerda: «¿y ayer?» no debe pedir otro PDF.
- */
-export function efectivos({ periodo }: Argumentos, resultado: Record<string, unknown>): Argumentos | null {
-  return resultado.falta_producto === true ? { producto_ids: null, categorias: null, periodo } : null;
-}
+/** Un PDF ya pedido no se recuerda: «¿y ayer?» no debe pedir otro. */
+export const efectivos = (): null => null;

@@ -12,9 +12,11 @@ import { crearContexto, ejecutarHerramienta, HERRAMIENTAS, herramientasPara } fr
 import type { Resultado } from "../src/herramientas/pedir_pdf";
 import { procesar } from "../src/index";
 import { AVISO_PDF, claveEnCurso, pedirPdf } from "../src/pdf";
+import { pideTodo, preguntaPorSuPdf, respondeTodo } from "../src/pedido_pdf";
 import { hashChat } from "../src/registro";
+import { claveUltima } from "../src/seguimiento";
 import { pidePdf } from "../src/sinonimos";
-import { confirmacionPdf, TEXTOS } from "../src/textos";
+import { confirmacionPdf, estadoPdf, TEXTOS } from "../src/textos";
 import { ADMIN, clavesKv, cuerpoDelProveedor, DUENO, env, periodo, SECRETO, TUTEO, URL_OPENAI, type Paso } from "./utiles";
 
 const CON_BASE = (env as unknown as { PRUEBAS_CON_BASE: string }).PRUEBAS_CON_BASE === "1";
@@ -84,7 +86,7 @@ describe("pedir_pdf", () => {
     expect(await resolver({ producto_ids: [2, 1, 3], periodo: periodo("ayer") })).toMatchObject({
       periodo_resuelto: { desde: "2026-11-18", hasta: "2026-11-18" },
       productos: [{ producto_id: 1, producto: "Gallo" }, { producto_id: 3, producto: "Corona" }],
-      categoria_ids: [], falta_producto: false,
+      categoria_ids: [],
     });
   });
 
@@ -94,9 +96,11 @@ describe("pedir_pdf", () => {
     });
   });
 
-  test("sin producto: un día es el reporte diario; varios días, hay que preguntar de qué", async () => {
-    expect(await resolver({})).toMatchObject({ falta_producto: false, periodo_resuelto: { desde: "2026-11-18" } });
-    expect(await resolver({ periodo: periodo("semana_pasada") })).toMatchObject({ falta_producto: true });
+  test("sin producto: un día es el reporte diario; varios días, el general. No falta nada", async () => {
+    const vacio = { productos: [], categoria_ids: [], categorias: [] };
+    expect(await resolver({})).toMatchObject({ ...vacio, periodo_resuelto: { desde: "2026-11-18", hasta: "2026-11-18" } });
+    expect(await resolver({ periodo: periodo("semana_pasada") }))
+      .toMatchObject({ ...vacio, periodo_resuelto: { desde: "2026-11-09", hasta: "2026-11-15" } });
   });
 
   test.each([
@@ -131,6 +135,45 @@ describe("pedir_pdf", () => {
   });
 });
 
+// ------------------------------------------------------------------ lo que entiende el servidor
+
+describe("«todo» es sin producto ni categoría (R8)", () => {
+  test.each([
+    "todo", "Todo.", "Todos los productos", "de todo", "general", "completo", "el reporte", "todas las categorías, por favor", "el reporte completo",
+  ])("«%s» contesta de qué quiere el PDF", (t) => expect(respondeTodo(t)).toBe(true));
+
+  test.each([
+    "de gallos", "todas las cervezas", "¿cuánto se vendió de todo?", "todo lo de ayer", "gracias", "los productos", "",
+  ])("«%s» no", (t) => expect(respondeTodo(t)).toBe(false));
+
+  test.each([
+    "Dame un pdf con el reporte de la semana pasada", "mandame el pdf de todo noviembre", "pdf general de ayer",
+    "quiero el reporte completo de esta semana en pdf", "pdf de todos los productos del mes pasado",
+  ])("«%s» es de todo el negocio", (t) => expect(pideTodo(t)).toBe(true));
+
+  test.each([
+    "pdf de todas las cervezas", "pdf con el reporte de gallos", "pdf de todo el Bacardí", "mandame todo eso en pdf", "pdf de ayer",
+  ])("en «%s» decide el modelo", (t) => expect(pideTodo(t)).toBe(false));
+});
+
+describe("preguntar por un PDF ya pedido (R9)", () => {
+  test.each([
+    "En cuanto tiempo tienes el pdf", "¿en cuánto tiempo tienes el pdf?", "¿ya está mi pdf?", "¿qué pasó con el pdf?", "no me ha llegado",
+    "no me ha llegado el pdf", "ya está?", "¿cuánto tarda el pdf?", "¿cuánto falta para el pdf?", "¿dónde está mi pdf?", "¿ya tiene el pdf?",
+    "no me llegó el pdf hoy", "todavía no me llega",
+  ])("«%s»: siempre", (t) => expect(preguntaPorSuPdf(t)).toBe("siempre"));
+
+  test.each(["¿a qué hora llega el PDF?", "¿y el pdf?", "¿cuánto falta?", "¿qué pasó?", "¿ya está el reporte?"])(
+    "«%s»: solo si hay uno en preparación", (t) => expect(preguntaPorSuPdf(t)).toBe("en_curso"),
+  );
+
+  test.each([
+    "no me llegó el pdf, mándeme otro", "mandame el pdf de ayer", "PDF de gallos de ayer", "¿cuánto falta de gallo?", "¿qué pasó ayer?",
+    "¿cuánto se vendió?", "¿a qué hora llega el pdf de cada mañana?", "ya está bueno, gracias", "¿ya llegó la cerveza?", "todo",
+    "Dame un pdf con el reporte de la semana pasada",
+  ])("«%s»: no", (t) => expect(preguntaPorSuPdf(t)).toBeNull());
+});
+
 // ------------------------------------------------------------------ textos
 
 describe("textos (T9)", () => {
@@ -146,11 +189,27 @@ describe("textos (T9)", () => {
     expect(confirmacionPdf(["Gallo"], "ayer")).not.toMatch(TUTEO);
   });
 
+  test("el general se llama reporte general", () => {
+    const fin = " Le llega en uno o dos minutos.";
+    expect(confirmacionPdf([], "la semana pasada", true)).toBe(`Listo, le preparo el reporte general de la semana pasada.${fin}`);
+    expect(confirmacionPdf([], "del lunes 16 al viernes 20", true)).toBe(`Listo, le preparo el reporte general del lunes 16 al viernes 20.${fin}`);
+    expect(confirmacionPdf(["Gallo"], "esta semana", true)).toBe(`Listo, le preparo el PDF de Gallo de esta semana.${fin}`);
+  });
+
+  test("el estado dice qué y a qué hora se pidió", () => {
+    const fin = " Suele llegar en uno o dos minutos; si en 15 minutos no le llega, pídamelo de nuevo.";
+    expect(estadoPdf("3:05 p. m.", ["Gallo"], "ayer")).toBe(`Su PDF de Gallo de ayer lo pedí a las 3:05 p. m.${fin}`);
+    expect(estadoPdf("1:05 p. m.", [], "la semana pasada", true)).toBe(`Su PDF del reporte general de la semana pasada lo pedí a la 1:05 p. m.${fin}`);
+    expect(estadoPdf("3:05 p. m.", [], "ayer")).toBe(`Su PDF de todo el negocio de ayer lo pedí a las 3:05 p. m.${fin}`);
+    expect(estadoPdf("3:05 p. m.", [], "ayer") + TEXTOS.pdfNinguno + TEXTOS.pdfDeQue).not.toMatch(TUTEO);
+  });
+
   test("los demás, letra por letra", () => {
     expect(TEXTOS.pdfTopeChat).toBe("Ya pidió 3 PDF hoy. Mañana puede pedir más.");
     expect(TEXTOS.pdfEnCurso).toBe("Ya le estoy preparando un PDF. Espere a que llegue para pedir otro.");
     expect(TEXTOS.pdfFalla).toBe("No pude pedir el PDF. Ya le avisé a Julio.");
-    expect(TEXTOS.pdfDeQue).toBe("¿De qué producto o categoría quiere el PDF?");
+    expect(TEXTOS.pdfDeQue).toBe('Dígame un producto, una categoría o "todo".');
+    expect(TEXTOS.pdfNinguno).toBe("No tengo ningún PDF en preparación. Si quiere uno, dígame de qué y de cuándo.");
   });
 });
 
@@ -188,7 +247,7 @@ function simular({ github = [], guion = [], telegram = 200 }: { github?: (number
 const PEDIDO: Resultado = {
   periodo_resuelto: { desde: "2026-11-18", hasta: "2026-11-18", etiqueta: "miércoles 18 de noviembre de 2026" },
   productos: [{ producto_id: 12, producto: "Gallo" }, { producto_id: 34, producto: "Corona" }],
-  categoria_ids: [], categorias: [], falta_producto: false,
+  categoria_ids: [], categorias: [],
 };
 let siguiente = 1;
 async function pedir(opciones: { chatId?: number; pedido?: Resultado; entorno?: Env; ahora?: Date } = {}) {
@@ -231,11 +290,13 @@ describe("el disparo (T8)", () => {
     expect((await pedir()).texto).toBe(CONFIRMACION);
   });
 
-  test("la marca de «en preparación» vence a los 10 minutos", async () => {
+  test("la marca de «en preparación» vence a los 10 minutos y dice qué es y cuándo se pidió", async () => {
     simular();
     const put = vi.spyOn(entorno.ESTADO, "put");
     await pedir();
-    expect(put).toHaveBeenCalledWith(expect.stringMatching(/^pdf_en_curso:/), "1", { expirationTtl: 600 });
+    expect(put).toHaveBeenCalledWith(expect.stringMatching(/^pdf_en_curso:/), JSON.stringify({
+      en: AHORA.getTime(), nombres: ["Gallo", "Corona"], desde: "2026-11-18", hasta: "2026-11-18",
+    }), { expirationTtl: 600 });
   });
 
   test("CA-5: el cuarto del día recibe el tope y no dispara; al otro día puede", async () => {
@@ -330,18 +391,84 @@ describe("de punta a punta, sin base", () => {
     expect(r.registro).toMatchObject({ evento: "mensaje", funcion: "pedir_pdf" });
   });
 
-  test("varios días sin producto: pregunta de qué, y recuerda el período para la respuesta", async () => {
-    const r = await preguntar("mandame el pdf de la semana pasada", [llamada({ periodo: periodo("semana_pasada") })]);
-    expect(r.respuesta).toEqual([TEXTOS.pdfDeQue]);
-    expect(r.disparos).toEqual([]);
-    vi.restoreAllMocks();
-
-    const s = await preguntar("de todo", [llamada({})]);
-    expect(JSON.stringify(s.peticiones[0])).toContain("Consulta anterior de este chat");
-    expect((s.peticiones[0]!.tools as { name: string }[]).map((t) => t.name)).toContain("pedir_pdf");
-    expect(s.disparos).toHaveLength(1);
-    // Ya se pidió: la pregunta deja de estar pendiente.
+  test("CA-12: varios días sin producto es el reporte general, sin preguntar de qué", async () => {
+    const r = await preguntar("Dame un pdf con el reporte de la semana pasada", [llamada({ periodo: periodo("semana_pasada") })]);
+    expect(r.respuesta).toEqual(["Listo, le preparo el reporte general de la semana pasada. Le llega en uno o dos minutos."]);
+    expect(r.disparos[0]!.inputs).toMatchObject({ productos: "", categorias: "", desde: "2026-11-09", hasta: "2026-11-15" });
+    // Uno ya pedido no se recuerda: «¿y ayer?» no pide otro.
     expect((await clavesKv()).some((k) => k.startsWith("ultima:"))).toBe(false);
+  });
+
+  test("CA-12: con «todo», el modelo no puede elegir productos ni categorías", async () => {
+    const r = await preguntar("pdf de todos los productos de la semana pasada", [
+      llamada({ categorias: ["Cervezas", "Cubetazos", "Gaseosas", "Licores"], periodo: periodo("semana_pasada") }),
+    ]);
+    expect(r.disparos[0]!.inputs).toMatchObject({ productos: "", categorias: "" });
+  });
+
+  /** Lo que dejaba la versión anterior al preguntar «¿de qué producto o categoría quiere el PDF?». */
+  const dejarPendiente = async () => env.ESTADO.put(claveUltima(await hashChat(DUENO, SECRETO)), JSON.stringify({
+    v: 2, en: AHORA.getTime(), consultas: [{ funcion: "pedir_pdf", parametros: { producto_ids: null, categorias: null, periodo: periodo("semana_pasada") } }],
+  }));
+
+  test.each(["Todos los productos", "todo"])("CA-13: «%s» resuelve el PDF pendiente con su período, sin el modelo", async (texto) => {
+    await dejarPendiente();
+    const r = await preguntar(texto, []);
+    expect(r.respuesta).toEqual(["Listo, le preparo el reporte general de la semana pasada. Le llega en uno o dos minutos."]);
+    expect(r.peticiones).toEqual([]);
+    expect(r.disparos[0]!.inputs).toMatchObject({ productos: "", categorias: "", desde: "2026-11-09", hasta: "2026-11-15" });
+    expect((await clavesKv()).some((k) => k.startsWith("ultima:"))).toBe(false);
+  });
+
+  test("CA-13: una respuesta que no se entiende insiste una sola vez, y el pendiente sigue hasta entonces", async () => {
+    await dejarPendiente();
+    const turno = async (texto: string, guion: Paso[]) => {
+      vi.restoreAllMocks();
+      return preguntar(texto, guion);
+    };
+    expect((await turno("pues eso", [{ texto: "ACLARAR" }])).respuesta).toEqual([TEXTOS.pdfDeQue]);
+    expect((await turno("lo de siempre", [{ texto: "¿De qué producto quiere el PDF?" }])).respuesta).toEqual([TEXTOS.pdfRepetir]);
+    // Ya se olvidó: lo siguiente es una pregunta como cualquiera.
+    expect((await turno("ajá", [{ texto: "ACLARAR" }])).respuesta).toEqual([TEXTOS.repetir]);
+
+    await dejarPendiente();
+    expect((await turno("pues eso", [{ texto: "SIN_DATO" }])).respuesta).toEqual([TEXTOS.pdfDeQue]);
+    expect((await turno("todo", [])).disparos).toHaveLength(1);
+  });
+
+  test("CA-13: con un PDF pendiente, un «gracias» u otra pregunta siguen su camino", async () => {
+    await dejarPendiente();
+    expect((await preguntar("gracias", [{ texto: "GRACIAS" }])).respuesta).toEqual([TEXTOS.cortesia]);
+  });
+
+  test("CA-14: preguntar por el PDF en preparación da su estado, sin el modelo ni otro pedido", async () => {
+    await preguntar("pdf de la semana pasada", [llamada({ periodo: periodo("semana_pasada") })]);
+    for (const texto of ["En cuanto tiempo tienes el pdf", "ya está?", "no me ha llegado el pdf", "¿a qué hora llega el PDF?"]) {
+      vi.restoreAllMocks();
+      const r = await preguntar(texto, []);
+      expect(r.respuesta, texto).toEqual([
+        "Su PDF del reporte general de la semana pasada lo pedí a las 12:00 p. m. " +
+        "Suele llegar en uno o dos minutos; si en 15 minutos no le llega, pídamelo de nuevo.",
+      ]);
+      expect([...r.peticiones, ...r.disparos]).toEqual([]);
+      expect(r.registro).toMatchObject({ funcion: "pdf_estado" });
+    }
+  });
+
+  test("CA-14: sin ninguno en preparación lo dice; «¿a qué hora llega el PDF?» es por el de cada mañana", async () => {
+    for (const texto of ["en cuanto tiempo tienes el pdf", "ya está?", "no me ha llegado el pdf"]) {
+      vi.restoreAllMocks();
+      const r = await preguntar(texto, []);
+      expect(r.respuesta, texto).toEqual([TEXTOS.pdfNinguno]);
+      expect([...r.peticiones, ...r.disparos]).toEqual([]);
+    }
+    vi.restoreAllMocks();
+    expect((await preguntar("¿a qué hora llega el PDF?", [{ texto: "AYUDA" }])).peticiones).toHaveLength(1);
+  });
+
+  test("CA-14: la marca de la versión anterior («1») también cuenta como en preparación", async () => {
+    await env.ESTADO.put(claveEnCurso(await hashChat(DUENO, SECRETO)), "1");
+    expect((await preguntar("¿ya está mi pdf?", [])).respuesta).toEqual([TEXTOS.pdfEnCurso]);
   });
 
   test("dos pedir_pdf en el mismo mensaje disparan uno solo", async () => {

@@ -545,6 +545,10 @@
               "type": "string",
               "minLength": 1
             },
+            "pdf_en_curso": {
+              "type": "boolean",
+              "description": "Pregunta por un PDF ya pedido (005): si el chat tiene uno en preparación. El mismo texto puede estar dos veces, una con cada valor."
+            },
             "tipo": {
               "enum": [
                 "escritura",

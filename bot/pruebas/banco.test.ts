@@ -12,6 +12,7 @@ import {
 import { definicion as pedirPdf } from "../src/herramientas/pedir_pdf";
 import { TIPOS_PERIODO } from "../src/herramientas/periodo";
 import { normalizar } from "../src/normalizar";
+import { preguntaPorSuPdf } from "../src/pedido_pdf";
 import { validarEsquema } from "./validar_esquema";
 
 const banco = preguntas as unknown as Banco;
@@ -109,7 +110,8 @@ describe("preguntas.json", () => {
   test("ids y textos son únicos", () => {
     const ids = banco.casos.map(c => c.id);
     expect(new Set(ids).size).toBe(ids.length);
-    const textos = banco.casos.map(c => normalizar(c.texto));
+    // Una pregunta por el estado de un PDF va dos veces: con uno en preparación y sin él.
+    const textos = banco.casos.map(c => `${normalizar(c.texto)}|${"pdf_en_curso" in c ? c.pdf_en_curso : ""}`);
     expect(new Set(textos).size).toBe(textos.length);
   });
 
@@ -139,6 +141,10 @@ describe("preguntas.json", () => {
         expect(resuelto, caso.id).toMatchObject(esperada.periodo_resuelto!);
       }
     }
+  });
+
+  test("solo las preguntas por el estado de un PDF las contesta el servidor", () => {
+    for (const caso of banco.casos) expect(preguntaPorSuPdf(caso.texto) !== null, caso.id).toBe("pdf_en_curso" in caso);
   });
 
   test("los seguimientos apuntan a un caso anterior que llama a una herramienta", () => {
@@ -243,10 +249,10 @@ describe("banco completo: las tablas de §4 a §7", () => {
     }
   });
 
-  test("hay 84 casos de núcleo y 191 en el completo, que incluye al núcleo", () => {
+  test("hay 84 casos de núcleo y 205 en el completo, que incluye al núcleo", () => {
     expect(nucleo.casos).toHaveLength(84);
-    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(191);
-    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(107);
+    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(205);
+    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(121);
     expect(filtrarConjunto(banco, "completo").referencia).toBe(nucleo.referencia);
   });
 

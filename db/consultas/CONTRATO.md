@@ -67,7 +67,7 @@ Quitar la «s» final de los plurales («gallos» → «gallo») es trabajo de q
 
 ### 1.5 Límites de calendario y la vía del historial (1.3.0, A18)
 
-Tres entradas trabajan sobre un **calendario** y validan sus límites antes de leer nada: las consultas `resumen_por_dia.sql` (§3.5) y `ventas_por_dia.sql` (§3.16), que generan una fila por día, y la función `reportes.para_revisar()` (§2.7), y con ella `para_revisar.sql` (§3.12). En las tres:
+Cuatro entradas trabajan sobre un **calendario** y validan sus límites antes de leer nada: las consultas `resumen_por_dia.sql` (§3.5) y `ventas_por_dia.sql` (§3.16), que generan una fila por día, `resumen_por_semana.sql` (§3.18), que genera una por semana, y la función `reportes.para_revisar()` (§2.7), y con ella `para_revisar.sql` (§3.12). En las cuatro:
 
 - `desde` y `hasta` son dos días de verdad: ni nulos ni `infinity` ni `-infinity`;
 - `desde ≤ hasta`;
@@ -649,6 +649,24 @@ No trae `activo`: quien la usa lee después `existencias.sql` (§3.11) de esos p
 
 La usa la revisión de inventario del Worker (006), que la tiene en `bot/src/consultas.ts`.
 
+### 3.18 `resumen_por_semana.sql` — **Cambio: nueva (3/12/2026)**
+
+| Parámetro | Tipo |
+| --- | --- |
+| `:desde`, `:hasta` | `date` |
+
+Una fila por **cada semana** (lunes a domingo) que toca el rango, en orden. La primera y la última se recortan al rango; una semana sin ventas va en cero. `:desde` y `:hasta` cumplen §1.5 o la consulta falla con SQLSTATE `22023` antes de leer ninguna tabla.
+
+Columnas, en este orden:
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `desde`, `hasta` | `date` | Los días de esa semana que se suman: nunca salen del rango pedido |
+| `vendio` | `numeric` | La suma de `vendio` de esos días (§3.5). Las semanas suman, al centavo, el `vendio` del rango (§3.4) |
+| `lineas_venta` | `bigint` | Cero = sin ventas registradas |
+
+Hoy la usa solo el reporte general del PDF a pedido (005), con más de 31 días; si el bot la llega a usar, la consulta se agrega a `bot/src/consultas.ts`.
+
 ## 4. Herramientas del bot (esquemas JSON, modo estricto)
 
 ### 4.1 Reglas
@@ -1015,6 +1033,7 @@ Las funciones no crean dependencias, así que Postgres no rechaza ninguna migrac
 | 16 | Función nueva `reportes.compras(desde)` y consulta nueva `compras_desde.sql` (§2.9 y §3.17; 3/12/2026). Contrato 1.2.0 | 006: el aviso de inventario bajo toma como referencia lo que había justo después de cada carga, y esa cuenta tiene que salir de la misma regla que `existencias()`. Versión menor (§5): se agrega una función; las nueve que había no cambian (en `info()`, solo el número de versión) |
 | 17 | Contrato 1.3.0 (3/12/2026): cinco hallazgos de la auditoría A1 que habían quedado para después. **A11:** el dinero es `numeric` sin precisión fija, con `round(…, 2)` (§1.2). **A10:** un porcentaje que no cabe en `integer` sale nulo, «no comparable» (§1.2 y §3.4). **A14:** la cadena de derivados sube hasta 32 niveles y detecta ciclos; sin producto base resuelto, el `monto` de la discrepancia sale nulo (§2.7). **A15:** `ventas()` y `perdidas()` reciben `llegada_desde` y `llegada_hasta`, opcionales, y `registros_tardios.sql` y `confirmadas_despues.sql` los usan (§2.3, §2.4, §3.10 y §3.15). **A18:** `resumen_por_dia.sql` y `para_revisar()` validan los límites del calendario y fallan con SQLSTATE 22023 (§1.5) | Decisiones de Julio del 3/12/2026 sobre cada hallazgo. Lo que reciben el PDF y el bot no cambia: mismas columnas, mismos nombres, mismos tipos (el dinero sigue siendo `numeric` con dos decimales) y mismos valores para todo lo que ya funcionaba. Versión menor (§5): nada se quita ni se renombra, y los parámetros nuevos son opcionales |
 | 18 | `ventas_por_dia.sql` valida sus límites igual que `resumen_por_dia.sql`: SQLSTATE 22023 con texto fijo, antes de leer tablas (§1.5 y §3.16; 3/12/2026, 001 T43) | Genera la misma serie de días y había quedado fuera de A18. Es solo un archivo de consulta: no hay migración ni cambia la versión de `reportes`. Lo que se pedía dentro del contrato devuelve lo mismo (§5) |
+| 19 | Consulta nueva `resumen_por_semana.sql` (§3.18; 3/12/2026) | 005: las ventas por semana del reporte general de más de 31 días. Los totales de la semana tienen que salir de la base (R1). Es solo un archivo de consulta sobre `reportes.resumen_diario()`: no hay migración ni cambia la versión de `reportes` |
 
 ## 7. Historial de versiones
 

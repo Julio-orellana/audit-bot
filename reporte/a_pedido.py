@@ -22,8 +22,9 @@ este paso, después de que el primer paso del flujo comprobó su forma:
 5. Si algo de 2 a 4 falla, Julio y el chat reciben un texto fijo (R5) y el
    proceso termina con código 1.
 
-Sin producto ni categoría y con un solo día, es el reporte diario de ese día,
-solo para ese chat. No lee ni escribe las marcas `enviado-…` (R6).
+Sin producto ni categoría, un día es el reporte diario de ese día, y varios son el
+reporte general del período (R8). Los dos van solo a ese chat, y no se leen ni se
+escriben las marcas `enviado-…` (R6).
 
 R1: las cifras salen de `db/consultas/*.sql`. R2 (repositorio público): el
 registro solo dice los pasos; nunca nombres, cifras ni chats. Las bibliotecas
@@ -47,7 +48,7 @@ from reporte import aviso_pedido, firma, generar, pdf_pedido, textos, textos_ped
 from reporte import datos as modulo_datos
 from reporte.fechas import GUATEMALA
 from reporte.generar import BIBLIOTECAS, silenciar_bibliotecas  # noqa: F401 — el mismo que el diario
-from reporte.periodos import periodo
+from reporte.periodos import periodo, periodo_general
 from reporte.telegram import MAX_DOCUMENTO, Telegram
 
 MAX_PRODUCTOS = 5
@@ -113,8 +114,6 @@ def validar(entradas: Mapping[str, str]) -> Pedido:
         raise ErrorPedido(f"el período pasa de {MAX_DIAS} días")
     if pedido.productos and pedido.categorias:
         raise ErrorPedido("llegaron productos y categorías a la vez")
-    if not (pedido.productos or pedido.categorias) and pedido.desde != pedido.hasta:
-        raise ErrorPedido("sin producto ni categoría, el período es de un solo día")
     return pedido
 
 
@@ -184,11 +183,17 @@ def leer(datos: modulo_datos.Datos, pedido: Pedido) -> dict:
     }
 
 
-def armar(datos: modulo_datos.Datos, pedido: Pedido, ahora: datetime) -> tuple[str, bytes, str]:
+def armar(datos: modulo_datos.Datos, pedido: Pedido, ahora: datetime, primer_dia: date) -> tuple[str, bytes, str]:
     """(nombre del archivo, PDF, mensaje de Telegram)."""
     if not (pedido.productos or pedido.categorias):
-        p = periodo("diario", pedido.hasta)
-        contenido, documento = generar.armar_pdf(generar.leer(datos, p), p)
+        if pedido.desde == pedido.hasta:
+            p = periodo("diario", pedido.hasta)
+            leido = generar.leer(datos, p)
+        else:
+            p = periodo_general(pedido.desde, pedido.hasta)
+            # Si el período anterior empieza antes de que haya datos, comparar engañaría.
+            leido = {**generar.leer(datos, p), "anterior_completo": p.desde_ant >= primer_dia}
+        contenido, documento = generar.armar_pdf(leido, p)
     else:
         contenido = textos_pedido.armar(leer(datos, pedido), pedido.desde, pedido.hasta, ahora)
         documento = pdf_pedido.dibujar(contenido)
@@ -236,7 +241,7 @@ def main(
             primer_dia = datos.primer_dia()
             hay_datos = not sin_datos(pedido, primer_dia, ahora.astimezone(GUATEMALA).date())
             if hay_datos:
-                nombre, documento, leyenda = armar(datos, pedido, ahora)
+                nombre, documento, leyenda = armar(datos, pedido, ahora, primer_dia)
         if not hay_datos:
             registro("No hay datos para esas fechas: no se arma el PDF. Paso 2 de 2: decírselo al chat que lo pidió.")
             telegram.enviar_mensaje(chat, texto_sin_datos(primer_dia))

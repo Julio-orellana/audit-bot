@@ -20,6 +20,7 @@ PARAMETROS_DEL_CONTRATO = {
     "resumen": {"desde", "hasta"},
     "resumen_comparado": {"desde", "hasta", "desde_ant", "hasta_ant"},
     "resumen_por_dia": {"desde", "hasta"},
+    "resumen_por_semana": {"desde", "hasta"},
     "ventas_por_producto": {"desde", "hasta", "orden", "limite"},
     "ventas_unidades_base": {"desde", "hasta", "producto_base_ids"},
     "ventas_por_categoria": {"desde", "hasta", "categoria_ids", "limite"},

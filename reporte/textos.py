@@ -481,15 +481,21 @@ def ordenar_revisar(para_revisar: Iterable[Mapping], tardios: Iterable[Mapping],
 
 DIAS_CORTOS = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
 
-TITULOS = {"diario": "REPORTE DEL DÍA", "semanal": "REPORTE DE LA SEMANA", "mensual": "REPORTE DEL MES"}
-_NOMBRE = {"diario": "Reporte del día", "semanal": "Reporte de la semana", "mensual": "Reporte del mes"}
-_ESTE = {"diario": "Este día", "semanal": "Esta semana", "mensual": "Este mes"}
-_ESTE_MINUSCULA = {"diario": "este día", "semanal": "esta semana", "mensual": "este mes"}
+TITULOS = {"diario": "REPORTE DEL DÍA", "semanal": "REPORTE DE LA SEMANA", "mensual": "REPORTE DEL MES",
+           "general": "REPORTE GENERAL"}
+_NOMBRE = {"diario": "Reporte del día", "semanal": "Reporte de la semana", "mensual": "Reporte del mes",
+           "general": "Reporte general"}
+_ESTE = {"diario": "Este día", "semanal": "Esta semana", "mensual": "Este mes", "general": "En estos días"}
+_ESTE_MINUSCULA = {"diario": "este día", "semanal": "esta semana", "mensual": "este mes",
+                   "general": "en estos días"}
 _GRAFICO = {
     "diario": "VENTAS DE LOS ÚLTIMOS 7 DÍAS",
     "semanal": "VENTAS DE CADA DÍA DE LA SEMANA",
     "mensual": "VENTAS DE CADA DÍA DEL MES",
+    "general": "VENTAS DE CADA DÍA",
 }
+_GRAFICO_POR_SEMANA = "VENTAS DE CADA SEMANA"
+MAX_BARRAS = 14  # el general: con más días, el gráfico va en columnas, como el mensual
 
 MAX_IMPORTANTE = 3  # frases de «Para revisar» en la página 1 (spec §3)
 NADA_PENDIENTE = "NADA PENDIENTE DE REVISAR"
@@ -579,6 +585,9 @@ class Contenido:
     pie_muestra: str | None
     leyenda: str  # texto corto para Telegram
     nombre_archivo: str
+    en_columnas: bool = False  # el gráfico: columnas (mensual) o barras horizontales
+    # Solo el general: (cifra, si va en rojo) del período anterior, debajo de cada una de `calculo`.
+    anterior: tuple[tuple[str, bool], ...] = ()
 
     @property
     def dia(self) -> date:
@@ -623,9 +632,17 @@ def _mes(dia: date) -> str:
 def _periodo_texto(p: Periodo) -> str:
     if p.tipo == "diario":
         return fecha_larga(p.hasta)
-    if p.tipo == "semanal":
+    if p.tipo in ("semanal", "general"):
         return _capital(rango_largo(p.desde, p.hasta))
     return f"{_capital(_mes(p.hasta))} de {p.hasta.year}"
+
+
+def _periodo_corto(p: Periodo, periodo_texto: str) -> str:
+    """Para el encabezado de las páginas 2 a 4. El general va en números: un rango largo no cabe en palabras."""
+    if p.tipo == "general":
+        desde, hasta = (f"{d.day}/{d.month}/{d.year}" for d in (p.desde, p.hasta))
+        return f"del {desde} al {hasta}"
+    return periodo_texto[:1].lower() + periodo_texto[1:]
 
 
 def _anterior(p: Periodo) -> tuple[str, str]:
@@ -635,12 +652,16 @@ def _anterior(p: Periodo) -> tuple[str, str]:
         return f"que {nombre}", _capital(nombre)
     if p.tipo == "semanal":
         return "que la semana anterior", "La semana anterior"
+    if p.tipo == "general":
+        return f"que en los {p.dias} días anteriores", f"En los {p.dias} días anteriores"
     return f"que en {_mes(p.hasta_ant)}", f"En {_mes(p.hasta_ant)}"
 
 
-def _comparacion(comparado: Mapping, p: Periodo) -> str:
+def _comparacion(comparado: Mapping, p: Periodo, anterior_completo: bool = True) -> str:
     productos = comparado["productos_vendidos"]
     texto = f"{entero(productos)} {plural(productos, 'producto', 'productos')}"
+    if not anterior_completo:
+        return f"{texto} · no hay datos completos de los {p.dias} días anteriores"
     que, nombre = _anterior(p)
     if comparado["vendio_ant"] == 0:
         # «Q575 más que…» contra Q0 no dice nada (revisión de Julio, 29/11/2026).
@@ -663,6 +684,8 @@ def _sin_ventas(p: Periodo) -> str:
         cuando = f"el {dia_corto(p.hasta)}"
     elif p.tipo == "semanal":
         cuando = f"la semana {rango_largo(p.desde, p.hasta)}"
+    elif p.tipo == "general":
+        cuando = f"el período {rango_largo(p.desde, p.hasta)}"
     else:
         cuando = f"{_mes(p.hasta)} de {p.hasta.year}"
     return (f"No hay ventas registradas para {cuando}. "
@@ -689,14 +712,36 @@ def _dia_abreviado(dia: date) -> str:
     return f"{DIAS_CORTOS[dia.weekday()]} {dia.day}"
 
 
+def _semana_abreviada(desde: date, hasta: date) -> str:
+    """«16 al 22 nov», «28 sep al 4 oct» o «30 nov»: los días que de verdad suma la semana."""
+    fin = f"{hasta.day} {_mes(hasta)[:3]}"
+    if desde == hasta:
+        return fin
+    return f"{desde.day} al {fin}" if desde.month == hasta.month else f"{desde.day} {_mes(desde)[:3]} al {fin}"
+
+
+def _grafico_semanas(por_semana: Sequence[Mapping]) -> tuple[Punto, ...]:
+    """Una barra por semana de `resumen_por_semana.sql`; la mejor, resaltada."""
+    centavos = con_centavos(*(f["vendio"] for f in por_semana))
+    mejor, _ = _mejor_y_peor(por_semana)
+    return tuple(Punto(_semana_abreviada(f["desde"], f["hasta"]), _decimal(f["vendio"]),
+                       dinero(f["vendio"], centavos), f is mejor) for f in por_semana)
+
+
+def _en_columnas(p: Periodo) -> bool:
+    return p.tipo == "mensual" or (p.tipo == "general" and not p.por_semana and p.dias > MAX_BARRAS)
+
+
 def _grafico(por_dia: Sequence[Mapping], p: Periodo) -> tuple[Punto, ...]:
     centavos = con_centavos(*(f["vendio"] for f in por_dia))
     mejor, peor = _mejor_y_peor(por_dia) if p.tipo != "diario" else (None, None)
     puntos = []
     for fila in por_dia:
         dia = fila["fecha"]
-        if p.tipo == "mensual":
-            etiqueta = str(dia.day) if dia.day in DIAS_GUIA_MES else ""
+        if _en_columnas(p):
+            # El general puede empezar cualquier día: su guía es uno de cada siete, desde el primero.
+            guia = dia.day in DIAS_GUIA_MES if p.tipo == "mensual" else (dia - p.desde).days % 7 == 0
+            etiqueta = str(dia.day) if guia else ""
             nota = _dia_abreviado(dia) if fila is mejor or fila is peor else ""
         else:
             etiqueta, nota = _dia_abreviado(dia), ""
@@ -785,6 +830,8 @@ def _leyenda(p: Periodo, ganancia: str, perdida: str, n_revisar: int) -> str:
         cuando = _capital(dia_corto(p.hasta))
     elif p.tipo == "semanal":
         cuando = f"Semana {rango_largo(p.desde, p.hasta)}"
+    elif p.tipo == "general":
+        cuando = _capital(rango_largo(p.desde, p.hasta))
     else:
         cuando = f"{_capital(_mes(p.hasta))} de {p.hasta.year}"
     return f"{cuando}: ganancia {ganancia} · pérdida {perdida} · {para_revisar}"
@@ -816,6 +863,13 @@ def _pie(corte: Mapping, p: Periodo) -> str:
     return texto + " Lo que se anote después aparecerá en PARA REVISAR de los próximos reportes."
 
 
+def _cuenta_anterior(comparado: Mapping, centavos: bool) -> tuple[tuple[str, bool], ...]:
+    """Las cuatro cifras del período anterior (`*_ant`), en el orden de la cuenta."""
+    perdida, ganancia = comparado["perdida_ant"], comparado["ganancia_ant"]
+    return ((dinero(comparado["vendio_ant"], centavos), False), (dinero(comparado["costo_ant"], centavos), False),
+            (dinero(perdida, centavos), perdida != 0), (dinero(ganancia, centavos), ganancia < 0))
+
+
 def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
     """Del resultado de las consultas (`generar.leer`) al texto del PDF. Solo formato (R1)."""
     comparado = leido["comparado"]
@@ -824,6 +878,14 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
 
     # Tarjetas y cuenta muestran las mismas cifras: van con el mismo formato.
     centavos = con_centavos(vendio, costo, perdida, ganancia, comparado["vendio_dif"])
+    # El general compara las cuatro cifras, si el período anterior tiene datos completos.
+    completo = leido.get("anterior_completo", True)
+    anterior, gastos = (), GASTOS_NO_INCLUIDOS
+    if p.tipo == "general" and completo and comparado["dias_con_datos_ant"] > 0:
+        centavos = centavos or con_centavos(*(comparado[f"{m}_ant"] for m in ("vendio", "costo", "perdida", "ganancia")))
+        anterior = _cuenta_anterior(comparado, centavos)
+        gastos = f"Antes: {rango_largo(p.desde_ant, p.hasta_ant)}. {gastos}"
+    periodo_texto = _periodo_texto(p)
     hubo_ventas = comparado["lineas_venta"] > 0
     no_hubo_ventas = f"{_ESTE[p.tipo]} no hubo ventas."
 
@@ -842,12 +904,12 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
         tipo=p.tipo,
         periodo=p,
         titulo=TITULOS[p.tipo],
-        periodo_texto=_periodo_texto(p),
-        titulo_corto=f"{_NOMBRE[p.tipo]} · {_periodo_texto(p)[:1].lower()}{_periodo_texto(p)[1:]}",
+        periodo_texto=periodo_texto.upper() if p.tipo == "general" else periodo_texto,
+        titulo_corto=f"{_NOMBRE[p.tipo]} · {_periodo_corto(p, periodo_texto)}",
         muestra=SELLO_MUESTRA if muestra else None,
         sin_ventas=None if hubo_ventas else _sin_ventas(p),
         tarjetas=(
-            Tarjeta("VENDIÓ", dinero(vendio, centavos), _comparacion(comparado, p), False, "Q"),
+            Tarjeta("VENDIÓ", dinero(vendio, centavos), _comparacion(comparado, p, completo), False, "Q"),
             Tarjeta("GANANCIA", dinero(ganancia, centavos), "ya restado lo perdido",
                     ganancia < 0, "+"),
             Tarjeta("PÉRDIDAS", dinero(perdida, centavos), "producto quebrado o faltante",
@@ -861,9 +923,9 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
         ),
         ganancia_negativa=ganancia < 0,
         perdida_rojo=perdida != 0,
-        gastos=GASTOS_NO_INCLUIDOS,
-        grafico_titulo=_GRAFICO[p.tipo],
-        grafico=_grafico(leido["por_dia"], p),
+        gastos=gastos,
+        grafico_titulo=_GRAFICO_POR_SEMANA if p.por_semana else _GRAFICO[p.tipo],
+        grafico=_grafico_semanas(leido["por_semana"]) if p.por_semana else _grafico(leido["por_dia"], p),
         destacados=_destacados(leido["por_dia"], p),
         revisar=revisar,
         mas_vendido=_filas_ventas(leido["mas_vendido"]),
@@ -883,6 +945,8 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
         pie_muestra=PIE_MUESTRA if muestra else None,
         leyenda=_leyenda(p, dinero(ganancia, centavos), dinero(perdida, centavos), len(revisar)),
         nombre_archivo=nombre_archivo_periodo(p),
+        en_columnas=_en_columnas(p),
+        anterior=anterior,
     )
 
 

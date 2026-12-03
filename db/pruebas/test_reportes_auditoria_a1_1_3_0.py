@@ -725,7 +725,7 @@ def _lecturas_de_tablas(con) -> int:
 
 
 @pytest.mark.parametrize("caso", sorted(RANGOS_INVALIDOS))
-@pytest.mark.parametrize("consulta", ["resumen_por_dia", "para_revisar"])
+@pytest.mark.parametrize("consulta", ["resumen_por_dia", "resumen_por_semana", "para_revisar"])
 def test_calendario_con_parametros_fuera_del_contrato(lector, consulta, caso):
     """La prueba del informe, con lo acordado: antes daba cero filas, 367 filas o un error ajeno
     (22008, al restar fechas infinitas). Ahora, siempre el mismo error propio."""
@@ -754,11 +754,12 @@ def test_los_limites_se_validan_antes_de_leer_ninguna_tabla(dueno, modo):
     leidas = _lecturas_de_tablas(dueno)
     assert leidas > 0  # el contador cuenta
     por_dia = consultas.cargar("resumen_por_dia")
+    por_semana = consultas.cargar("resumen_por_semana")
     revisar = consultas.cargar("para_revisar")
     for desde, hasta in RANGOS_INVALIDOS.values():
         valores = dict(desde=desde, hasta=hasta)
         for _ in range(7):  # psycopg prepara la sentencia a la quinta; con plan genérico, ya no se replanifica
-            for consulta in (por_dia, revisar):
+            for consulta in (por_dia, por_semana, revisar):
                 error = _error_de_rango(dueno, lambda: dueno.execute(consulta.sql, valores, prepare=True))
                 _es_el_error_propio(error, desde, hasta)
         error = _error_de_rango(dueno, lambda: dueno.execute(
@@ -837,6 +838,7 @@ def test_el_texto_del_error_es_el_mismo_en_la_funcion_y_en_la_consulta():
     en_consulta = patron.findall(consultas.cargar("resumen_por_dia").texto)
     assert len(en_funcion) == 1 and en_funcion == en_consulta
     assert patron.findall(consultas.cargar("ventas_por_dia").texto) == en_funcion  # 001 T43
+    assert patron.findall(consultas.cargar("resumen_por_semana").texto) == en_funcion  # 005
     assert en_funcion[0].startswith(MENSAJE_RANGO) and ":" not in en_funcion[0] and "%" not in en_funcion[0]
 
 

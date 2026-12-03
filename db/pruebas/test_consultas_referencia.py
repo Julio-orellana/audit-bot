@@ -135,6 +135,13 @@ def test_resumen_por_dia_de_un_mes_completo(lector):
     assert sum(f["con_datos"] for f in filas) == 1
 
 
+def test_resumen_por_semana_va_de_lunes_a_domingo_y_se_recorta_al_rango(lector):
+    """Del jueves 12 al martes 24: tres semanas, y solo la de en medio está entera."""
+    filas = lector.consulta("resumen_por_semana", desde=dt.date(2026, 11, 12), hasta=dt.date(2026, 11, 24))
+    assert [(f["desde"].day, f["hasta"].day, f["vendio"], f["lineas_venta"]) for f in filas] == [
+        (12, 15, Q("0.00"), 0), (16, 22, Q("575.00"), 3), (23, 24, Q("0.00"), 0)]
+
+
 # Con el rango al revés ya no devuelve cero filas: desde la 1.3.0 es un error con SQLSTATE 22023
 # (A18). Está en `test_reportes_auditoria_a1_1_3_0.py`, con su propia conexión: aquí el error
 # dejaría sin transacción a las pruebas que siguen.

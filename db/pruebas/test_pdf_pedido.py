@@ -4,9 +4,10 @@
 * CA-2: las ventas por día de una categoría suman el total, al centavo, tal
   como se leen en el PDF.
 * CA-3 y CA-4, de punta a punta con el rol lector.
+* CA-13: el reporte general de varios días.
 
 Todo son datos de prueba, y lo que una prueba agrega se deshace al terminar.
-Las dos muestras de `reporte/muestras/` (y su vista en PNG) salen de aquí:
+Las cuatro muestras de `reporte/muestras/` (y su vista en PNG) salen de aquí:
 
     GUARDAR_MUESTRAS=1 .venv/bin/python -m pytest db/pruebas/test_pdf_pedido.py -q -k muestras
 """
@@ -25,9 +26,10 @@ from urllib.parse import parse_qs
 import pytest
 
 import reportes_ayudas as ay
-from reporte import a_pedido, firma, pdf_pedido, textos_pedido
+from reporte import a_pedido, firma, generar, pdf_pedido, textos_pedido
 from reporte.a_pedido import ErrorPedido, Pedido
 from reporte.datos import Datos
+from reporte.periodos import periodo_general
 from reporte.pruebas.ayudas_texto import (
     afirmar, afirmar_contiene, afirmar_dentro_de_margenes, afirmar_igual, afirmar_no_contiene,
     afirmar_sin_comillas_angulares, afirmar_sin_prohibidas, lineas_pdf, paginas, texto_pdf,
@@ -115,6 +117,47 @@ def test_ca2_las_ventas_por_dia_suman_el_total(dueno):
     afirmar_contiene(texto_pdf(documento), {"período": "Esta semana, del lunes 16 al domingo 22"})
 
 
+def _octubre(con) -> None:
+    """Unas ventas de octubre, para que noviembre tenga con qué compararse (datos inventados)."""
+    producto = ay.producto(con, "Cerveza de octubre de prueba", ay.categoria(con, "Octubre de prueba"), precio="22.00")
+    ay.compra(con, producto, date(2026, 9, 30), 2000, "12.00", por=CARLOS)
+    for dia in range(1, 32):
+        fecha = date(2026, 10, dia)
+        ay.salida(con, producto, fecha, "venta", 25 + dia % 5 * 4, precio="22.00", costo="12.00", por=CARLOS,
+                  ocurrido_en=datetime(2026, 10, dia, 21, tzinfo=GT))
+
+
+def _general(con, desde: date, hasta: date, *, muestra: bool = False) -> bytes:
+    p = periodo_general(desde, hasta)
+    return generar.armar_pdf(generar.leer(Datos(con, {}), p), p, muestra=muestra)[1]
+
+
+def test_ca13_las_cifras_del_general_son_las_de_las_consultas(dueno):
+    armar_mes(dueno)
+    _octubre(dueno)
+    datos, pedido = Datos(dueno, {}), Pedido((), (), date(2026, 11, 1), date(2026, 11, 30))
+    nombre, documento, _ = a_pedido.armar(datos, pedido, JUEVES, date(2026, 10, 1))
+    afirmar_igual(nombre, "general-2026-11-01-a-2026-11-30.pdf", "el archivo")
+    total = datos.una("resumen_comparado", desde=pedido.desde, hasta=pedido.hasta,
+                      desde_ant=date(2026, 10, 2), hasta_ant=date(2026, 10, 31))
+    cifras = [f"Q{total[m]:,.0f}" for m in ("vendio", "costo", "perdida", "ganancia")]
+    antes = [f"Antes Q{total[f'{m}_ant']:,.0f}" for m in ("vendio", "costo", "perdida", "ganancia")]
+    afirmar(total["vendio"] > 0 and total["vendio_ant"] > 0, "hay con qué comparar")
+    afirmar_contiene(texto_pdf(documento), {
+        "título": "REPORTE GENERAL DEL DOMINGO 1 AL LUNES 30 DE NOVIEMBRE DE 2026",
+        "la cuenta": "{} − {} − {} = {}".format(*cifras), "el período anterior": " ".join(antes)})
+
+
+def test_ca13_las_semanas_suman_el_total_al_centavo(dueno):
+    armar_mes(dueno)
+    _octubre(dueno)
+    datos, rango = Datos(dueno, {}), dict(desde=date(2026, 10, 7), hasta=date(2026, 12, 1))
+    semanas = datos.consulta("resumen_por_semana", **rango)
+    afirmar_igual((semanas[0]["desde"], semanas[-1]["hasta"], len(semanas)), (*rango.values(), 9), "recortadas al rango")
+    afirmar_igual(sum(s["vendio"] for s in semanas), datos.una("resumen", **rango)["vendio"], "suman el total")
+    afirmar_contiene(texto_pdf(_general(dueno, **rango)), {"una barra por semana": "VENTAS DE CADA SEMANA 7 al 11 oct Q"})
+
+
 def test_un_dia_sin_ventas(dueno):
     texto = texto_pdf(_pdf(dueno, Pedido((GALLO,), (), date(2026, 11, 19), date(2026, 11, 19)), JUEVES))
     afirmar_contiene(texto, {"período": "Hoy, jueves 19 de noviembre", "vendió": "VENDIÓ Q0",
@@ -142,8 +185,8 @@ def test_un_id_que_no_existe_no_da_un_pdf_vacio(dueno, pedido):
 # ------------------------------------------------------------------ de punta a punta con el rol lector
 
 
-def _entorno(url: str, productos: str, chat: str, dia: date = D) -> dict:
-    entradas = {"productos": productos, "categorias": "", "desde": dia.isoformat(), "hasta": dia.isoformat(),
+def _entorno(url: str, productos: str, chat: str, dia: date = D, dias: int = 1) -> dict:
+    entradas = {"productos": productos, "categorias": "", "desde": (dia - timedelta(dias - 1)).isoformat(), "hasta": dia.isoformat(),
                 "emitido": firma.escribir_emitido(JUEVES), "destino_ref": firma.referencia(SECRETO, chat)}
     return {"REPORTES_DATABASE_URL": url, "REPORTES_ROL": LECTOR, "TELEGRAM_BOT_TOKEN": TOKEN,
             "TELEGRAM_CHAT_ID_ADMIN": ADMIN, "TELEGRAM_CHAT_IDS": ",".join(DUENOS), "PDF_FIRMA_SECRETO": SECRETO,
@@ -151,11 +194,13 @@ def _entorno(url: str, productos: str, chat: str, dia: date = D) -> dict:
             **{f"ENTRADA_{k.upper()}": v for k, v in entradas.items()}}
 
 
-@pytest.mark.parametrize(("productos", "esperado"), [(str(GALLO), "VENTAS POR PRESENTACIÓN"), ("", "REPORTE DEL DÍA")],
-                         ids=["un producto", "el reporte diario"])
-def test_llega_solo_al_chat_que_lo_pidio(entorno, productos, esperado):
+@pytest.mark.parametrize(("productos", "dia", "dias", "esperado"), [
+    (str(GALLO), D, 1, "VENTAS POR PRESENTACIÓN"), ("", D, 1, "REPORTE DEL DÍA"),
+    ("", D + timedelta(1), 2, "REPORTE GENERAL DEL MIÉRCOLES 18 AL JUEVES 19"),
+], ids=["un producto", "el reporte diario", "el reporte general"])
+def test_llega_solo_al_chat_que_lo_pidio(entorno, productos, dia, dias, esperado):
     telegram, salida = Simulado(), io.StringIO()
-    codigo = a_pedido.main(entorno=_entorno(entorno.lector, productos, DUENOS[1]), ahora=JUEVES,
+    codigo = a_pedido.main(entorno=_entorno(entorno.lector, productos, DUENOS[1], dia, dias), ahora=JUEVES,
                            cliente_http=telegram.cliente(), esperar=lambda _s: None, salida=salida)
     afirmar(codigo == 0, "termina bien")
     afirmar_igual([s.url.path.rsplit("/", 1)[1] for s in telegram.llamadas], ["sendDocument"], "un solo documento")
@@ -220,13 +265,24 @@ def test_a4a_03_sin_datos_llega_un_texto_y_no_un_pdf(entorno, dueno, productos, 
 # ------------------------------------------------------------------ muestras para Julio
 
 
+def _muestras_de_productos(con) -> dict[str, bytes]:
+    return {"muestra-6-a-pedido-un-producto-un-dia": _gallo_de_ayer(con, muestra=True),
+            "muestra-7-a-pedido-una-categoria-una-semana": _cervezas_de_la_semana(con, muestra=True)}
+
+
+def _muestras_generales(con) -> dict[str, bytes]:
+    armar_mes(con)
+    _octubre(con)
+    return {"muestra-8-general-una-semana": _general(con, date(2026, 11, 23), date(2026, 11, 29), muestra=True),
+            "muestra-9-general-un-mes": _general(con, date(2026, 11, 1), date(2026, 11, 30), muestra=True)}
+
+
 @pytest.mark.skipif(os.environ.get("GUARDAR_MUESTRAS") != "1", reason="solo con GUARDAR_MUESTRAS=1")
-def test_guardar_muestras(dueno):
-    """Las 2 muestras del PDF a pedido, con datos inventados (nunca de la base real)."""
-    salidas = {"muestra-6-a-pedido-un-producto-un-dia": _gallo_de_ayer(dueno, muestra=True),
-               "muestra-7-a-pedido-una-categoria-una-semana": _cervezas_de_la_semana(dueno, muestra=True)}
+@pytest.mark.parametrize("armar", [_muestras_de_productos, _muestras_generales])
+def test_guardar_muestras(dueno, armar):
+    """Las 4 muestras del PDF a pedido, con datos inventados (nunca de la base real)."""
     pdftoppm = shutil.which("pdftoppm")
-    for nombre, documento in salidas.items():
+    for nombre, documento in armar(dueno).items():
         afirmar_dentro_de_margenes(documento, nombre)
         afirmar_sin_comillas_angulares(texto_pdf(documento), nombre)
         (MUESTRAS / f"{nombre}.pdf").write_bytes(documento)

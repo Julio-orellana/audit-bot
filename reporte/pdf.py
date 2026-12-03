@@ -80,6 +80,7 @@ MAX_REVISAR = 25  # página 4
 MAX_CATEGORIAS = 8  # barras de «Ventas por categoría»; las demás, en «Y N más»
 MAX_IMPORTANTE = 3
 ALTO_MINIMO_GRAFICO = 110
+MAX_BARRAS_SEGUIDAS = 7  # las que caben una debajo de otra con el gráfico más bajo
 ELIPSIS = "…"
 ANCHO = W - 2 * M
 
@@ -495,7 +496,7 @@ def _titulo_grande(l: _Lienzo, k: Contenido, y: float) -> float:
     l.texto(M, y, k.titulo, size, LIGERA, NAVY, espaciado=0.8)
     l.raya(M, Y_LINEA_TITULO, M + ANCHO * 0.78, Y_LINEA_TITULO, NAVY, 0.9)
     y -= 36
-    l.texto(M, y, _cortar(k.periodo_texto, ANCHO, 13, SEMI), 13, SEMI, NAVY)
+    l.texto(M, y, k.periodo_texto, _tamano_que_cabe(k.periodo_texto, SEMI, 13, ANCHO), SEMI, NAVY)
     return y - 20
 
 
@@ -564,8 +565,11 @@ def _tarjetas(l: _Lienzo, k: Contenido, y: float) -> float:
 
 
 def _cuenta(l: _Lienzo, k: Contenido, y: float) -> float:
-    """Franja ASÍ SE CALCULÓ LA GANANCIA: vendió − costó − perdido = ganancia, en una línea."""
-    alto = 76
+    """Franja ASÍ SE CALCULÓ LA GANANCIA: vendió − costó − perdido = ganancia, en una línea.
+
+    El reporte general lleva debajo de cada cifra la del período anterior.
+    """
+    alto = 92 if k.anterior else 76
     l.rect(M, y - alto, ANCHO, alto, GRIS)
     l.texto(M + 14, y - 20, "ASÍ SE CALCULÓ LA GANANCIA", 10.5, SEMI, NAVY)
     operadores = [MENOS, MENOS, "="]
@@ -582,6 +586,10 @@ def _cuenta(l: _Lienzo, k: Contenido, y: float) -> float:
         l.texto(centro, y - 60, valor, size, SEMI, ROJO if rojos[i] else NAVY, "center")
         if i < 3:
             l.texto(centro + ancho_cifra / 2 + hueco / 2, y - 60, operadores[i], 16, LIGERA, NAVY, "center")
+    for centro, (valor, rojo) in zip(centros, k.anterior):
+        texto = f"Antes {valor}"
+        l.texto(centro, y - 79, texto, _tamano_que_cabe(texto, NORMAL, 9.5, ancho_cifra), NORMAL,
+                ROJO if rojo else TENUE, "center")
     y -= alto + 14
     return l.parrafo(M, y, k.gastos, ANCHO, 9, NORMAL, TENUE) - 4
 
@@ -601,7 +609,7 @@ def _encabezado_grafico(l: _Lienzo, x: float, y: float, ancho: float, titulo: st
 
 
 def _barras_dias(l: _Lienzo, puntos: Sequence[Punto], arriba: float, abajo: float,
-                 maximo: Decimal | None = None) -> None:
+                 maximo: Decimal | None = None, x: float = M, ancho: float = ANCHO) -> None:
     """Diario y semanal: una barra horizontal por día, sin ejes, cuadrícula ni leyenda.
 
     El día a la izquierda («Mié 18») y lo que vendió al final de la barra. El
@@ -610,15 +618,15 @@ def _barras_dias(l: _Lienzo, puntos: Sequence[Punto], arriba: float, abajo: floa
     """
     alto_fila = min((arriba - abajo - 8) / len(puntos), 24)
     grueso = min(alto_fila * 0.62, 14)
-    x_barra = M + max(_ancho(p.etiqueta, SEMI, 9.5) for p in puntos) + 10
+    x_barra = x + max(_ancho(p.etiqueta, SEMI, 9.5) for p in puntos) + 10
     ancho_monto = max(_ancho(p.monto, SEMI, 9.5) for p in puntos) + 8
-    largo_total = W - M - ancho_monto - x_barra
+    largo_total = x + ancho - ancho_monto - x_barra
     maximo = max(p.vendio for p in puntos) if maximo is None else maximo
     y = arriba - 8
     for p in puntos:
         centro = y - alto_fila / 2
         fuente = SEMI if p.resaltado else NORMAL
-        l.texto(M, centro - 3.2, p.etiqueta, 9.5, fuente, NAVY)
+        l.texto(x, centro - 3.2, p.etiqueta, 9.5, fuente, NAVY)
         largo = max(BARRA_MINIMA, largo_total * _proporcion(p.vendio, maximo))
         l.rect(x_barra, centro - grueso / 2, largo, grueso, MENTA if p.resaltado else NAVY_SUAVE, radio=2)
         l.texto(x_barra + largo + 6, centro - 3.2, p.monto, 9.5, SEMI, NAVY)
@@ -651,7 +659,7 @@ def _columnas_mes(l: _Lienzo, k: Contenido, arriba: float, abajo: float) -> None
     anchos = [max(_ancho(p.monto, SEMI, 9), _ancho(p.nota, NORMAL, 9)) for _, p in marcados]
     xs = [min(max(centro(i), M + a / 2), W - M - a / 2) for (i, _), a in zip(marcados, anchos)]
     if len(xs) == 2:  # si quedan encimados, se separan
-        (xa, xb), (aa, ab) = sorted(zip(xs, anchos))
+        (xa, aa), (xb, ab) = sorted(zip(xs, anchos))
         falta = (aa + ab) / 2 + 8 - (xb - xa)
         if falta > 0:
             xa, xb = xa - falta / 2, xb + falta / 2
@@ -674,10 +682,18 @@ def _grafico(l: _Lienzo, k: Contenido, arriba: float, abajo: float) -> None:
     arriba = _encabezado_grafico(l, M, arriba, ANCHO, k.grafico_titulo)
     if not k.grafico:
         return
-    if k.tipo == "mensual":
+    if k.en_columnas:
         _columnas_mes(l, k, arriba, abajo)
-    else:
+        return
+    if len(k.grafico) <= MAX_BARRAS_SEGUIDAS:
         _barras_dias(l, k.grafico, arriba, abajo)
+        return
+    # El general, hasta 14 barras: en dos mitades, una al lado de la otra y con la misma escala.
+    mitad, ancho = (len(k.grafico) + 1) // 2, (ANCHO - 24) / 2
+    maximo = max(p.vendio for p in k.grafico)
+    _barras_dias(l, k.grafico[:mitad], arriba, abajo, maximo, M, ancho)
+    resto_alto = (arriba - 8 - abajo) * (len(k.grafico) - mitad) / mitad  # renglones del mismo alto
+    _barras_dias(l, k.grafico[mitad:], arriba, arriba - 8 - resto_alto, maximo, M + ancho + 24, ancho)
 
 
 def _contenido_importante(k: Contenido, n: int) -> list[tuple[str, str]]:

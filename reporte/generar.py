@@ -109,6 +109,7 @@ def leer(datos: modulo_datos.Datos, p: Periodo) -> dict:
     return {
         "comparado": datos.una("resumen_comparado", **rango, desde_ant=p.desde_ant, hasta_ant=p.hasta_ant),
         "por_dia": datos.consulta("resumen_por_dia", desde=p.grafico_desde, hasta=p.grafico_hasta),
+        "por_semana": datos.consulta("resumen_por_semana", **rango) if p.por_semana else [],
         "mas_vendido": datos.consulta("ventas_por_producto", **rango, orden="mas", limite=pdf.MAX_MAS_VENDIDO),
         "menos_vendido": datos.consulta("ventas_por_producto", **rango, orden="menos",
                                         limite=pdf.MAX_MENOS_VENDIDO),

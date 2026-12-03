@@ -651,19 +651,40 @@ AS $cuerpo$
            COALESCE(NULLIF(btrim(u.first_name || ' ' || u.last_name), ''), u.username)::text AS nombre
       FROM public.auth_user u
   ),
-  -- Cada producto con su producto base final y el factor acumulado.
-  -- `nivel` pone un tope de profundidad: un ciclo en los datos (A → B → A)
-  -- nunca hace que la recursión siga sin fin. Audit App no deja encadenar
-  -- derivados, así que en datos válidos el nivel máximo es 1.
+  -- Cada producto con su producto base final (su «raíz») y el factor
+  -- acumulado hasta ella. Se sube desde el producto por `producto_base`
+  -- hasta llegar a uno que ya no tiene base (1.3.0, A14):
+  --   * `camino` lleva los productos ya visitados: si la cadena vuelve a
+  --     uno de ellos es un ciclo (A → B → A) y se corta ahí;
+  --   * `nivel` pone el tope: como mucho 32 niveles de derivados.
+  -- Audit App no deja encadenar derivados, así que en datos válidos el
+  -- nivel máximo es 1.
   cadena AS (
-    SELECT p.id AS producto_id, p.id AS raiz_id, 1::numeric AS factor, 0 AS nivel
+    SELECT p.id               AS producto_id,
+           p.id               AS actual_id,
+           p.producto_base_id AS base_id,
+           (CASE WHEN p.producto_base_id IS NULL THEN 1 ELSE p.factor_equivalencia END)::numeric AS factor,
+           0                  AS nivel,
+           ARRAY[p.id]        AS camino
       FROM public.inventario_producto p
-     WHERE p.producto_base_id IS NULL
     UNION ALL
-    SELECT d.id, c.raiz_id, c.factor * d.factor_equivalencia, c.nivel + 1
+    SELECT c.producto_id,
+           b.id,
+           b.producto_base_id,
+           c.factor * CASE WHEN b.producto_base_id IS NULL THEN 1 ELSE b.factor_equivalencia END,
+           c.nivel + 1,
+           c.camino || b.id
       FROM cadena c
-      JOIN public.inventario_producto d ON d.producto_base_id = c.producto_id
-     WHERE c.nivel < 5
+      JOIN public.inventario_producto b ON b.id = c.base_id
+     WHERE c.nivel < 32
+       AND b.id <> ALL (c.camino)
+  ),
+  -- Solo las cadenas que llegaron a su raíz: como mucho una fila por
+  -- producto. Un producto en un ciclo o a más de 32 niveles no tiene fila.
+  raices AS (
+    SELECT c.producto_id, c.actual_id AS raiz_id, c.factor
+      FROM cadena c
+     WHERE c.base_id IS NULL
   ),
   -- ----- Correcciones hechas por una persona (las notas automáticas no) -----
   correcciones AS (
@@ -780,27 +801,32 @@ AS $cuerpo$
            p.nombre::text       AS producto,
            -- Costo promedio del producto base hasta la fecha del conteo,
            -- a centavos con «mitad al par», por su factor si es derivado.
-           round(CASE
-              WHEN lot.unidades IS NULL OR lot.unidades = 0 THEN 0
-              ELSE sign(lot.centavos)
-                   * ( div(abs(lot.centavos), lot.unidades)
-                       + CASE
-                           WHEN 2 * mod(abs(lot.centavos), lot.unidades) > lot.unidades THEN 1
-                           WHEN 2 * mod(abs(lot.centavos), lot.unidades) = lot.unidades
-                                AND mod(div(abs(lot.centavos), lot.unidades), 2) = 1 THEN 1
-                           ELSE 0
-                         END )
-                   / 100
-            END * COALESCE(cad.factor, 1), 2) AS costo_unitario
+           --   * raíz sin compras: 0, como siempre;
+           --   * cadena que no llegó a su raíz (A14): nulo. No se sabe
+           --     cuánto vale, y decir Q0.00 sería afirmar que no vale nada.
+           CASE WHEN cad.producto_id IS NOT NULL THEN
+             round(CASE
+                WHEN lot.unidades IS NULL OR lot.unidades = 0 THEN 0
+                ELSE sign(lot.centavos)
+                     * ( div(abs(lot.centavos), lot.unidades)
+                         + CASE
+                             WHEN 2 * mod(abs(lot.centavos), lot.unidades) > lot.unidades THEN 1
+                             WHEN 2 * mod(abs(lot.centavos), lot.unidades) = lot.unidades
+                                  AND mod(div(abs(lot.centavos), lot.unidades), 2) = 1 THEN 1
+                             ELSE 0
+                           END )
+                     / 100
+              END * cad.factor, 2)
+           END AS costo_unitario
       FROM public.inventario_discrepanciainventario d
       JOIN public.inventario_conteofisico cf ON cf.id = d.conteo_id
       JOIN public.inventario_producto p ON p.id = d.producto_id
-      LEFT JOIN cadena cad ON cad.producto_id = d.producto_id
+      LEFT JOIN raices cad ON cad.producto_id = d.producto_id
       LEFT JOIN LATERAL (
         SELECT sum(l.cantidad)::numeric                 AS unidades,
                sum(l.cantidad * l.costo_unitario) * 100 AS centavos
           FROM public.inventario_lotecompra l
-         WHERE l.producto_id = COALESCE(cad.raiz_id, d.producto_id)
+         WHERE l.producto_id = cad.raiz_id
            AND l.fecha <= cf.fecha
       ) lot ON true
   ),

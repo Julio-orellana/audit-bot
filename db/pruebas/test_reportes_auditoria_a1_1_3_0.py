@@ -284,3 +284,142 @@ def test_los_porcentajes_normales_no_cambian(lector):
     assert {n: t for n, t in tipos.items() if n.endswith("_pct")} == {
         f"{m}_pct": 23 for m in ("vendio", "productos_vendidos", "costo", "perdida", "ganancia")}
     assert fila["vendio"] == Decimal("575.00")
+
+
+# ---------------------------------------------------------------- A14 · derivados encadenados y ciclos
+
+TOPE_NIVELES = 32
+
+
+def _cadena(con, niveles: int, *, costo="4.00", factores=None, nombre="A14") -> int:
+    """Una raíz con una compra y `niveles` derivados encadenados. Devuelve el último producto."""
+    p = ay.producto(con, f"{nombre} raíz", 1)
+    if costo is not None:
+        ay.compra(con, p, D, 1, costo)
+    for i in range(niveles):
+        p = ay.producto(con, f"{nombre} nivel {i + 1}", 1, base=p, factor=(factores or {}).get(i + 1, 1))
+    return p
+
+
+def _faltante(con, producto: int, unidades: int = 1, **campos) -> str:
+    conteo = ay.conteo(con, producto, D, 0)
+    return f"discrepancia:{ay.discrepancia(con, conteo, producto, 0, unidades, **campos)}"
+
+
+def test_costo_a_seis_niveles_es_el_de_su_raiz(dueno):
+    """La prueba del informe: seis niveles, factores 1, costo de la raíz Q4. Antes salía Q0.00."""
+    f = revision(dueno, _faltante(dueno, _cadena(dueno, 6)))
+    assert f["monto"] == Decimal("4.00")
+    assert f["detalle"]["costo_unitario"] == "4.00"
+
+
+def test_hasta_el_tope_se_resuelve_con_el_factor_acumulado(dueno):
+    p = _cadena(dueno, TOPE_NIVELES, factores={1: 6, 17: 2, TOPE_NIVELES: 5})
+    f = revision(dueno, _faltante(dueno, p, unidades=3))
+    assert f["detalle"]["costo_unitario"] == "240.00"  # Q4 × 6 × 2 × 5
+    assert (f["cantidad"], f["monto"]) == (3, Decimal("720.00"))
+
+
+def test_pasado_el_tope_la_valoracion_es_desconocida(dueno):
+    """A 33 niveles la cadena no llega a su raíz: nulo, no Q0.00. La fila sale igual."""
+    f = revision(dueno, _faltante(dueno, _cadena(dueno, TOPE_NIVELES + 1), unidades=3))
+    assert (f["tipo"], f["cantidad"], f["monto"]) == ("faltante_sin_revisar", 3, None)
+    assert f["detalle"]["costo_unitario"] is None
+    assert f["detalle"]["diferencia"] == -3 and f["abierto"] is True
+
+
+def test_una_raiz_sin_compras_sigue_valiendo_cero(dueno):
+    """Lo que se distingue: sin compras se sabe que el costo es 0; sin raíz, no se sabe."""
+    raiz = ay.producto(dueno, "A14 sin compras", 1)
+    derivado = ay.producto(dueno, "A14 derivado sin compras", 1, base=raiz, factor=6)
+    lejano = _cadena(dueno, 6, costo=None)
+    for producto in (raiz, derivado, lejano):
+        f = revision(dueno, _faltante(dueno, producto, unidades=2))
+        assert f["monto"] == Decimal("0.00") and str(f["monto"]) == "0.00", producto
+        assert f["detalle"]["costo_unitario"] == "0.00"
+
+
+def _ciclo(con) -> tuple[int, int]:
+    """A → B → A, insertado directo en la tabla (Audit App no lo deja crear). Los dos tienen compras."""
+    a = ay.producto(con, "A14 ciclo A", 1)
+    b = ay.producto(con, "A14 ciclo B", 1, base=a, factor=2)
+    con.execute("UPDATE public.inventario_producto SET producto_base_id = %s, factor_equivalencia = 3 WHERE id = %s",
+                (b, a))
+    ay.compra(con, a, D, 10, "4.00")
+    ay.compra(con, b, D, 10, "7.00")
+    return a, b
+
+
+def test_un_ciclo_se_detecta_y_no_se_valora(dueno):
+    """Antes cada producto del ciclo se valoraba con sus propias compras, como si fuera una raíz."""
+    a, b = _ciclo(dueno)
+    colgado = ay.producto(dueno, "A14 cuelga del ciclo", 1, base=a, factor=4)
+    dueno.execute("SET LOCAL statement_timeout = '5s'")
+    for producto in (a, b, colgado):
+        f = revision(dueno, _faltante(dueno, producto, unidades=2))
+        assert (f["cantidad"], f["monto"], f["detalle"]["costo_unitario"]) == (2, None, None), producto
+
+
+def test_un_producto_que_es_su_propia_base_tampoco_se_valora(dueno):
+    p = ay.producto(dueno, "A14 base de sí mismo", 1)
+    dueno.execute("UPDATE public.inventario_producto SET producto_base_id = id, factor_equivalencia = 2 WHERE id = %s",
+                  (p,))
+    ay.compra(dueno, p, D, 10, "4.00")
+    assert revision(dueno, _faltante(dueno, p))["monto"] is None
+
+
+def test_un_ciclo_no_cambia_la_valoracion_de_los_demas(dueno):
+    _ciclo(dueno)
+    assert revision(dueno, _faltante(dueno, _cadena(dueno, 1, factores={1: 6}), unidades=2))["monto"] == Decimal("48.00")
+
+
+def test_la_valoracion_desconocida_sale_nula_en_los_cinco_tipos_de_discrepancia(dueno):
+    """Y ninguno deja de salir: se pierde el monto, no el aviso."""
+    p = _cadena(dueno, TOPE_NIVELES + 1)
+    resuelta = "2026-10-01 18:00-06"
+    referencias = {
+        "faltante_sin_revisar": _faltante(dueno, p, 2),
+        "revisar_de_nuevo": _faltante(dueno, p, 5, recalculada=0, requiere_revision=True),
+        "faltante_descartado": _faltante(dueno, p, 3, estado="descartada", resuelta_en=resuelta),
+        "faltante_reducido": _faltante(dueno, p, 4, estado="resuelta", confirmada=1, resuelta_en=resuelta),
+    }
+    conteo = ay.conteo(dueno, p, D, 9)
+    referencias["sobrante_sin_revisar"] = f"discrepancia:{ay.discrepancia(dueno, conteo, p, 9, 2)}"
+    for tipo, referencia in referencias.items():
+        f = revision(dueno, referencia)
+        assert (f["tipo"], f["monto"], f["detalle"]["costo_unitario"]) == (tipo, None, None)
+        assert f["cantidad"] is not None
+
+
+def test_para_revisar_sql_ordena_la_valoracion_desconocida_al_final_de_su_prioridad(dueno):
+    desconocida = _faltante(dueno, _cadena(dueno, TOPE_NIVELES + 1), 9)
+    conocida = _faltante(dueno, _cadena(dueno, 1, nombre="A14 corta"), 1)
+    filas = [f for f in ejecutar(dueno, "para_revisar", desde=D, hasta=D)
+             if f["referencia"] in (desconocida, conocida)]
+    assert [(f["referencia"], f["monto"]) for f in filas] == [(conocida, Decimal("4.00")), (desconocida, None)]
+    assert all(f["prioridad"] == 3 for f in filas)
+
+
+def test_el_pdf_escribe_la_frase_sin_el_monto(dueno):
+    """Lo que se comprobó leyendo `reporte/textos.py` antes de elegir nulo: la frase del PDF omite el
+    paréntesis del monto y no falla. (En el bot, `dinero(null)` da nulo y la línea sale sin él.)"""
+    from reporte import textos
+
+    referencia = _faltante(dueno, _cadena(dueno, TOPE_NIVELES + 1), 3)
+    fila = next(f for f in ejecutar(dueno, "para_revisar", desde=D, hasta=D) if f["referencia"] == referencia)
+    frase = textos.frase_revisar(fila, D)
+    assert "faltan 3 A14 nivel 33" in frase and "Q" not in frase and "None" not in frase
+    assert textos.ordenar_revisar([fila], [], D) == [frase]
+
+
+def test_la_cadena_no_recorre_mas_de_lo_que_el_tope_permite(dueno):
+    """Una cadena de 200 niveles: la función termina y no se cuelga subiendo por ella."""
+    import time
+
+    p = _cadena(dueno, 200)
+    referencia = _faltante(dueno, p)
+    dueno.execute("SET LOCAL statement_timeout = '5s'")
+    inicio = time.perf_counter()
+    f = revision(dueno, referencia)
+    assert time.perf_counter() - inicio < 2
+    assert f["monto"] is None

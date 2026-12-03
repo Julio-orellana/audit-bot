@@ -206,7 +206,7 @@ Devuelve los elementos cuyo `dia` está entre `desde` y `hasta` y, si `incluir_a
 | `momento` | `timestamptz` | Instante del hecho |
 | `producto` | `text` | |
 | `cantidad` | `integer` | |
-| `monto` | `numeric` | Nulo donde no aplica |
+| `monto` | `numeric` | Nulo donde no aplica y, en una discrepancia, si no se pudo valorar (ver «Costo promedio») |
 | `quien` | `text` | Nombre para mostrar |
 | `motivo` | `text` | Lo que escribió la persona |
 | `detalle` | `jsonb` | Solo las claves listadas abajo |
@@ -231,7 +231,8 @@ Devuelve los elementos cuyo `dia` está entre `desde` y `hasta` y, si `incluir_a
 - Un faltante resuelto con `cantidad_confirmada = 0` («revisado, no hay nada que ajustar») cuenta como `faltante_reducido`.
 - Las notas automáticas (`accion = 'nota'`) no aparecen.
 - **Cambio (revisión del PR #2).** `faltante_descartado` usa la diferencia vigente porque `descartar_discrepancia()` de Audit App no borra `diferencia_recalculada`: un faltante de 3 recalculado a 0 y luego descartado no aparece. En su `detalle`, `diferencia` sigue siendo la original (no se pidió cambiarla).
-- Para ubicar el producto base de un derivado se siguen como máximo 5 niveles de `producto_base`, para que un ciclo en los datos no cuelgue la función. Audit App no deja encadenar derivados: en datos válidos hay 1 nivel.
+- **Producto base de un derivado (1.3.0, A14).** Se sube por `producto_base` hasta el producto que ya no tiene base, como máximo **32 niveles**, y se detecta un ciclo (A → B → A). Audit App no deja encadenar derivados: en datos válidos hay 1 nivel. Hasta la 1.2.0 el tope era 5 y, pasado el tope o dentro de un ciclo, la discrepancia se valoraba con las compras del propio derivado: casi siempre Q0.00, como si no valiera nada.
+- **Valoración desconocida (1.3.0, A14).** Si la cadena no llega a su producto base (más de 32 niveles o un ciclo), el costo promedio no se conoce: `monto` y `detalle.costo_unitario` salen **nulos** en los cinco tipos de discrepancia. La fila sale igual, con su cantidad. No es lo mismo que un producto base **sin compras**, que sigue valiendo `0.00`. `para_revisar.sql` ya ordena los montos nulos al final de su prioridad, y el PDF y el bot ya escribían la frase sin monto cuando es nulo.
 - Un dato dañado dentro de una corrección (una cantidad que no es número, por ejemplo) deja nulos `cantidad` y `monto`; nunca hace fallar la función.
 - **Correcciones de un conteo (1.1.0, A06).** Audit App guarda la cantidad de un conteo como `cantidad_contada`. En las correcciones de `ConteoFisico` se lee como `cantidad` en `antes` y en `despues`: la columna `cantidad`, el `detalle` y `cambios` la muestran igual que en una venta o una compra (editar un conteo de 8 a 5 da `cantidad = 8` y `cambios = ["cantidad"]`).
 - **Clase de valor de cada clave del detalle (1.1.0, A07).** `tipo`, `fecha`, `producto_nombre` y `registrado_por_username` solo admiten un texto; `cantidad`, solo un número; `precio_venta_unitario` y `costo_unitario_snapshot`, un número o un texto con forma de número (Audit App guarda los precios como texto, `"35.00"`). Cualquier otro valor (un objeto, una lista, un texto donde va un número) sale como nulo en `antes` y `despues`, y la columna `producto` no se arma con él. Las demás claves de la corrección se conservan.
@@ -243,7 +244,7 @@ Claves de `detalle`:
 | Tipos | Claves |
 | --- | --- |
 | Correcciones | `registro` (`venta` \| `merma` \| `ajuste` \| `salida` \| `compra` \| `conteo` \| `otro`), `antes` (objeto), y en ediciones `despues` (objeto) y `cambios` (lista de claves que cambiaron). `antes` y `despues` solo copian: `tipo`, `fecha`, `cantidad`, `precio_venta_unitario`, `costo_unitario_snapshot`, `producto_nombre`, `registrado_por_username`. |
-| Discrepancias | `fecha_conteo`, `contado`, `diferencia` (la vigente en pendientes; la original en cerradas), `costo_unitario` (texto con 2 decimales, como los precios de las correcciones); además `diferencia_original` en `revisar_de_nuevo` y `cantidad_confirmada` en `faltante_reducido` |
+| Discrepancias | `fecha_conteo`, `contado`, `diferencia` (la vigente en pendientes; la original en cerradas), `costo_unitario` (texto con 2 decimales, como los precios de las correcciones; nulo si la valoración es desconocida); además `diferencia_original` en `revisar_de_nuevo` y `cantidad_confirmada` en `faltante_reducido` |
 | `reloj_mal_puesto` | `registro` (`venta` \| `merma` \| `ajuste` \| `compra` \| `conteo`), `ocurrido_en`, `creado_en` |
 
 ### 2.8 `corte_datos()`

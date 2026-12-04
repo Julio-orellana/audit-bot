@@ -1,10 +1,10 @@
 // Auditoría A5. Los transportes son simulados y los datos provienen de fixtures locales.
 // Cada prueba "A5-nn" comprueba la corrección de ese hallazgo: falla con el código auditado.
-import { reset } from "cloudflare:test";
+import { reset, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { apodosEn, sinApodos } from "../src/catalogo/aprobados";
 import { atenderProponer } from "../src/catalogo/interno";
-import { entregar, textoGuardado } from "../src/catalogo/aprobar";
+import { entregar, TEXTOS_APODOS, textoGuardado, textoNoVale } from "../src/catalogo/aprobar";
 import { anotarNoEncontrados } from "../src/catalogo/no_encontrados";
 import { proponer, type Datos } from "../src/catalogo/proponer";
 import { motivoDeRechazo, type Producto } from "../src/catalogo/validar";
@@ -15,7 +15,7 @@ import { resolverCategorias } from "../src/herramientas/categorias";
 import { entregaDe, procesar, procesarBoton } from "../src/index";
 import { busquedaPrevia } from "../src/pregunta";
 import { hashChat } from "../src/registro";
-import { estadoDelChat, estadoGlobal } from "../src/estado";
+import { estadoDelChat, estadoGlobal, migrarPropuestas, type EstadoChat, type EstadoGlobal } from "../src/estado";
 import { sugerir } from "../src/sugerencias";
 import { TEXTOS } from "../src/textos";
 import { gastoDelDiaMicro, leerTopes, liquidarGasto, reservarGasto } from "../src/topes";
@@ -304,6 +304,142 @@ test("propuesta: nombre con una instrucción queda en JSON de usuario y una suge
   expect(await estadoGlobal(entorno).aprobados()).toEqual({});
 });
 
+const chatAdmin = async () => estadoDelChat(entorno, await hashChat(ADMIN, SECRETO));
+
+test("A5-04: una propuesta abierta no se puede aprobar al octavo día, aunque el cron de archivo no haya corrido", async () => {
+  const r = red();
+  await entregar(entorno, ADMIN, propuesta(1, "Gallo", "relampaguito"), AHORA);
+  const boton = r.envios[0]!.reply_markup!.inline_keyboard[0]![0]!.callback_data!;
+  const futuro = new Date(AHORA.getTime() + 8 * DIA);
+  for (const chat of [DUENO, EXTRANO]) await payload(chat, boton, 40 + chat % 100);
+  const ultimo = boton.endsWith("0") ? "1" : "0";
+  await payload(ADMIN, boton.slice(0, -1) + ultimo, 43);
+  await payload(ADMIN, boton.replace(":aprobar:", ":desconocido:"), 44);
+  expect(await estadoGlobal(entorno).aprobados()).toEqual({});
+  await Promise.all([
+    procesarBoton(entorno, 45, rawBoton(ADMIN, boton), futuro),
+    procesarBoton(entorno, 46, rawBoton(ADMIN, boton), futuro),
+  ]);
+  expect(await estadoGlobal(entorno).aprobados()).toEqual({});
+  expect(r.envios).toHaveLength(1);
+  expect(await (await chatAdmin()).propuestas()).toMatchObject([{ abierta: false }]);
+});
+
+test("A5-04: al séptimo día de Guatemala ya venció; el sexto todavía se aprueba", async () => {
+  const r = red();
+  // Las 23:50 del jueves 3 en Guatemala: el día 7 empieza a las 00:00 del jueves 10.
+  const creada = new Date("2026-12-04T05:50:00Z");
+  await entregar(entorno, ADMIN, propuesta(1, "Gallo", "relampaguito"), creada);
+  await entregar(entorno, ADMIN, propuesta(4, "Michelada", "tempestita"), creada);
+  const [primero, segundo] = r.envios.map((e) => e.reply_markup!.inline_keyboard[0]![0]!.callback_data!);
+  await procesarBoton(entorno, 47, rawBoton(ADMIN, primero!), new Date("2026-12-10T05:59:59Z"));
+  await procesarBoton(entorno, 48, rawBoton(ADMIN, segundo!), new Date("2026-12-10T06:00:00Z"));
+  expect(await estadoGlobal(entorno).aprobados()).toEqual({ relampaguito: 1 });
+});
+
+test("A5-04: una propuesta vencida tampoco admite Elegir, marcar ni agregar:", async () => {
+  const r = red();
+  await entregar(entorno, ADMIN, propuesta(1, "Gallo", "relampaguito"), AHORA, { eligiendo: true });
+  const codigo = r.envios[0]!.reply_markup!.inline_keyboard[0]![0]!.callback_data!.split(":")[2]!;
+  const futuro = new Date(AHORA.getTime() + 8 * DIA);
+  await procesar(entorno, 49, mensaje(ADMIN, "agregar: centellita"), futuro);
+  expect(r.envios.at(-1)?.text).toBe(TEXTOS_APODOS.sinEleccion);
+  await procesarBoton(entorno, 50, rawBoton(ADMIN, `apodo:elegir:${codigo}`), futuro);
+  await procesarBoton(entorno, 51, rawBoton(ADMIN, `apodo:marcar0:${codigo}`), futuro);
+  await procesarBoton(entorno, 52, rawBoton(ADMIN, `apodo:guardar:${codigo}`), futuro);
+  expect(await estadoGlobal(entorno).aprobados()).toEqual({});
+  const [guardada] = await (await chatAdmin()).propuestas();
+  expect(guardada).toMatchObject({ abierta: false });
+  expect(guardada!.apodos.map((a) => a.apodo)).toEqual(["relampaguito"]);
+});
+
+/** Una propuesta ya cerrada: creada hace `creadaHace` días y cerrada hace `cerradaHace`. */
+async function cerrada(id: number, apodo: string, creadaHace: number, cerradaHace: number): Promise<void> {
+  const estado = await chatAdmin();
+  const codigo = crypto.randomUUID().replaceAll("-", "");
+  const p = propuesta(id, "Producto de prueba", apodo);
+  await estado.guardarPropuesta(codigo, { ...p, apodos: p.apodos.map((a) => ({ ...a, marcado: true })) }, AHORA.getTime() - creadaHace * DIA);
+  await estado.cerrarPropuesta(codigo, AHORA.getTime() - cerradaHace * DIA);
+}
+
+test("A5-05: una propuesta cerrada hace 91 días ya no impide proponer el producto, sin que nadie guarde otra", async () => {
+  const { peticiones, enviados } = interceptarRed([{ http: 503 }]);
+  await cerrada(1, "tempestita", 92, 91);
+  const res = await atenderProponer(entorno, { ids: [1] }, AHORA);
+  // El producto se volvió a pedir al modelo, y la propuesta vieja se borró al leer.
+  expect(peticiones).toHaveLength(1);
+  expect(await res.json()).toEqual({ faltan: [], pendientes: [1] });
+  expect(await (await chatAdmin()).propuestas()).toEqual([]);
+  expect(enviados).toHaveLength(1);
+});
+
+test("A5-05: el plazo corre desde que se cerró, no desde que se creó, y dura 90 días justos", async () => {
+  const { peticiones } = interceptarRed([{ http: 503 }, { http: 503 }]);
+  // Creada hace 95 días y cerrada hace 89: todavía se recuerda.
+  await cerrada(1, "tempestita", 95, 89);
+  expect(await (await atenderProponer(entorno, { ids: [1] }, AHORA)).json()).toEqual({ faltan: [], pendientes: [] });
+  expect(peticiones).toHaveLength(0);
+  const estado = await chatAdmin();
+  expect(await estado.propuestas(AHORA.getTime() + DIA - 1)).toHaveLength(1);
+  expect(await estado.propuestas(AHORA.getTime() + DIA)).toHaveLength(0);
+});
+
+test("A5-05: una tabla de propuestas de antes recibe la columna nueva, y sus cerradas cuentan desde que se crearon", async () => {
+  const estado = await chatAdmin();
+  await runInDurableObject(estado, (_objeto: EstadoChat, ctx) => {
+    const { sql } = ctx.storage;
+    sql.exec(`DROP TABLE propuestas;
+      CREATE TABLE propuestas (
+        codigo TEXT PRIMARY KEY, creada INTEGER NOT NULL, valor TEXT NOT NULL,
+        abierta INTEGER NOT NULL DEFAULT 1, recordada INTEGER NOT NULL DEFAULT 0, eligiendo INTEGER NOT NULL DEFAULT 0
+      ) WITHOUT ROWID;`);
+    const valor = JSON.stringify({ ...propuesta(1, "Gallo", "tempestita"), apodos: [] });
+    sql.exec("INSERT INTO propuestas (codigo, creada, valor, abierta) VALUES ('vieja', ?, ?, 0), ('reciente', ?, ?, 0)",
+      AHORA.getTime() - 91 * DIA, valor, AHORA.getTime() - 10 * DIA, valor);
+    migrarPropuestas(sql);
+    migrarPropuestas(sql);
+  });
+  expect((await estado.propuestas(AHORA.getTime())).map((p) => p.codigo)).toEqual(["reciente"]);
+});
+
+const DIEZ_PALABRAS = ["aureolita", "briznita", "centellita", "dorsalita", "estelita", "fulgorita",
+  "granizita", "hiedrita", "islita", "juncalita"];
+
+test("A5-06: el cupo de cinco palabras es por día de Guatemala, no por llamada", async () => {
+  const r = red();
+  await anotarNoEncontrados(entorno, DIEZ_PALABRAS, AHORA);
+  await anotarNoEncontrados(entorno, DIEZ_PALABRAS, AHORA);
+  // Las 9:00 y las 23:59 del mismo día de Guatemala.
+  for (const ahora of [AHORA, new Date("2026-12-05T05:59:00Z")]) expect((await atenderProponer(entorno, { ids: [] }, ahora)).status).toBe(200);
+  expect(r.envios).toHaveLength(5);
+  expect(r.envios.every((e) => e.chat_id === ADMIN)).toBe(true);
+  // A las 00:00 de Guatemala empieza otro día: salen las otras cinco, y ninguna repetida.
+  expect((await atenderProponer(entorno, { ids: [] }, new Date("2026-12-05T06:00:00Z"))).status).toBe(200);
+  expect(r.envios).toHaveLength(10);
+  expect(new Set(r.envios.map((e) => e.text)).size).toBe(10);
+  expect(await estadoGlobal(entorno).aprobados()).toEqual({});
+});
+
+test("A5-06: dos llamadas simultáneas no entregan dos veces la misma palabra ni pasan del cupo", async () => {
+  const r = red();
+  await anotarNoEncontrados(entorno, DIEZ_PALABRAS, AHORA);
+  await anotarNoEncontrados(entorno, DIEZ_PALABRAS, AHORA);
+  await Promise.all([atenderProponer(entorno, { ids: [] }, AHORA), atenderProponer(entorno, { ids: [] }, AHORA)]);
+  expect(r.envios).toHaveLength(5);
+  expect(new Set(r.envios.map((e) => e.text)).size).toBe(5);
+  expect(await (await chatAdmin()).propuestas()).toHaveLength(5);
+});
+
+test("A5-06: una palabra que no se pudo entregar no gasta cupo", async () => {
+  const r = red({ envio: (n) => (n === 1 ? RECHAZO() : Response.json({ ok: true, result: {} })) });
+  await anotarNoEncontrados(entorno, DIEZ_PALABRAS, AHORA);
+  await anotarNoEncontrados(entorno, DIEZ_PALABRAS, AHORA);
+  await atenderProponer(entorno, { ids: [] }, AHORA);
+  await atenderProponer(entorno, { ids: [] }, AHORA);
+  expect(r.envios).toHaveLength(6);
+  expect(await (await chatAdmin()).propuestas()).toHaveLength(5);
+});
+
 test("otro dueño no agrega, quita ni reutiliza código de apodo como voz", async () => {
   const r = red();
   await estadoGlobal(entorno).cambiarAprobados({ firmamento: 1 }, AHORA.getTime());
@@ -487,3 +623,143 @@ test("semana antepasada cambia el lunes a las 00:00 de Guatemala, incluso al cru
   expect(resolverPeriodo(periodo, new Date("2027-01-04T06:00:00Z"))).toMatchObject({ desde: "2026-12-21", hasta: "2026-12-27" });
 });
 
+test("A5-10: de dos aprobaciones simultáneas del mismo apodo queda la primera, y la segunda recibe el conflicto", async () => {
+  const r = red();
+  const global = estadoGlobal(entorno);
+  let lecturas = 0;
+  let abrir!: () => void;
+  const barrera = new Promise<void>((resolver) => { abrir = resolver; });
+  // Las dos aprobaciones leen el mapa vacío antes de que ninguna escriba.
+  const conBarrera = { ...entorno, GLOBAL: {
+    getByName: () => ({
+      aprobados: async () => {
+        const antes = await global.aprobados();
+        lecturas++;
+        if (lecturas === 2) abrir();
+        await barrera;
+        return antes;
+      },
+      cambiarAprobados: (...argumentos: Parameters<typeof global.cambiarAprobados>) => global.cambiarAprobados(...argumentos),
+    }),
+  } as unknown as Env["GLOBAL"] };
+  await entregar(entorno, ADMIN, propuesta(1, "Gallo", "briznita"), AHORA);
+  await entregar(entorno, ADMIN, propuesta(4, "Michelada", "briznita"), AHORA);
+  const botones = r.envios.map((m) => m.reply_markup!.inline_keyboard[0]![0]!.callback_data!);
+  await Promise.all(botones.map((data, i) =>
+    procesarBoton(conBarrera, 70 + i, rawBoton(ADMIN, data), new Date(AHORA.getTime() + i))));
+  expect(lecturas).toBe(2);
+  const aprobados = await global.aprobados();
+  expect(Object.keys(aprobados)).toEqual(["briznita"]);
+  const ganador = aprobados.briznita === 1 ? "Gallo" : "Michelada";
+  const textos = r.envios.slice(2).map((e) => e.text).sort();
+  expect(textos).toEqual([textoGuardado(["briznita"], ganador), textoNoVale("briznita", "diccionario")].sort());
+  // Una sola escritura: una sola versión de respaldo.
+  expect((await env.ESTADO.list({ prefix: "sinonimos:respaldo:" })).keys).toHaveLength(1);
+});
+
+test("A5-10: la exclusividad es del objeto global: con otra escritura o en plural sigue siendo el mismo apodo", async () => {
+  const global = estadoGlobal(entorno);
+  expect(await global.cambiarAprobados({ briznita: 1 }, AHORA.getTime())).toEqual({ conflictos: [] });
+  expect(await global.cambiarAprobados({ briznitas: 4, "Briznita": 4, centellita: 4 }, AHORA.getTime() + 1))
+    .toEqual({ conflictos: ["briznitas", "Briznita"] });
+  expect(await global.aprobados()).toEqual({ briznita: 1, centellita: 4 });
+  // El mismo producto otra vez no es un conflicto, y no escribe nada.
+  expect(await global.cambiarAprobados({ briznita: 1, briznitas: 1 }, AHORA.getTime() + 2)).toEqual({ conflictos: [] });
+  expect((await env.ESTADO.list({ prefix: "sinonimos:respaldo:" })).keys).toHaveLength(2);
+  // Quitarlo lo deja libre para otro producto.
+  expect(await global.cambiarAprobados({ briznita: null }, AHORA.getTime() + 3)).toEqual({ conflictos: [] });
+  expect(await global.cambiarAprobados({ briznita: 4 }, AHORA.getTime() + 4)).toEqual({ conflictos: [] });
+  expect(await global.aprobados()).toEqual({ briznita: 4, centellita: 4 });
+});
+
+test("A5-10: lo recién aprobado vale aunque el objeto global se reinicie antes de que KV lo muestre", async () => {
+  const global = estadoGlobal(entorno);
+  await global.cambiarAprobados({ briznita: 1 }, AHORA.getTime());
+  // KV todavía muestra el mapa anterior, y el objeto arranca de nuevo, sin memoria.
+  await env.ESTADO.delete("sinonimos:aprobados");
+  await runInDurableObject(global, (_objeto: EstadoGlobal, ctx) => { ctx.abort("reinicio de prueba"); }).catch(() => undefined);
+  const otra = estadoGlobal(entorno);
+  expect(await otra.aprobados()).toEqual({ briznita: 1 });
+  expect(await otra.cambiarAprobados({ briznita: 4 }, AHORA.getTime() + 1)).toEqual({ conflictos: ["briznita"] });
+});
+
+test("A5-11: dos cambios en el mismo milisegundo dejan dos versiones de respaldo, cada una 90 días", async () => {
+  const global = estadoGlobal(entorno);
+  await Promise.all([
+    global.cambiarAprobados({ briznita: 1 }, AHORA.getTime()),
+    global.cambiarAprobados({ centellita: 4 }, AHORA.getTime()),
+  ]);
+  expect(await global.aprobados()).toEqual({ briznita: 1, centellita: 4 });
+  const { keys } = await env.ESTADO.list({ prefix: "sinonimos:respaldo:" });
+  expect(keys).toHaveLength(2);
+  for (const k of keys) {
+    expect(k.name).toMatch(/^sinonimos:respaldo:2026-12-04T15:00:00\.000Z:[0-9a-f]{8}-[0-9a-f-]{27}$/);
+    expect(Math.abs(k.expiration! - Date.now() / 1000 - 90 * DIA / 1000)).toBeLessThan(5);
+  }
+  const versiones = await Promise.all(keys.map((k) => env.ESTADO.get(k.name, "json")));
+  // El estado de antes del primer cambio sigue ahí.
+  expect(versiones).toEqual(expect.arrayContaining([{}, { briznita: 1 }]));
+});
+
+test("A5-12: una falla pasajera del modelo devuelve el id como pendiente y cuenta lo reservado para esa petición", async () => {
+  const { peticiones, enviados } = interceptarRed([{ http: 503 }]);
+  const res = await atenderProponer(entorno, { ids: [1] }, AHORA);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ faltan: [], pendientes: [1] });
+  expect(peticiones).toHaveLength(1);
+  expect(enviados.at(-1)?.text).toContain("el modelo no contestó bien. Lo intento otra vez en la próxima revisión.");
+  // No se sabe si el 503 se cobró: cuenta la cota de la petición, dentro del tope por producto.
+  const gasto = await gastoDelDiaMicro(entorno, AHORA);
+  expect(gasto).toBeGreaterThan(0);
+  expect(gasto).toBeLessThanOrEqual(50_000);
+  // Nada quedó guardado: la próxima ejecución lo puede volver a pedir.
+  expect(await (await chatAdmin()).propuestas()).toEqual([]);
+});
+
+test("A5-12: un rechazo del modelo es definitivo, no queda pendiente y no cuesta", async () => {
+  const { enviados } = interceptarRed([{ http: 401 }]);
+  const res = await atenderProponer(entorno, { ids: [1] }, AHORA);
+  expect(await res.json()).toEqual({ faltan: [], pendientes: [] });
+  expect(enviados.at(-1)?.text).toContain("el modelo no contestó bien.");
+  expect(enviados.at(-1)?.text).not.toContain("otra vez");
+  expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(0);
+});
+
+test("A5-12: sin presupuesto del día para propuestas, el producto queda pendiente", async () => {
+  await estadoGlobal(entorno).cargar("2026-12-04", "gasto-de-los-dueños", 250_000);
+  const { peticiones } = interceptarRed();
+  const res = await atenderProponer(entorno, { ids: [1] }, AHORA);
+  expect(await res.json()).toEqual({ faltan: [], pendientes: [1] });
+  expect(peticiones).toHaveLength(0);
+});
+
+test("A5-14: un apodo hecho con los nombres de otros productos, categorías o grupos del diccionario no pasa las reglas", () => {
+  const nuevo = producto(2, "Gallo lata");
+  const catalogo = [nuevo, producto(1, "Gallo"), producto(4, "Michelada"), { ...producto(5, "Cubetazo Gallo"), categoria: "Cubetazos" }];
+  for (const apodo of ["gallo michelada", "michelada gallo", "gallo y michelada", "gallos con micheladas", "licores michelada",
+    "cubetazos y licores", "cervezas cubetazos", "chelas micheladas", "firmamento michelada"]) {
+    expect(motivoDeRechazo(apodo, nuevo, catalogo, { firmamento: 1 }), apodo).toBe("compuesto");
+  }
+  // Un nombre con una palabra que no es de nadie sigue valiendo, y también uno propio de una sola pieza.
+  for (const apodo of ["latita gallera", "gallo enlatado", "michelata"]) expect(motivoDeRechazo(apodo, nuevo, catalogo, {}), apodo).toBeNull();
+});
+
+test("A5-14: un apodo no se reconoce a través de una coma ni de una y: la lista sigue siendo una lista", async () => {
+  const aprobados = { "gallo michelada": 2 };
+  for (const pregunta of ["¿Cuánto se vendió de Gallo, Michelada?", "¿Cuánto se vendió de Gallo y Michelada?",
+    "Gallo; Michelada", "¿Gallo? ¿Michelada?", "Gallo (Michelada)"]) {
+    expect(apodosEn(pregunta, aprobados), pregunta).toEqual([]);
+  }
+  expect(apodosEn("¿Cuánto se vendió de Gallo Michelada, y de Corona?", aprobados)).toEqual(["gallo michelada"]);
+
+  const pregunta = "¿Cuánto se vendió de Gallo, Michelada?";
+  const ejecutar = vi.fn(async (_nombre: string, _argumentos: unknown) => ({ productos: [] }));
+  await busquedaPrevia(pregunta, ejecutar, 5_000, Date.now, apodosEn(pregunta, aprobados));
+  expect(ejecutar.mock.calls.map(([, argumentos]) => argumentos)).not.toContainEqual({ texto: "gallo michelada" });
+});
+
+test("A5-14: al quitar un apodo del texto, las comas de la lista se conservan para el diccionario", () => {
+  const texto = "¿Cuánto se vendió de relampaguito, Gallo, Michelada?";
+  expect(sinApodos(texto, ["relampaguito"]).split(",").map((t) => t.trim()).filter(Boolean))
+    .toEqual(["cuanto se vendio de", "gallo", "michelada"]);
+});

@@ -12,7 +12,7 @@ import { codigoDeError, type Resultado } from "../modelo";
 import { registrar } from "../registro";
 import { enviarArchivo, enviarMensaje, type Plazo } from "../telegram";
 import { momentoGuatemala } from "../topes";
-import { clave, diceElApodo, estaEnElDiccionario, type Aprobados } from "./validar";
+import { clave, diceElApodo, estaEnElDiccionario, trozosDe, type Aprobados } from "./validar";
 
 /** Se leen una vez por mensaje. */
 export const leerAprobados = (env: Env, plazo?: Plazo): Promise<Aprobados> => aTiempo<Aprobados>(estadoGlobal(env).aprobados(), plazo);
@@ -23,9 +23,12 @@ export function apodosEn(texto: string, aprobados: Aprobados): string[] {
   return dichos.filter((a, i) => !dichos.slice(0, i).some((largo) => diceElApodo(largo, a)));
 }
 
-/** El texto sin esos apodos: "cabrito cero" no es además "cabrito" para el diccionario. */
+/**
+ * El texto sin esos apodos: "cabrito cero" no es además "cabrito" para el diccionario. Los trozos
+ * de una lista siguen separados por comas (A5-14): el diccionario también las mira.
+ */
 export const sinApodos = (texto: string, apodos: readonly string[]) =>
-  apodos.reduce((resto, a) => resto.replaceAll(` ${clave(a)} `, " , "), ` ${clave(texto)} `);
+  trozosDe(texto).map((trozo) => apodos.reduce((resto, a) => resto.replaceAll(` ${clave(a)} `, " , "), ` ${trozo} `)).join(",");
 
 /**
  * `buscar_productos` con los apodos aprobados. Solo cambia el resultado si el texto dice uno y

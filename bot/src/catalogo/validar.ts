@@ -22,7 +22,7 @@ export interface Producto {
 /** Los apodos ya aprobados y el id de su producto (KV `sinonimos:aprobados`, plan §2). */
 export type Aprobados = Readonly<Record<string, number>>;
 
-export type Motivo = "corto" | "largo" | "generico" | "diccionario" | "categoria" | "producto";
+export type Motivo = "corto" | "largo" | "generico" | "diccionario" | "categoria" | "producto" | "compuesto";
 
 export const MIN_LETRAS = 3;
 export const MAX_APODO = 40;
@@ -45,6 +45,36 @@ const esGenerica = (palabra: string) => GENERICAS.has(palabra) || /^[0-9]+$/.tes
 const DICCIONARIO: ReadonlySet<string> = new Set(
   [...SINONIMOS_PRODUCTOS, ...SINONIMOS_INTENCIONES, ...SINONIMOS_PERIODOS].flatMap((e) => e.frases.map(clave)),
 );
+
+/** Las frases con que el diccionario nombra un producto, una categoría o un grupo de categorías («cerveza» es Cervezas y Cubetazos). */
+const NOMBRES_DEL_DICCIONARIO: ReadonlySet<string> = new Set(SINONIMOS_PRODUCTOS.flatMap((e) => e.frases.map(clave)));
+
+/**
+ * ¿El apodo es una lista de nombres? Sus palabras se reparten enteras en dos o más nombres de
+ * `nombres` (ya como `clave`), con o sin palabras de enlace entre ellos («gallo michelada»,
+ * «ron y cola»). Un apodo así se confunde con una pregunta por varias cosas (A5-14).
+ */
+function juntaNombres(apodo: string, nombres: ReadonlySet<string>): boolean {
+  const palabras = clave(apodo).split(" ").filter(Boolean);
+  const largos = [...new Set([...nombres].map((n) => n.split(" ").length))];
+  /** Desde la palabra `i`, cuántos nombres como mucho caben hasta el final; -1 si no se puede repartir. */
+  const memoria = new Map<number, number>();
+  const desde = (i: number): number => {
+    if (i === palabras.length) return 0;
+    const sabido = memoria.get(i);
+    if (sabido !== undefined) return sabido;
+    let mejor = -1;
+    for (const largo of largos) {
+      if (i + largo > palabras.length || !nombres.has(palabras.slice(i, i + largo).join(" "))) continue;
+      const resto = desde(i + largo);
+      if (resto >= 0) mejor = Math.max(mejor, resto + 1);
+    }
+    if (esGenerica(palabras[i]!)) mejor = Math.max(mejor, desde(i + 1));
+    memoria.set(i, mejor);
+    return mejor;
+  };
+  return desde(0) >= 2;
+}
 
 /** ¿El diccionario del repositorio ya tiene esta frase? Entonces gana sobre un apodo aprobado. */
 export const estaEnElDiccionario = (apodo: string) => DICCIONARIO.has(clave(apodo));
@@ -73,12 +103,30 @@ export function motivoDeRechazo(
   const choca = (p: Producto) => (p.id === producto?.id
     ? clave(p.nombre) === buscado
     : formas.some((f) => clave(p.nombre) === clave(f) || esCoincidenciaDirecta(textoDeBusqueda(f), p.nombre)));
-  return catalogo.some(choca) ? "producto" : null;
+  if (catalogo.some(choca)) return "producto";
+  // Varios nombres juntos: de otros productos, de categorías, del diccionario (también sus grupos) o apodos ya aprobados.
+  const nombres = new Set([
+    ...catalogo.filter((p) => p.id !== producto?.id).map((p) => clave(p.nombre)), ...catalogo.map((p) => clave(p.categoria)),
+    ...NOMBRES_DEL_DICCIONARIO, ...ocupadas,
+  ]);
+  nombres.delete("");
+  return juntaNombres(apodo, nombres) ? "compuesto" : null;
 }
 
-/** ¿El texto dice el apodo, palabra por palabra, como lo reconocería el diccionario? */
+/** Los signos que separan las cosas de una lista: lo que está a un lado y al otro no forma una misma frase. */
+const SEPARADORES = /[,;\n\r¿?¡!()]+/;
+
+/** Los trozos de un texto entre esos signos, cada uno como lo compara el diccionario (`clave`). */
+export const trozosDe = (texto: string) => texto.split(SEPARADORES).map(clave).filter((t) => t !== "");
+
+/**
+ * ¿El texto dice el apodo, palabra por palabra, como lo reconocería el diccionario? Las palabras
+ * tienen que ir seguidas y en el mismo trozo de la lista (A5-14): «Gallo, Michelada» nombra dos
+ * cosas y no dice «gallo michelada». La «y» es una palabra más, así que «Gallo y Michelada» tampoco.
+ */
 export function diceElApodo(texto: string, apodo: string): boolean {
-  return ` ${clave(texto)} `.includes(` ${clave(apodo)} `);
+  const buscado = ` ${clave(apodo)} `;
+  return trozosDe(texto).some((trozo) => ` ${trozo} `.includes(buscado));
 }
 
 /**

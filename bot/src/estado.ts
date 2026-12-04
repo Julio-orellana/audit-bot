@@ -22,7 +22,7 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import type { Apodo } from "./catalogo/proponer";
-import type { Aprobados } from "./catalogo/validar";
+import { clave, type Aprobados } from "./catalogo/validar";
 import type { Env } from "./env";
 import type { Plazo } from "./telegram";
 
@@ -152,8 +152,41 @@ export interface PropuestaGuardada extends Propuesta {
   recordada: boolean;
 }
 
-/** Una propuesta cerrada se recuerda este tiempo, para no proponer otra vez lo que Julio rechazó. */
-const RECORDAR_PROPUESTA_MS = 90 * 86_400_000;
+const DIA_MS = 86_400_000;
+/** Una propuesta cerrada se recuerda este tiempo desde que se cerró, para no proponer otra vez lo que Julio rechazó. */
+export const RECORDAR_PROPUESTA_MS = 90 * DIA_MS;
+/** Los días que una propuesta espera abierta; al cumplirlos se archiva sin guardar nada (004 R6). */
+export const DIAS_ARCHIVO = 7;
+
+/** El número del día de Guatemala, que no cambia de hora (UTC−6). */
+export const diaDeGuatemala = (ms: number) => Math.floor((ms - 6 * 3_600_000) / DIA_MS);
+/** ¿La propuesta ya cumplió sus días? Se cuentan días de Guatemala: llega unos minutos después de la revisión de la mañana. */
+export const propuestaVencida = (creada: number, ahora: number) => diaDeGuatemala(ahora) - diaDeGuatemala(creada) >= DIAS_ARCHIVO;
+
+/** Cómo se guarda una propuesta nueva. */
+export interface OpcionesPropuesta {
+  /** Es la que recibe `agregar:`. */
+  eligiendo?: boolean;
+  /**
+   * No se guarda si ya hay una que se recuerda de lo mismo (A5-06): del mismo producto o, si es
+   * una palabra no encontrada, con ese apodo.
+   */
+  unica?: boolean;
+  /** Cuántas propuestas de palabras no encontradas caben en un día de Guatemala (A5-06). */
+  maxPalabras?: number;
+}
+
+/** `repetida` y `cupo`: no se guardó, y no hay que enviarla. */
+export type PropuestaAnotada = "guardada" | "repetida" | "cupo";
+
+/**
+ * Agrega a la tabla de propuestas la columna `cerrada` (A5-05): cuándo se aprobó, se rechazó o se
+ * archivó. `CREATE TABLE IF NOT EXISTS` no cambia una tabla que ya existe.
+ */
+export function migrarPropuestas(sql: SqlStorage): void {
+  const columnas = sql.exec<{ name: string }>("PRAGMA table_info(propuestas)").toArray().map((c) => c.name);
+  if (!columnas.includes("cerrada")) sql.exec("ALTER TABLE propuestas ADD COLUMN cerrada INTEGER");
+}
 
 export class EstadoChat extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -167,9 +200,11 @@ export class EstadoChat extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS voz (id TEXT PRIMARY KEY, texto TEXT NOT NULL, en INTEGER NOT NULL, usada TEXT) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS propuestas (
         codigo TEXT PRIMARY KEY, creada INTEGER NOT NULL, valor TEXT NOT NULL,
-        abierta INTEGER NOT NULL DEFAULT 1, recordada INTEGER NOT NULL DEFAULT 0, eligiendo INTEGER NOT NULL DEFAULT 0
+        abierta INTEGER NOT NULL DEFAULT 1, recordada INTEGER NOT NULL DEFAULT 0, eligiendo INTEGER NOT NULL DEFAULT 0,
+        cerrada INTEGER
       ) WITHOUT ROWID;
     `);
+    migrarPropuestas(ctx.storage.sql);
   }
 
   /**
@@ -281,14 +316,48 @@ export class EstadoChat extends DurableObject<Env> {
 
   // ---------------------------------------------------------------- propuestas de apodos (004)
 
-  /** Guarda una propuesta nueva. Con `eligiendo`, es la que recibe `agregar:`. */
-  guardarPropuesta(codigo: string, propuesta: Propuesta, creada: number, eligiendo = false): void {
+  /**
+   * Antes de leer o cambiar una propuesta (A5-04 y A5-05), con la hora de quien llama: archiva las
+   * abiertas que ya cumplieron sus días, aunque la revisión de la mañana no haya corrido, y borra
+   * las cerradas que ya no se recuerdan. El plazo de las cerradas corre desde que se cerraron.
+   */
+  private ponerAlDia(ahora: number): void {
     const { sql } = this.ctx.storage;
-    sql.exec("DELETE FROM propuestas WHERE creada < ?", creada - RECORDAR_PROPUESTA_MS);
+    for (const { codigo, creada } of sql.exec<{ codigo: string; creada: number }>("SELECT codigo, creada FROM propuestas WHERE abierta = 1").toArray()) {
+      if (!propuestaVencida(creada, ahora)) continue;
+      // Se archivó al cumplir los días, no cuando alguien lo notó.
+      sql.exec("UPDATE propuestas SET abierta = 0, cerrada = ? WHERE codigo = ?", Math.min(ahora, creada + DIAS_ARCHIVO * DIA_MS), codigo);
+    }
+    sql.exec("DELETE FROM propuestas WHERE abierta = 0 AND COALESCE(cerrada, creada) <= ?", ahora - RECORDAR_PROPUESTA_MS);
+  }
+
+  /**
+   * Guarda una propuesta nueva. Comprobar que no está repetida, que cabe en el cupo de palabras
+   * del día y guardarla es una sola operación (A5-06): de dos llamadas simultáneas con lo mismo,
+   * pasa una.
+   */
+  guardarPropuesta(codigo: string, propuesta: Propuesta, creada: number, opciones: OpcionesPropuesta = {}, vence?: number): PropuestaAnotada {
+    vigente(vence);
+    this.ponerAlDia(creada);
+    const { sql } = this.ctx.storage;
+    const { eligiendo = false, unica = false, maxPalabras } = opciones;
+    const esPalabra = propuesta.producto === null;
+    if (unica || (esPalabra && maxPalabras !== undefined)) {
+      const guardadas = this.propuestas();
+      const suyos = new Set(propuesta.apodos.map((a) => a.apodo));
+      const repetida = esPalabra
+        ? guardadas.some((g) => g.apodos.some((a) => suyos.has(a.apodo)))
+        : guardadas.some((g) => g.producto?.id === propuesta.producto!.id);
+      if (unica && repetida) return "repetida";
+      const hoy = diaDeGuatemala(creada);
+      const palabrasDeHoy = guardadas.filter((g) => g.producto === null && diaDeGuatemala(g.creada) === hoy).length;
+      if (esPalabra && maxPalabras !== undefined && palabrasDeHoy >= maxPalabras) return "cupo";
+    }
     sql.exec(
       "INSERT INTO propuestas (codigo, creada, valor, eligiendo) VALUES (?, ?, ?, ?)",
       codigo, creada, JSON.stringify(propuesta), eligiendo ? creada : 0,
     );
+    return "guardada";
   }
 
   /** No se pudo entregar: como si no se hubiera propuesto. */
@@ -296,8 +365,9 @@ export class EstadoChat extends DurableObject<Env> {
     this.ctx.storage.sql.exec("DELETE FROM propuestas WHERE codigo = ?", codigo);
   }
 
-  /** Las abiertas y las cerradas que todavía se recuerdan. */
-  propuestas(): PropuestaGuardada[] {
+  /** Las abiertas y las cerradas que todavía se recuerdan. Con `ahora`, primero se ponen al día. */
+  propuestas(ahora?: number): PropuestaGuardada[] {
+    if (ahora !== undefined) this.ponerAlDia(ahora);
     return this.ctx.storage.sql.exec<{ codigo: string; creada: number; valor: string; abierta: number; recordada: number }>(
       "SELECT codigo, creada, valor, abierta, recordada FROM propuestas ORDER BY creada",
     ).toArray().map(({ valor, ...f }) => ({ ...JSON.parse(valor) as Propuesta, ...f, abierta: f.abierta === 1, recordada: f.recordada === 1 }));
@@ -305,9 +375,12 @@ export class EstadoChat extends DurableObject<Env> {
 
   /**
    * Julio está eligiendo en esta propuesta. Con `cambio`, marca o desmarca un apodo (por su lugar
-   * en la lista) o agrega uno nuevo (por su texto). `null` si ya se cerró.
+   * en la lista) o agrega uno nuevo (por su texto). `null` si ya se cerró o venció: el vencimiento
+   * se comprueba aquí mismo, con la hora del toque (A5-04).
    */
-  elegir(codigo: string, en: number, cambio?: { apodo: number | string; marcado: boolean }): Propuesta | null {
+  elegir(codigo: string, en: number, cambio?: { apodo: number | string; marcado: boolean }, vence?: number): Propuesta | null {
+    vigente(vence);
+    this.ponerAlDia(en);
     const { sql } = this.ctx.storage;
     const fila = sql.exec<{ valor: string }>("SELECT valor FROM propuestas WHERE codigo = ? AND abierta = 1", codigo).toArray()[0];
     if (fila === undefined) return null;
@@ -322,25 +395,31 @@ export class EstadoChat extends DurableObject<Env> {
     return propuesta;
   }
 
-  /** La última propuesta abierta en la que Julio tocó Elegir: la que recibe `agregar:`. */
-  enEleccion(): { codigo: string; producto: Propuesta["producto"] } | null {
+  /** La última propuesta abierta y vigente en la que Julio tocó Elegir: la que recibe `agregar:`. */
+  enEleccion(ahora: number): { codigo: string; producto: Propuesta["producto"] } | null {
+    this.ponerAlDia(ahora);
     const fila = this.ctx.storage.sql.exec<{ codigo: string; valor: string }>(
       "SELECT codigo, valor FROM propuestas WHERE abierta = 1 AND eligiendo > 0 ORDER BY eligiendo DESC LIMIT 1",
     ).toArray()[0];
     return fila === undefined ? null : { codigo: fila.codigo, producto: (JSON.parse(fila.valor) as Propuesta).producto };
   }
 
-  /** Gasta el código: de dos toques simultáneos, la propuesta la recibe uno. `null` si ya se cerró. */
-  cerrarPropuesta(codigo: string): Propuesta | null {
+  /**
+   * Gasta el código: de dos toques simultáneos, la propuesta la recibe uno. `null` si ya se cerró
+   * o venció: el vencimiento se comprueba en esta misma operación, con la hora del toque (A5-04).
+   */
+  cerrarPropuesta(codigo: string, ahora: number, vence?: number): Propuesta | null {
+    vigente(vence);
+    this.ponerAlDia(ahora);
     const fila = this.ctx.storage.sql.exec<{ valor: string }>(
-      "UPDATE propuestas SET abierta = 0 WHERE codigo = ? AND abierta = 1 RETURNING valor", codigo,
+      "UPDATE propuestas SET abierta = 0, cerrada = ? WHERE codigo = ? AND abierta = 1 RETURNING valor", ahora, codigo,
     ).toArray()[0];
     return fila === undefined ? null : JSON.parse(fila.valor) as Propuesta;
   }
 
-  /** No se pudo guardar lo que Julio eligió: el código vuelve a valer. */
+  /** No se pudo guardar lo que Julio eligió: el código vuelve a valer, mientras no venza. */
   reabrirPropuesta(codigo: string): void {
-    this.ctx.storage.sql.exec("UPDATE propuestas SET abierta = 1 WHERE codigo = ?", codigo);
+    this.ctx.storage.sql.exec("UPDATE propuestas SET abierta = 1, cerrada = NULL WHERE codigo = ?", codigo);
   }
 
   /** El recordatorio ya se le envió. */
@@ -398,9 +477,15 @@ const KV_AL_DIA_MS = 120_000;
 /** KV acepta una escritura por segundo en la misma clave. */
 const ESPERA_KV_MS = 1_100;
 
+/** Lo que no se guardó de un cambio de apodos. */
+export interface CambioDeApodos {
+  /** Apodos que ya tiene OTRO producto (A5-10): se conserva la asignación que llegó primero. */
+  conflictos: string[];
+}
+
 export class EstadoGlobal extends DurableObject<Env> {
-  /** Lo último que se escribió en `CLAVE_APROBADOS`, y cuándo. */
-  private escrito: { aprobados: Aprobados; en: number } | undefined;
+  /** Lo último que se escribió en `CLAVE_APROBADOS`, y cuándo. `null`: todavía no se ha mirado si hay algo guardado. */
+  private escrito: { aprobados: Aprobados; en: number } | undefined | null = null;
   private cambios: Promise<unknown> = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -419,6 +504,7 @@ export class EstadoGlobal extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS aprendizaje (
         id INTEGER PRIMARY KEY, chat TEXT NOT NULL, valor BLOB NOT NULL, vence INTEGER NOT NULL, caso INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS apodos_escritos (unica INTEGER PRIMARY KEY CHECK (unica = 1), valor TEXT NOT NULL, en INTEGER NOT NULL);
     `);
   }
 
@@ -508,28 +594,65 @@ export class EstadoGlobal extends DurableObject<Env> {
     return fila === undefined ? null : { ...fila, nombres: JSON.parse(fila.nombres) as string[] };
   }
 
-  /** Los apodos aprobados (004 R7), con el último cambio. */
+  /**
+   * Los apodos aprobados (004 R7), con el último cambio. Lo recién escrito vale aunque KV todavía
+   * no lo muestre y aunque el objeto se haya reiniciado: queda también en su almacenamiento.
+   */
   async aprobados(): Promise<Aprobados> {
+    if (this.escrito === null) {
+      const fila = this.ctx.storage.sql.exec<{ valor: string; en: number }>("SELECT valor, en FROM apodos_escritos").toArray()[0];
+      this.escrito = fila === undefined ? undefined : { aprobados: JSON.parse(fila.valor) as Aprobados, en: fila.en };
+    }
     if (this.escrito !== undefined && Date.now() - this.escrito.en < KV_AL_DIA_MS) return this.escrito.aprobados;
     return await this.env.ESTADO.get<Aprobados>(CLAVE_APROBADOS, "json") ?? {};
   }
 
   /**
-   * Guarda apodos, o los borra con `null`. Antes deja en KV la versión anterior, con la fecha (R8).
-   * Los cambios van en fila: dos seguidos no se pisan.
+   * Guarda apodos, o los borra con `null`. Los cambios van en fila: dos seguidos no se pisan.
+   *
+   * La exclusividad se comprueba aquí, en el mismo turno que escribe (A5-10): un apodo que ya
+   * tiene otro producto —comparado como lo compara el diccionario, sin tildes ni plurales— no se
+   * guarda y vuelve en `conflictos`. Así, de dos aprobaciones simultáneas del mismo apodo queda
+   * la que llegó primero y la otra se entera.
+   *
+   * Antes de escribir deja en KV la versión anterior (R8), 90 días, con la fecha y un
+   * identificador propio: dos cambios en el mismo milisegundo son dos versiones (A5-11). Si no
+   * cambia nada, no escribe. Pasado `vence` no hace nada (A5-08).
    */
-  cambiarAprobados(cambio: Readonly<Record<string, number | null>>, ahora: number): Promise<void> {
-    const hecho = this.cambios.then(async () => {
+  cambiarAprobados(cambio: Readonly<Record<string, number | null>>, ahora: number, vence?: number): Promise<CambioDeApodos> {
+    const hecho = this.cambios.then(async (): Promise<CambioDeApodos> => {
+      vigente(vence);
       const antes = await this.aprobados();
-      const despues = Object.fromEntries(Object.entries({ ...antes, ...cambio }).filter(([, id]) => id !== null)) as Aprobados;
+      const despues: Record<string, number> = { ...antes };
+      for (const [apodo, id] of Object.entries(cambio)) if (id === null) delete despues[apodo];
+      const duenos = new Map(Object.entries(despues).map(([apodo, id]) => [clave(apodo), id]));
+      const conflictos: string[] = [];
+      for (const [apodo, id] of Object.entries(cambio)) {
+        if (id === null) continue;
+        const dueno = duenos.get(clave(apodo));
+        if (dueno === undefined) {
+          despues[apodo] = id;
+          duenos.set(clave(apodo), id);
+        } else if (dueno !== id) conflictos.push(apodo);
+        // Si ya era de este producto, con esta escritura o con otra, no hay nada que cambiar.
+      }
+      const igual = Object.keys(antes).length === Object.keys(despues).length && Object.entries(despues).every(([a, id]) => antes[a] === id);
+      if (igual) return { conflictos };
+
       const { ESTADO } = this.env;
-      await ESTADO.put(PREFIJO_RESPALDO + new Date(ahora).toISOString(), JSON.stringify(antes), { expirationTtl: TTL_RESPALDO_S });
+      await ESTADO.put(
+        `${PREFIJO_RESPALDO}${new Date(ahora).toISOString()}:${crypto.randomUUID()}`, JSON.stringify(antes), { expirationTtl: TTL_RESPALDO_S },
+      );
       const escribir = () => ESTADO.put(CLAVE_APROBADOS, JSON.stringify(despues));
       await escribir().catch(async () => {
         await scheduler.wait(ESPERA_KV_MS);
         await escribir();
       });
       this.escrito = { aprobados: despues, en: Date.now() };
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO apodos_escritos (unica, valor, en) VALUES (1, ?, ?)", JSON.stringify(despues), this.escrito.en,
+      );
+      return { conflictos };
     });
     this.cambios = hecho.catch(() => undefined);
     return hecho;

@@ -165,7 +165,8 @@ RECUPERAR = "Recuperar la lista de productos conocidos"
 REVISAR = "Revisar el catálogo"
 GUARDAR = "Guardar la lista de productos conocidos"
 APODOS = "Pedir apodos al bot"
-DEL_CATALOGO = [RECUPERAR, REVISAR, GUARDAR, APODOS]
+# Los apodos van antes de guardar: sacan de la lista los que el bot ya atendió (auditoría A5-12).
+DEL_CATALOGO = [RECUPERAR, REVISAR, APODOS, GUARDAR]
 
 
 def test_el_catalogo_va_despues_del_reporte_y_de_sus_marcas(pasos):
@@ -225,8 +226,16 @@ def test_la_lista_vive_en_la_cache_y_no_en_el_repositorio(pasos):
 def test_los_apodos_se_piden_una_vez_al_dia_y_sin_mostrar_ids(pasos):
     paso = _paso(pasos, APODOS)
     afirmar_igual(paso["if"], "${{ !cancelled() && steps.catalogo.outputs.guardar == 'true' }}", "una vez al día, haya o no productos nuevos")
-    afirmar("outputs" not in str(paso["env"]), "los ids van en un archivo: GitHub muestra `env` en el registro público")
+    afirmar("outputs" not in str(paso["env"]), "los ids van en la lista cifrada: GitHub muestra `env` en el registro público")
     afirmar_igual(paso["run"].strip(), "python -m reporte.apodos", "pide los apodos")
+
+
+def test_a5_12_la_cola_de_apodos_se_guarda_despues_de_pedirlos_y_aunque_ese_paso_falle(pasos):
+    nombres = [p.get("name") for p in pasos]
+    afirmar(nombres.index(APODOS) < nombres.index(GUARDAR), "primero se piden y después se guarda lo que quedó pendiente")
+    apodos, guardar = _paso(pasos, APODOS), _paso(pasos, GUARDAR)
+    afirmar(apodos["continue-on-error"] is True and "success()" not in guardar["if"], "guardar no depende de que los apodos salgan")
+    afirmar_igual(apodos["env"]["TELEGRAM_BOT_TOKEN"], "${{ secrets.TELEGRAM_BOT_TOKEN }}", "el token cifra la lista")
 
 
 def test_el_flujo_no_hace_commits(flujo, pasos):

@@ -92,7 +92,7 @@ describe("T5 · propuesta (R4)", () => {
 
   test("MODELO_PROPUESTA cambia el modelo", async () => {
     const { peticiones } = interceptarRed([idea([])]);
-    expect(await proponer(conAdmin({ MODELO_PROPUESTA: "gpt-6.2-sol" }), NUEVO, datos())).toBe("sin_apodos");
+    expect(await proponer(conAdmin({ MODELO_PROPUESTA: "gpt-6.2-sol" }), NUEVO, datos())).toEqual({ motivo: "sin_apodos", pendiente: false });
     expect(peticiones[0]!.cuerpo.model).toBe("gpt-6.2-sol");
   });
 
@@ -129,18 +129,20 @@ describe("T5 · propuesta (R4)", () => {
     const otroDia = new Date("2026-01-10T13:00:00Z");
     await sumarGasto(env, otroDia, 0.25);
     const { peticiones } = interceptarRed([idea(["truenito"])]);
-    expect(await proponer(conAdmin(), NUEVO, { ...datos(), ahora: otroDia })).toBe("presupuesto");
+    expect(await proponer(conAdmin(), NUEVO, { ...datos(), ahora: otroDia })).toEqual({ motivo: "presupuesto", pendiente: true });
     expect(peticiones).toHaveLength(0);
   });
 
-  test.each<[string, Paso]>([
-    ["un error HTTP", { http: 500 }],
-    ["texto que no es JSON", { texto: "Claro, aquí van" }],
-    ["otra forma", { texto: '{"apodos":"truenito"}' }],
-    ["un rechazo", { cuerpo: { status: "completed", output: [{ type: "message", content: [{ type: "refusal", refusal: "no" }] }], usage: { input_tokens: 9, output_tokens: 9 } } }],
-  ])("%s: sin propuesta, sin lanzar", async (_caso, paso) => {
+  test.each<[string, Paso, boolean]>([
+    ["un error del servidor del modelo, que queda pendiente (A5-12)", { http: 500 }, true],
+    ["demasiadas peticiones, que queda pendiente (A5-12)", { http: 429 }, true],
+    ["una clave que el modelo no acepta", { http: 401 }, false],
+    ["texto que no es JSON", { texto: "Claro, aquí van" }, false],
+    ["otra forma", { texto: '{"apodos":"truenito"}' }, false],
+    ["un rechazo", { cuerpo: { status: "completed", output: [{ type: "message", content: [{ type: "refusal", refusal: "no" }] }], usage: { input_tokens: 9, output_tokens: 9 } } }, false],
+  ])("%s: sin propuesta, sin lanzar", async (_caso, paso, pendiente) => {
     interceptarRed([paso]);
-    expect(await proponer(conAdmin(), NUEVO, datos())).toBe("falla");
+    expect(await proponer(conAdmin(), NUEVO, datos())).toEqual({ motivo: "falla", pendiente });
   });
 });
 
@@ -205,7 +207,7 @@ describe("T6 · POST /interno/proponer", () => {
     const registro = [vi.spyOn(console, "log"), vi.spyOn(console, "error")].map((e) => e.mockImplementation(() => undefined));
     const { enviados } = interceptarRed([idea(["michelín"]), ventas(4)]);
     const respuesta = await pedir({ ids: [4, 999] }, "interno-de-prueba");
-    expect([respuesta.status, await respuesta.json()]).toEqual([200, { faltan: [] }]);
+    expect([respuesta.status, await respuesta.json()]).toEqual([200, { faltan: [], pendientes: [] }]);
     expect(enviados.map((e) => e.chat_id)).toEqual([ADMIN]);
     expect(enviados[0]!.text).toBe(`Producto nuevo: "Michelada" (Preparadas)\nApodos propuestos:\n• michelin\n\n${TEXTOS_APODOS.ayuda}`);
     const [guardada] = await propuestas();
@@ -225,7 +227,7 @@ describe("T6 · POST /interno/proponer", () => {
     const gasto = await gastoDelDia(env, new Date());
     for (const entorno of [conAdmin({ HYPERDRIVE: undefined as never }), envCon("openai")]) {
       const respuesta = await pedir({ ids: [] }, "interno-de-prueba", entorno);
-      expect([respuesta.status, await respuesta.json()]).toEqual([200, { faltan: [] }]);
+      expect([respuesta.status, await respuesta.json()]).toEqual([200, { faltan: [], pendientes: [] }]);
     }
     expect(espia).not.toHaveBeenCalled();
     expect([await gastoDelDia(env, new Date()), await propuestas()]).toEqual([gasto, []]);
@@ -234,7 +236,7 @@ describe("T6 · POST /interno/proponer", () => {
   test("si falla, contesta 503 con los ids que no quedaron entregados", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const respuesta = await atenderProponer(conAdmin({ HYPERDRIVE: undefined as never }), { ids: [4, 1] }, AHORA);
-    expect([respuesta.status, await respuesta.json()]).toEqual([503, { faltan: [4, 1] }]);
+    expect([respuesta.status, await respuesta.json()]).toEqual([503, { faltan: [4, 1], pendientes: [] }]);
   });
 
   test.skipIf(!CON_BASE)("un día sin productos nuevos: las palabras con 2 se proponen sin llamar al modelo, y una sola vez", async () => {
@@ -253,7 +255,7 @@ describe("T6 · POST /interno/proponer", () => {
     const { enviados } = interceptarRed([{ http: 500 }]);
     await pedir({ ids: [4] }, "interno-de-prueba");
     expect(enviados.map((e) => e.text)).toEqual([
-      textoSinPropuesta([{ nombre: "Michelada", motivo: "falla" }]), textoPalabra("zumbador"),
+      textoSinPropuesta([{ nombre: "Michelada", motivo: "falla", pendiente: true }]), textoPalabra("zumbador"),
     ]);
     expect(await propuestas()).toMatchObject([{ producto: null, apodos: [{ apodo: "zumbador" }] }]);
     expect(await terminosRepetidos(env)).toEqual(["gallo"]);
@@ -263,7 +265,7 @@ describe("T6 · POST /interno/proponer", () => {
     const textos = [
       ADMIN_SIN_DATOS, textoPalabra("x"),
       textoPropuesta(NUEVO, [{ apodo: "truenito", advertencias: ["prueba_fallida", "sin_probar", "en_banco"] }]),
-      textoSinPropuesta((["presupuesto", "falla", "sin_apodos"] as const).map((motivo) => ({ nombre: "Trueno", motivo }))),
+      textoSinPropuesta((["presupuesto", "falla", "sin_apodos"] as const).flatMap((motivo) => [true, false].map((pendiente) => ({ nombre: "Trueno", motivo, pendiente })))),
     ];
     for (const texto of textos) expect(texto).not.toMatch(/[«»]/);
   });

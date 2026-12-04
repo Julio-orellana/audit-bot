@@ -39,9 +39,11 @@ nada: su registro queda en WARNING o más alto desde que arranca, igual que
 en el diario y en el PDF a pedido.
 
 Al terminar bien escribe `guardar=true` en `GITHUB_OUTPUT` para que el flujo
-guarde la lista en la caché. Los ids de los
-productos nuevos quedan en un archivo del runner (`NUEVOS`), no en la salida:
-GitHub la mostraría en el registro, que es público.
+guarde la lista en la caché. Los ids de los productos nuevos quedan dentro de
+la lista cifrada, en la cola de los que esperan su propuesta de apodos
+(`Estado.apodos`), no en la salida: GitHub la mostraría en el registro, que es
+público. `reporte/apodos.py` saca de esa cola los que el bot ya atendió; los
+demás siguen ahí para la próxima revisión (auditoría A5-12).
 """
 
 from __future__ import annotations
@@ -54,7 +56,7 @@ import re
 import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from datetime import date, datetime
 from pathlib import Path
 from typing import TextIO
@@ -83,8 +85,7 @@ from reporte.telegram import LARGO_MENSAJE, Telegram
 from reporte.textos import dia_mes, plural
 
 ESTADO = Path(__file__).resolve().parent / "estado" / "catalogo.bin"  # la ruta que cachea el flujo
-NUEVOS = "nuevos.txt"  # al lado de ESTADO; no va a la caché
-VERSION_ESTADO = 1  # si cambian los campos guardados, se sube y la lista se reinicia
+VERSION_ESTADO = 1  # si cambian los campos guardados de un producto, se sube y la lista se reinicia
 
 CATALOGO_NEGADO = f"La revisión del catálogo {ADMIN_FUERA_DE_LA_LISTA}"
 SIN_LISTA = "no había una lista guardada"
@@ -367,6 +368,9 @@ def partir(texto: str, largo: int = LARGO_MENSAJE) -> list[str]:
 class Estado:
     revisado: date  # día de Guatemala de la última revisión que terminó bien
     productos: dict[int, Producto]
+    # Los productos nuevos que esperan su propuesta de apodos (004-b): id → en cuántas
+    # ejecuciones se pidió sin lograrlo. Una lista guardada antes de A5-12 no la trae.
+    apodos: dict[int, int] = field(default_factory=dict)
 
 
 def _cifrador(token: str) -> Fernet:
@@ -381,9 +385,13 @@ def guardar_estado(ruta: Path, token: str, estado: Estado) -> None:
         "version": VERSION_ESTADO,
         "revisado": estado.revisado.isoformat(),
         "productos": [asdict(p) for _, p in sorted(estado.productos.items())],
+        "apodos_pendientes": {str(i): n for i, n in sorted(estado.apodos.items())},
     }
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    ruta.write_bytes(_cifrador(token).encrypt(json.dumps(contenido, ensure_ascii=False).encode("utf-8")))
+    # Entero o nada: si el proceso se corta a medias, queda la lista anterior y no una ilegible.
+    temporal = ruta.with_name(ruta.name + ".tmp")
+    temporal.write_bytes(_cifrador(token).encrypt(json.dumps(contenido, ensure_ascii=False).encode("utf-8")))
+    os.replace(temporal, ruta)
 
 
 def leer_estado(ruta: Path, token: str) -> tuple[Estado | None, str]:
@@ -397,7 +405,8 @@ def leer_estado(ruta: Path, token: str) -> tuple[Estado | None, str]:
         productos = {p.producto_id: p for p in map(Producto.de_fila, contenido["productos"])}
         if not productos:
             return None, LISTA_ILEGIBLE
-        return Estado(date.fromisoformat(contenido["revisado"]), productos), ""
+        apodos = {int(i): int(n) for i, n in contenido.get("apodos_pendientes", {}).items()}
+        return Estado(date.fromisoformat(contenido["revisado"]), productos, apodos), ""
     except (OSError, InvalidToken, ValueError, KeyError, TypeError):
         return None, LISTA_ILEGIBLE
 
@@ -417,14 +426,20 @@ def _causa(error: Exception) -> str:
     return str(error) if isinstance(error, ErrorCatalogo) else causa_segura(error)
 
 
-def _marcar_para_guardar(entorno: Mapping[str, str], cambios: Sequence[Cambio], estado: Path) -> None:
+def _marcar_para_guardar(entorno: Mapping[str, str]) -> None:
     salida = entorno.get("GITHUB_OUTPUT")
     if salida:
-        nuevos = [str(c.producto.producto_id) for c in cambios if c.tipo == NUEVO and c.producto.activo]
-        if nuevos:  # los lee `reporte/apodos.py` (004-b)
-            estado.with_name(NUEVOS).write_text(",".join(nuevos), encoding="utf-8")
         with open(salida, "a", encoding="utf-8") as f:
             f.write("guardar=true\n")
+
+
+def cola_de_apodos(anterior: Estado | None, cambios: Sequence[Cambio], actuales: Catalogo) -> dict[int, int]:
+    """Los productos que esperan apodos: los que ya esperaban y siguen activos, y los nuevos de hoy."""
+    cola = {i: n for i, n in (anterior.apodos if anterior else {}).items() if i in actuales and actuales[i].activo}
+    for cambio in cambios:
+        if cambio.tipo == NUEVO and cambio.producto.activo:
+            cola.setdefault(cambio.producto.producto_id, 0)
+    return cola
 
 
 def _enviar(telegram: Telegram, chat: str, textos_: Iterable[str]) -> None:
@@ -486,8 +501,8 @@ def main(
             _enviar(telegram, admin, partir(texto_aviso(cambios, encontradas, anterior.revisado)))
 
         # Solo ahora: si el aviso no salió, la lista anterior se queda y se vuelve a avisar.
-        guardar_estado(args.estado, token, Estado(hoy, actuales))
-        _marcar_para_guardar(entorno, cambios, args.estado)
+        guardar_estado(args.estado, token, Estado(hoy, actuales, cola_de_apodos(anterior, cambios, actuales)))
+        _marcar_para_guardar(entorno)
     except Exception as error:  # noqa: BLE001 — cualquier falla avisa a Julio, sin traza (R7)
         causa = _causa(error)
         registro(f"catálogo: no se pudo revisar: {causa}.")

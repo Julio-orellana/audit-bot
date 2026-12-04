@@ -8,8 +8,9 @@
  */
 import { reset } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { claveAclaracion, guardarAclaracion, type Opcion } from "../src/aclaracion";
+import { guardarAclaracion, type Opcion } from "../src/aclaracion";
 import type { Env } from "../src/env";
+import { estadoDelChat } from "../src/estado";
 import { procesar } from "../src/index";
 import { hashChat } from "../src/registro";
 import { claveUltima, consultasParaRecordar, guardarUltima, leerUltima, TTL_ULTIMA_S } from "../src/seguimiento";
@@ -18,6 +19,7 @@ import { gastoDelDia, gastoDelDiaMicro } from "../src/topes";
 import {
   DUENO, PROVEEDORES, SECRETO, TOKEN, URL_OPENAI, env, envCon, interceptarRed, llamar, periodo, solicitud, update,
   type Paso, type Peticion,
+  aclaracionGuardada,
 } from "./utiles";
 
 const CON_BASE = (env as unknown as { PRUEBAS_CON_BASE: string }).PRUEBAS_CON_BASE === "1";
@@ -44,7 +46,7 @@ const OPCIONES = [OPCION_VENTAS, OPCION_EXISTENCIAS];
 /** Lo que escribe el modelo; al dueño le llega la pregunta del servidor (`TEXTOS.aclararVendidoOQueda`, A2-16). */
 const ACLARACION = "¿Cuántos Gallos se vendieron o cuántos quedan?";
 const CON_BLOQUE = `${ACLARACION}\n<opciones>${JSON.stringify(OPCIONES)}</opciones>`;
-/** Una llamada que falla sin tocar la base: deja una herramienta ejecutada, y con eso el modelo ya puede redactar. */
+/** Una llamada que falla sin tocar la base. Si es la única, el texto lo pone el servidor (A2-16). */
 const MUY_LARGO = { nombre: "resumen", argumentos: { periodo: periodo("ultimos_n_dias", { n: 900 }) } };
 
 const METODOS = ["log", "info", "warn", "error", "debug"] as const;
@@ -156,20 +158,20 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     expect(registros.map((r) => [r.evento, r.funcion])).toEqual([["mensaje", funcion]]);
   });
 
-  test("guarda: con una herramienta ejecutada, una cifra que el dueño escribió en la pregunta pasa", async () => {
+  test.skipIf(!CON_BASE)("guarda: con datos consultados, una cifra que el dueño escribió en la pregunta pasa", async () => {
     const { textos, registros } = await preguntar("¿y los últimos 900 días?", [
-      { llamadas: [MUY_LARGO] }, { texto: "No puedo consultar los últimos 900 días: es demasiado tiempo." },
+      { llamadas: [MUY_LARGO, RESUMEN_AYER] }, { texto: "No puedo consultar los últimos 900 días: es demasiado tiempo." },
     ], { entorno });
     expect(textos).toEqual(["No puedo consultar los últimos 900 días: es demasiado tiempo."]);
     expect(registros.map((r) => r.evento)).not.toContain("cifra_sin_respaldo");
   });
 
-  test("guarda: con una herramienta que solo dio error, una cifra inventada se bloquea y sale el mensaje del servidor para ese error", async () => {
+  test("con una herramienta que solo dio error, lo que redacte el modelo no sale: el texto es del servidor (A2-16)", async () => {
     const { textos, registros } = await preguntar("¿y los últimos 900 días?", [
       { llamadas: [MUY_LARGO] }, { texto: "En los últimos 900 días se vendieron 40 cervezas." },
     ], { entorno });
     expect(textos).toEqual(["Son demasiados días para consultarlos de una vez. Pregunte por menos días."]);
-    expect(registros).toContainEqual(expect.objectContaining({ evento: "cifra_sin_respaldo", funcion: "resumen" }));
+    expect(registros.at(-1)).toMatchObject({ evento: "mensaje", funcion: "resumen" });
   });
 
   test("el costo sale de usage × precios y se suma al gasto del día", async () => {
@@ -239,7 +241,7 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     const { textos, registros, lineas } = await preguntar("¿cuántos gallos?", [{ texto: CON_BLOQUE }], { entorno });
     // La pregunta es la del servidor, no la que redactó el modelo (A2-16).
     expect(textos).toEqual([TEXTOS.aclararVendidoOQueda]);
-    const guardado = (await env.ESTADO.get(claveAclaracion(chat)))!;
+    const guardado = (await aclaracionGuardada(chat))!;
     expect(JSON.parse(guardado)).toEqual({ en: AHORA.getTime(), opciones: OPCIONES });
     // Ni la pregunta del dueño ni el texto de la respuesta: solo herramienta y parámetros.
     for (const texto of ["gallo", "Gallo", "vendieron", "quedan", "¿"]) expect(guardado, texto).not.toContain(texto);
@@ -256,7 +258,7 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     const chat = await hashChat(DUENO, SECRETO);
     const { textos, registros } = await preguntar("¿cuántos gallos?", [{ texto: delModelo }], { entorno });
     expect(textos).toEqual([TEXTOS.repetir]);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
     expect(registros.map((r) => r.evento)).toEqual(["aclaracion_invalida", "respuesta_sin_consulta", "mensaje"]);
   });
 
@@ -267,10 +269,10 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
       const { textos, registros } = await preguntar("¿cuántos gallos?", [{ texto: conBloque }], { entorno });
       expect(textos, delModelo).toEqual([TEXTOS.aclararVendidoOQueda]);
       // Lo que se guarda y lo que se le preguntó salen de las mismas opciones.
-      expect(JSON.parse((await env.ESTADO.get(claveAclaracion(chat)))!).opciones).toEqual(OPCIONES);
+      expect(JSON.parse((await aclaracionGuardada(chat))!).opciones).toEqual(OPCIONES);
       expect(registros.map((r) => [r.evento, r.funcion])).toEqual([["aclaracion_guardada", "aclarar"], ["mensaje", "aclarar"]]);
       vi.restoreAllMocks();
-      await env.ESTADO.delete(claveAclaracion(chat));
+      await estadoDelChat(env, chat).tomarAclaracion();
     }
   });
 
@@ -283,7 +285,7 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     expect(mensajeRecibido(otra.peticiones[0]!)).toContain("<mensaje_del_dueno>\nvendidos ayer\n</mensaje_del_dueno>");
     expect(herramientasAbiertas(otra.peticiones[0]!)).toBe(true);
     expect(otra.registros.map((r) => r.evento)).toEqual(["mensaje"]);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
     vi.restoreAllMocks();
 
     // Ya no hay aclaración: «vendidos» a secas también es una pregunta nueva.
@@ -301,7 +303,7 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     expect(textos).toEqual([TEXTOS.repetir]);
     expect(mensajeRecibido(peticiones[0]!)).toContain("<mensaje_del_dueno>\nvendidos\n</mensaje_del_dueno>");
     expect(registros.map((r) => r.evento)).toEqual(["mensaje"]);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
   });
 
   test("aclaración: la de un chat no vale para otro", async () => {
@@ -322,10 +324,10 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     expect(await gastoDelDiaMicro(env, AHORA)).toBe(20);
   });
 
-  test("una respuesta de más de 4096 caracteres se parte y llega entera (CA-14)", async () => {
+  test.skipIf(!CON_BASE)("una respuesta de más de 4096 caracteres se parte y llega entera (CA-14)", async () => {
     const largo = Array.from({ length: 700 }, (_, i) => `palabra${"abcdefghij"[i % 10]}`).join(" ");
     expect(largo.length).toBeGreaterThan(4096);
-    const { textos } = await preguntar("¿y los últimos 900 días?", [{ llamadas: [MUY_LARGO] }, { texto: largo }], { entorno });
+    const { textos } = await preguntar("¿y los últimos 900 días?", [{ llamadas: [RESUMEN_AYER] }, { texto: largo }], { entorno });
     expect(textos.length).toBe(2);
     for (const trozo of textos) expect(trozo.length).toBeLessThanOrEqual(4096);
     expect(textos.join(" ")).toBe(largo);
@@ -484,12 +486,12 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     expect(registros.at(-1)).toMatchObject({ rondas: 3, peticiones: 4 });
   });
 
-  test("un error de la herramienta que el modelo puede explicar no es una falla", async () => {
+  test("un error que se puede explicar no es una falla: lo explica el servidor (A2-16)", async () => {
     const futuro = { nombre: "resumen", argumentos: { periodo: periodo("dia", { desde: { dia: 25, mes: 12, anio: 2026 } }) } };
     const { textos, registros } = await preguntar("¿cuánto se vendió el 25 de diciembre?", [
-      { llamadas: [futuro] }, { texto: "Solo tengo datos hasta hoy; del 25 de diciembre todavía no hay nada." },
+      { llamadas: [futuro] }, { texto: "El 25 de diciembre no se vendió nada." },
     ], { entorno });
-    expect(textos).toEqual(["Solo tengo datos hasta hoy; del 25 de diciembre todavía no hay nada."]);
+    expect(textos).toEqual(["Solo tengo datos hasta hoy."]);
     expect(registros).toContainEqual(expect.objectContaining({ evento: "herramienta", funcion: "resumen", error_herramienta: "fecha_futura" }));
     expect(registros.at(-1)).toMatchObject({ evento: "mensaje" });
   });
@@ -542,7 +544,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     const primera = await preguntar("¿cuántos gallos?", [{ llamadas: [BUSCAR_GALLO] }, { texto: CON_BLOQUE }], { entorno });
     expect(primera.textos).toEqual([TEXTOS.aclararVendidoOQueda]);
     expect(primera.registros.map((r) => r.evento)).toEqual(["herramienta", "aclaracion_guardada", "mensaje"]);
-    expect(JSON.parse((await env.ESTADO.get(claveAclaracion(chat)))!).opciones).toEqual(OPCIONES);
+    expect(JSON.parse((await aclaracionGuardada(chat))!).opciones).toEqual(OPCIONES);
     vi.restoreAllMocks();
 
     // 2. Un minuto después contesta «vendidos»: el servidor ejecuta `ventas` y el modelo solo redacta.
@@ -566,7 +568,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     expect(segunda.registros.at(-1)).toMatchObject({ rondas: 1, peticiones: 1 });
     expect(segunda.lineas.join("\n")).not.toMatch(/vendidos|Gallos|Q500/i);
     // La aclaración se gastó y la consulta queda como «última», para un «¿y antier?».
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
     expect(JSON.parse((await env.ESTADO.get(claveUltima(chat)))!).consultas).toEqual([{ funcion: "ventas", parametros: OPCION_VENTAS.parametros }]);
   });
 
@@ -577,7 +579,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
       { texto: `${RESPUESTA_VENTAS}\n<opciones>${JSON.stringify(OPCIONES)}</opciones>` },
     ], { entorno });
     expect(textos).toEqual([RESPUESTA_VENTAS]);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
     expect(registros.map((r) => r.evento)).toEqual(["herramienta", "herramienta", "aclaracion_invalida", "mensaje"]);
   });
 
@@ -596,7 +598,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     expect(registros.map((r) => [r.evento, r.funcion])).toEqual([
       ["aclaracion_elegida", "las_dos"], ["herramienta", "ventas"], ["herramienta", "existencias"], ["mensaje", "existencias"],
     ]);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
   });
 
   test("aclaración: «los que quedan» ejecuta existencias, y la guarda revisa igual la respuesta", async () => {
@@ -618,15 +620,15 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     const buena = await preguntar("¿cuántas chelas?", [{ texto: porCategoria(["cerveza"]) }], { entorno });
     expect(buena.textos).toEqual([TEXTOS.aclararVendidoOQueda]);
     expect(buena.registros.map((r) => r.evento)).toEqual(["aclaracion_guardada", "mensaje"]);
-    const guardado = JSON.parse((await env.ESTADO.get(claveAclaracion(chat)))!);
+    const guardado = JSON.parse((await aclaracionGuardada(chat))!);
     expect(guardado.opciones.map((o: Opcion) => o.parametros.categorias)).toEqual([["Cervezas"], ["Cervezas"]]);
     vi.restoreAllMocks();
-    await env.ESTADO.delete(claveAclaracion(chat));
+    await estadoDelChat(env, chat).tomarAclaracion();
 
     const mala = await preguntar("¿cuántas chelas?", [{ texto: porCategoria(["las chelas que pidió el dueño"]) }], { entorno });
     expect(mala.textos).toEqual([TEXTOS.repetir]);
     expect(mala.registros.map((r) => r.evento)).toEqual(["aclaracion_invalida", "respuesta_sin_consulta", "mensaje"]);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
   });
 
   test("aclaración entre productos: «la lata» ejecuta la de Gallo lata; en KV solo ids y nombres del catálogo", async () => {
@@ -642,7 +644,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     // La pregunta la escribe el servidor con los nombres del catálogo de las opciones (A2-16).
     expect(primera.textos).toEqual(["¿De cuál: Gallo o Gallo lata? Puede contestar con el nombre o «los dos»."]);
     expect(primera.registros.map((r) => r.evento)).toEqual(["herramienta", "aclaracion_guardada", "mensaje"]);
-    const crudo = (await env.ESTADO.get(claveAclaracion(chat)))!;
+    const crudo = (await aclaracionGuardada(chat))!;
     expect(JSON.parse(crudo).opciones).toEqual([{ ...opcion(1), nombre: "gallo" }, { ...opcion(2), nombre: "gallo lata" }]);
     expect(crudo).not.toMatch(/quedan|\?/);
     vi.restoreAllMocks();
@@ -659,7 +661,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     expect(segunda.registros.map((r) => [r.evento, r.funcion])).toEqual([
       ["aclaracion_elegida", "existencias"], ["herramienta", "existencias"], ["mensaje", "existencias"],
     ]);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
     expect(JSON.stringify(await env.ESTADO.get(claveUltima(chat)))).not.toMatch(/la lata/);
   });
 
@@ -672,13 +674,13 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     const conBusqueda = await preguntar("¿cuántos gallos quedan?", [{ llamadas: [BUSCAR_GALLO] }, { texto: bloque }], { entorno });
     expect(conBusqueda.textos).toEqual(["¿Gallo o Gallo lata?"]);
     expect(conBusqueda.registros.map((r) => r.evento)).toEqual(["herramienta", "aclaracion_invalida", "mensaje"]);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
     vi.restoreAllMocks();
     // Sin buscar_productos en esa conversación, ni siquiera los ids buenos valen.
     const sinBusqueda = await preguntar("¿cuántos gallos quedan?", [{ texto: bloque.replaceAll("99", "2") }], { entorno });
     expect(sinBusqueda.textos).toEqual([TEXTOS.repetir]);
     expect(sinBusqueda.registros.map((r) => r.evento)).toEqual(["aclaracion_invalida", "respuesta_sin_consulta", "mensaje"]);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
   });
 
   test.each([
@@ -708,7 +710,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     const { textos } = await preguntar("¿cómo nos fue el 11?", [{ llamadas: [viejo] }, { texto: "tarde", demoraMs: 8_000 }], {
       entorno, limites: { porLlamadaMs: 300, totalMs: 10_000 },
     });
-    expect(textos[0]).toMatch(/^El miércoles 11 vendió Q0/);
+    expect(textos[0]).toMatch(/^No hay movimientos registrados el miércoles 11\./);
     expect(textos[0]!.endsWith(`\n${TEXTOS.fueraDeTiempo}`)).toBe(true);
     vi.restoreAllMocks();
 
@@ -716,6 +718,21 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     const elegida = await preguntar("quedan", [{ texto: "tarde", demoraMs: 8_000 }], { entorno, limites: { porLlamadaMs: 300, totalMs: 10_000 } });
     expect(elegida.textos[0]).toMatch(/^Quedan 70 Gallo\./);
     expect(elegida.registros.map((r) => r.evento)).toEqual(["aclaracion_elegida", "herramienta", "fuera_de_tiempo_plantilla", "mensaje"]);
+  });
+
+  test("un día sin movimientos lo dice el servidor, aunque el modelo redacte ceros", async () => {
+    const redactado = { texto: "Vendió Q0 y la ganancia fue Q0. Pérdidas: Q0." };
+    const resumen = (p: unknown) => ({ llamadas: [{ nombre: "resumen", argumentos: { periodo: p } }] });
+    for (const [pregunta, p, esperado] of [
+      ["¿cómo nos fue el 11?", periodo("dia", { desde: { dia: 11, mes: 11, anio: null } }), /^No hay movimientos registrados el miércoles 11\.$/],
+      ["¿cuánto se ganó hoy?", periodo("hoy"), /^Todavía no hay ventas de hoy registradas en Audit App\. Lo último llegó a las? \d{1,2}:\d\d [ap]\. m\./],
+    ] as const) {
+      for (const respuestaDirecta of [false, true]) {
+        const { textos } = await preguntar(pregunta, [resumen(p), redactado], { entorno, respuestaDirecta });
+        expect(textos).toEqual([expect.stringMatching(esperado)]);
+        vi.restoreAllMocks();
+      }
+    }
   });
 
   test("fuera de tiempo con solo resultados de buscar_productos: la falla fija (R3)", async () => {
@@ -890,14 +907,14 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("respuesta directa, sin segunda pet
     expect(peticiones).toHaveLength(2);
   });
 
-  test("con dos consultas en la misma ronda, o un error, redacta el modelo", async () => {
+  test("con dos consultas en la misma ronda redacta el modelo; con un error, el servidor", async () => {
     const varias = await preguntar("¿cuántos gallos?", [{ llamadas: [VENTAS_GALLO, EXISTENCIAS_GALLO] }, { texto: "De Gallo quedan 70." }], {
       entorno, respuestaDirecta: true,
     });
     expect(varias.textos).toEqual(["De Gallo quedan 70."]);
     vi.restoreAllMocks();
     const error = await preguntar("¿cómo nos fue?", [{ llamadas: [MUY_LARGO] }, { texto: "Son demasiados días." }], { entorno, respuestaDirecta: true });
-    expect(error.textos).toEqual(["Son demasiados días."]);
+    expect(error.textos).toEqual(["Son demasiados días para consultarlos de una vez. Pregunte por menos días."]);
   });
 });
 

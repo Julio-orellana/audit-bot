@@ -1,9 +1,10 @@
 import { reset } from "cloudflare:test";
 import { beforeEach, describe, expect, test } from "vitest";
 import {
-  POR_DEFECTO, claves, contarMensaje, costoUsd, gastoDelDia, hayPresupuesto, leerTopes, momentoGuatemala, sumarGasto,
+  admitirMensaje, POR_DEFECTO, PRECIOS, costoUsd, gastoDelDia, hayPresupuesto, leerTopes, momentoGuatemala, sumarGasto,
 } from "../src/topes";
-import { env } from "./utiles";
+import wrangler from "../wrangler.toml?raw";
+import { env, filasDelChat, filasGlobales } from "./utiles";
 
 beforeEach(async () => {
   await reset();
@@ -18,7 +19,7 @@ describe("leerTopes", () => {
   test("lee las variables de wrangler.toml", () => {
     expect(leerTopes(env)).toEqual({
       mensajesDia: 40, mensajesMinuto: 6, presupuestoUsd: 0.5,
-      precioEntradaUsdMtok: 0.1, precioSalidaUsdMtok: 0.5, configInvalida: false,
+      precioEntradaUsdMtok: 0.1, precioSalidaUsdMtok: 0.5, configInvalida: false, precioDudoso: false,
     });
   });
 
@@ -28,6 +29,15 @@ describe("leerTopes", () => {
     expect(topes.presupuestoUsd).toBe(POR_DEFECTO.presupuestoUsd);
     expect(topes.configInvalida).toBe(true);
     expect(leerTopes({ ...env, LIMITE_MENSAJES_MINUTO: "2.5" }).configInvalida).toBe(true);
+  });
+
+  test("los precios de los dos entornos de wrangler.toml son los de su modelo (A2-05)", () => {
+    const valores = (clave: string) => [...wrangler.matchAll(new RegExp(`^${clave} = "(.+)"$`, "gm"))].map((m) => m[1]!);
+    const [modelos, entradas, salidas] = ["MODELO_ID", "PRECIO_ENTRADA_USD_MTOK", "PRECIO_SALIDA_USD_MTOK"].map(valores);
+    expect(modelos).toHaveLength(2);
+    modelos!.forEach((modelo, i) => {
+      expect(PRECIOS[modelo], modelo).toEqual({ entrada: Number(entradas![i]), salida: Number(salidas![i]) });
+    });
   });
 
   test("0 es válido: apaga el bot", () => {
@@ -44,40 +54,48 @@ test("el día y el minuto son los de Guatemala", () => {
 
 describe("mensajes por chat", () => {
   const topes = { ...leerTopes(env), mensajesDia: 3, mensajesMinuto: 100 };
+  let updateId = 1;
+  const contar = (ahora: Date, t = topes, chat = CHAT) => admitirMensaje(env, chat, updateId++, ahora, t);
+  const ADMITIDO = { tipo: "admitido", intento: 1 };
 
   test("tope diario: avisa una vez, calla después y se reinicia a medianoche de Guatemala", async () => {
     const resultados = [];
-    for (let i = 0; i < 5; i++) resultados.push(await contarMensaje(env, CHAT, NOCHE, topes));
+    for (let i = 0; i < 5; i++) resultados.push(await contar(NOCHE));
     expect(resultados).toEqual([
-      { permitido: true, secuencia: 1 }, { permitido: true, secuencia: 2 }, { permitido: true, secuencia: 3 },
-      { permitido: false, motivo: "dia", avisar: true },
-      { permitido: false, motivo: "dia", avisar: false },
+      ADMITIDO, ADMITIDO, ADMITIDO,
+      { tipo: "tope", motivo: "dia", avisar: true },
+      { tipo: "tope", motivo: "dia", avisar: false },
     ]);
-    // Pasado el tope ya no se escribe: el contador se queda en límite + 1.
-    expect(await env.ESTADO.get(claves.mensajesDia(CHAT, "2026-11-29"))).toBe("4");
-    expect(await contarMensaje(env, CHAT, MEDIANOCHE, topes)).toEqual({ permitido: true, secuencia: 1 });
+    // Pasado el tope ya no se escribe: quedan límite + 1.
+    expect(await filasDelChat(CHAT, "SELECT COUNT(*) AS n FROM mensajes")).toEqual([{ n: 4 }]);
+    expect(await contar(MEDIANOCHE)).toEqual(ADMITIDO);
   });
 
   test("cada chat tiene su propio contador", async () => {
-    for (let i = 0; i < 4; i++) await contarMensaje(env, CHAT, NOCHE, topes);
-    expect(await contarMensaje(env, "fedcba9876543210", NOCHE, topes)).toEqual({ permitido: true, secuencia: 1 });
+    for (let i = 0; i < 4; i++) await contar(NOCHE);
+    expect(await contar(NOCHE, topes, "fedcba9876543210")).toEqual(ADMITIDO);
   });
 
-  test("tope por minuto", async () => {
-    const porMinuto = { ...topes, mensajesDia: 100, mensajesMinuto: 2 };
+  test("tope por minuto; los descartados no suman al día", async () => {
+    const porMinuto = { ...topes, mensajesDia: 4, mensajesMinuto: 2 };
     const t = new Date("2026-11-29T18:00:05Z");
-    expect(await contarMensaje(env, CHAT, t, porMinuto)).toEqual({ permitido: true, secuencia: 1 });
-    expect(await contarMensaje(env, CHAT, t, porMinuto)).toEqual({ permitido: true, secuencia: 2 });
-    expect(await contarMensaje(env, CHAT, t, porMinuto)).toEqual({ permitido: false, motivo: "minuto", avisar: true });
-    expect(await contarMensaje(env, CHAT, t, porMinuto)).toEqual({ permitido: false, motivo: "minuto", avisar: false });
-    // Los descartados con el minuto ya cerrado no se cuentan (A2-15): al minuto siguiente va el cuarto del día.
-    expect(await contarMensaje(env, CHAT, new Date("2026-11-29T18:01:00Z"), porMinuto)).toEqual({ permitido: true, secuencia: 4 });
+    expect(await contar(t, porMinuto)).toEqual(ADMITIDO);
+    expect(await contar(t, porMinuto)).toEqual(ADMITIDO);
+    expect(await contar(t, porMinuto)).toEqual({ tipo: "tope", motivo: "minuto", avisar: true });
+    for (let i = 0; i < 5; i++) expect(await contar(t, porMinuto)).toEqual({ tipo: "tope", motivo: "minuto", avisar: false });
+    // Al minuto siguiente va el cuarto del día, y el quinto ya no cabe.
+    expect(await contar(new Date("2026-11-29T18:01:00Z"), porMinuto)).toEqual(ADMITIDO);
+    expect(await contar(new Date("2026-11-29T18:01:00Z"), porMinuto)).toEqual({ tipo: "tope", motivo: "dia", avisar: true });
   });
 
   test("con límite 0 no pasa ningún mensaje", async () => {
-    expect(await contarMensaje(env, CHAT, NOCHE, { ...topes, mensajesDia: 0 })).toEqual({
-      permitido: false, motivo: "dia", avisar: true,
-    });
+    expect(await contar(NOCHE, { ...topes, mensajesDia: 0 })).toEqual({ tipo: "tope", motivo: "dia", avisar: true });
+  });
+
+  test("lo de hace más de un día se borra al admitir otro", async () => {
+    for (let i = 0; i < 3; i++) await contar(NOCHE);
+    await contar(new Date(NOCHE.getTime() + 25 * 3_600_000));
+    expect(await filasDelChat(CHAT, "SELECT COUNT(*) AS n FROM mensajes")).toEqual([{ n: 1 }]);
   });
 });
 
@@ -88,7 +106,7 @@ describe("gasto diario (interfaz para 003-T9)", () => {
     expect(await gastoDelDia(env, NOCHE)).toBe(0);
     expect(await hayPresupuesto(env, NOCHE, topes)).toBe(true);
     await sumarGasto(env, NOCHE, 0);
-    expect(await clavesKvGasto()).toEqual([]);
+    expect(await filasGlobales("SELECT id FROM cargos")).toEqual([]);
   });
 
   test("al llegar al tope no hay presupuesto, y al día siguiente vuelve (CA-9)", async () => {
@@ -105,7 +123,3 @@ describe("gasto diario (interfaz para 003-T9)", () => {
     expect(costoUsd(1000, 200, leerTopes(env))).toBeCloseTo(0.0002, 12);
   });
 });
-
-async function clavesKvGasto(): Promise<string[]> {
-  return (await env.ESTADO.list({ prefix: "gasto:" })).keys.map((k) => k.name);
-}

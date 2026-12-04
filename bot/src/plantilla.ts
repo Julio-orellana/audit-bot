@@ -245,7 +245,26 @@ function conSigno(valor: string | null, original: unknown): string | null {
   return negativo || /^Q?0(?:\.0+)?%?$/.test(valor) ? valor : `+${valor}`;
 }
 
+/**
+ * Un resumen de un solo día sin ninguna venta ni pérdida: en ceros parecería que el bar no
+ * vendió, y puede que Audit App todavía no haya enviado nada. `null` si hubo movimientos.
+ */
+export function sinMovimientos(nombre: string, r: Objeto, hoy: string): string | null {
+  const { desde, hasta } = esObjeto(r.periodo_resuelto) ? r.periodo_resuelto : {};
+  if (nombre !== "resumen" || r.dias_con_datos !== 0 || typeof desde !== "string" || desde !== hasta) return null;
+  if (desde === hoy) {
+    const hora = datosHasta(r, hoy);
+    const ultimo = hora && ` Lo último llegó a ${/^1:/.test(hora) ? "la" : "las"} ${hora}${hora.endsWith(".") ? "" : "."}`;
+    return `Todavía no hay ventas de hoy registradas en Audit App.${ultimo ?? ""}`;
+  }
+  const dia = diaCorto(desde, hoy);
+  // «el miércoles 18», también si es ayer.
+  return dia && `No hay movimientos registrados ${dia === "ayer" ? `el ${fechaCorta(desde)!.split(" de ")[0]}` : dia}.`;
+}
+
 function resumen(r: Objeto, c: Contexto): string[] {
+  const vacio = sinMovimientos("resumen", r, c.hoy);
+  if (vacio !== null) return [vacio];
   const vendio = medida(r, "vendio");
   const ganancia = medida(r, "ganancia").actual;
   const gano = dinero(ganancia);
@@ -397,7 +416,7 @@ export function armarPlantilla(
     }
     return null;
   }
-  const hasta = elegidos.map((r) => datosHasta(r.resultado, hoy)).find((h) => h !== null);
+  const hasta = elegidos.filter((r) => sinMovimientos(r.nombre, r.resultado, hoy) === null).map((r) => datosHasta(r.resultado, hoy)).find((h) => h !== null);
   if (hasta) secciones.push(`Datos hasta las ${hasta}${hasta.endsWith(".") ? "" : "."}`);
   if (fueraDeTiempo) secciones.push(TEXTOS.fueraDeTiempo);
   return secciones.join("\n");

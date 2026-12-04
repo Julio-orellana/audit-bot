@@ -1,7 +1,8 @@
-import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { env as envCrudo } from "cloudflare:workers";
 import { vi } from "vitest";
 import type { Env } from "../src/env";
+import { estadoDelChat, estadoGlobal, type EstadoChat, type EstadoGlobal } from "../src/estado";
 import worker, { ENCABEZADO_SECRETO } from "../src/index";
 
 /** El env de las pruebas, con los tipos del Worker. */
@@ -187,6 +188,31 @@ export const periodo = (tipo: string, resto: Record<string, unknown> = {}) => ({
 
 export async function clavesKv(entorno: Env = env): Promise<string[]> {
   return (await entorno.ESTADO.list()).keys.map((k) => k.name);
+}
+
+/** Las filas de una consulta al objeto de un chat, sin pasar por sus métodos. */
+export const filasDelChat = (chat: string, sql: string, ...valores: unknown[]) =>
+  runInDurableObject(estadoDelChat(env, chat), (_o: EstadoChat, ctx) => ctx.storage.sql.exec(sql, ...valores).toArray());
+
+/** Las filas de una consulta al objeto global. */
+export const filasGlobales = (sql: string, ...valores: unknown[]) =>
+  runInDurableObject(estadoGlobal(env), (_o: EstadoGlobal, ctx) => ctx.storage.sql.exec(sql, ...valores).toArray());
+
+/** Lo guardado como aclaración pendiente de un chat, sin gastarla. */
+export const aclaracionGuardada = async (chat: string): Promise<string | null> =>
+  ((await filasDelChat(chat, "SELECT valor FROM aclaracion"))[0]?.valor as string | undefined) ?? null;
+
+/** El env con los Durable Objects vigilados: `usos` dice qué se les pidió. */
+export function vigilarObjetos(entorno: Env = env) {
+  const usos: string[] = [];
+  const vigilado = <T extends object>(espacio: T) => new Proxy(espacio, {
+    get(objeto, clave) {
+      usos.push(String(clave));
+      const valor = Reflect.get(objeto, clave);
+      return typeof valor === "function" ? valor.bind(objeto) : valor;
+    },
+  });
+  return { usos, entorno: { ...entorno, CHATS: vigilado(entorno.CHATS), GLOBAL: vigilado(entorno.GLOBAL) } as Env };
 }
 
 /**

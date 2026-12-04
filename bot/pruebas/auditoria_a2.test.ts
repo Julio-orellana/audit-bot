@@ -1,7 +1,6 @@
 /**
  * Las pruebas de la auditoría de seguridad A2 del bot (29/11/2026), una sección por
- * hallazgo corregido. Comprueban el comportamiento ya corregido; lo diferido (A2-04 con
- * Durable Objects y A2-10) está en 003 tasks.md.
+ * hallazgo corregido. Comprueban el comportamiento ya corregido.
  *
  * Nada sale a la red: Telegram y el proveedor del modelo están simulados (utiles.ts).
  */
@@ -10,10 +9,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import gitignore from "../../.gitignore?raw";
 import paquete from "../package.json";
 import leeme from "../README.md";
-import { claveAclaracion, guardarAclaracion, leerOpciones, opcionesParaGuardar, tomarAclaracion, type Opcion } from "../src/aclaracion";
+import { guardarAclaracion, leerOpciones, opcionesParaGuardar, tomarAclaracion, type Opcion } from "../src/aclaracion";
 import * as guarda from "../src/guarda_cifras";
 import { afirmaUnDato, cifrasConRespaldo, extraerCifras, revisarCifras } from "../src/guarda_cifras";
 import type { Env } from "../src/env";
+import { ABANDONADO_MS, aTiempo, estadoDelChat, estadoGlobal } from "../src/estado";
 import { crearContexto, ejecutarHerramienta, HERRAMIENTAS } from "../src/herramientas";
 import { cotaTokensEntrada, ErrorModelo, LIMITES, MIN_TOKENS_SALIDA } from "../src/modelo";
 import { leerRespuestaAnthropic } from "../src/modelo/anthropic";
@@ -25,44 +25,30 @@ import { claveUltima, consultasParaRecordar, guardarUltima, leerUltima } from ".
 import { enviarMensaje, esUpdate, TIEMPO_ENVIO_MS } from "../src/telegram";
 import { instrucciones, TEXTOS } from "../src/textos";
 import {
-  claves, contarMensaje, cotaDePregunta, gastoDelDiaMicro, leerTopes, liquidarGasto, momentoGuatemala, reservarGasto, sumarGasto,
+  admitirMensaje, cotaDePregunta, gastoDelDiaMicro, leerTopes, liquidarGasto, reservarGasto, sumarGasto,
 } from "../src/topes";
-import { DUENO, PROVEEDORES, SECRETO, clavesKv, env, envCon, interceptarRed, llamar, periodo, solicitud, update } from "./utiles";
+import {
+  aclaracionGuardada, DUENO, filasDelChat, PROVEEDORES, SECRETO, clavesKv, env, envCon, interceptarRed, llamar, periodo, solicitud, update,
+} from "./utiles";
 
 const AHORA = new Date("2026-11-29T18:00:00Z");
 const mensajeDe = (text: string) => ({ message_id: 1, chat: { id: DUENO, type: "private" as const }, text });
 let siguienteUpdate = 900_000;
+const CON_BASE = (env as unknown as { PRUEBAS_CON_BASE: string }).PRUEBAS_CON_BASE === "1";
 
 /**
- * Un KV en memoria que anota cada operación, para comprobar QUÉ se escribe y EN QUÉ ORDEN.
- * No tiene latencia de réplica: es el caso más favorable para KV.
+ * El env con el objeto global intervenido: `antes` corre antes de cada llamada y, si lanza,
+ * la llamada falla sin llegar al objeto. Para probar qué pasa si el estado falla o tarda.
  */
-function kvEnMemoria() {
-  const datos = new Map<string, { valor: string; metadata?: unknown }>();
-  const operaciones: string[] = [];
-  const kv = {
-    async get(clave: string) {
-      operaciones.push(`get ${clave}`);
-      return datos.get(clave)?.valor ?? null;
+function conGlobal(antes: (metodo: string, args: unknown[]) => unknown, entorno: Env = env): Env {
+  const real = estadoGlobal(entorno) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const interpuesto = new Proxy({}, {
+    get: (_o, metodo: string) => async (...args: unknown[]) => {
+      await antes(metodo, args);
+      return real[metodo]!(...args);
     },
-    async put(clave: string, valor: string, opciones?: { metadata?: unknown }) {
-      operaciones.push(`put ${clave}`);
-      datos.set(clave, { valor, metadata: opciones?.metadata });
-    },
-    async delete(clave: string) {
-      operaciones.push(`delete ${clave}`);
-      datos.delete(clave);
-    },
-    async list(opciones: { prefix?: string } = {}) {
-      operaciones.push(`list ${opciones.prefix ?? ""}`);
-      const keys = [...datos].filter(([clave]) => clave.startsWith(opciones.prefix ?? ""))
-        .map(([name, { metadata }]) => ({ name, metadata }));
-      return { keys, list_complete: true, cacheStatus: null };
-    },
-  };
-  const entorno: Env = { ...env, ESTADO: kv as unknown as KVNamespace };
-  const escrituras = () => operaciones.filter((o) => !o.startsWith("get ") && !o.startsWith("list "));
-  return { datos, operaciones, escrituras, entorno };
+  });
+  return { ...entorno, GLOBAL: { getByName: () => interpuesto } as unknown as Env["GLOBAL"] };
 }
 
 beforeEach(async () => {
@@ -459,14 +445,17 @@ describe("A2-03 · el seguimiento guarda solo parámetros efectivos", () => {
 
 // ------------------------------------------------------------------ A2-02
 
-describe("A2-02 · la guarda revisa exactamente el texto que llega al chat", () => {
+describe.skipIf(!CON_BASE)("A2-02 · la guarda revisa exactamente el texto que llega al chat", () => {
+  /** Una consulta con datos: sin ninguna, o en un día sin movimientos, el modelo no redacta. */
+  const CON_DATOS = { llamadas: [{ nombre: "resumen", argumentos: { periodo: periodo("dia", { desde: { dia: 18, mes: 11, anio: 2026 } }) } }] };
+
   test("lo revisado y lo enviado son el mismo texto, ya sin markdown", async () => {
     const revision = vi.spyOn(guarda, "revisarCifras");
     const red = interceptarRed([
-      { llamadas: [{ nombre: "resumen", argumentos: { periodo: "no es un período" } }] },
+      CON_DATOS,
       { texto: "**No pude** consultar `eso`." },
     ]);
-    await procesar(env, siguienteUpdate++, mensajeDe("¿cómo nos fue ayer?"), AHORA);
+    await procesar(env, siguienteUpdate++, mensajeDe("¿cómo nos fue ayer?"), AHORA, { respuestaDirecta: false });
     expect(red.enviados.map((e) => e.text)).toEqual(["No pude consultar eso."]);
     expect(revision).toHaveBeenCalledTimes(1);
     expect(revision.mock.calls[0]![0]).toBe(red.enviados[0]!.text);
@@ -477,13 +466,14 @@ describe("A2-02 · la guarda revisa exactamente el texto que llega al chat", () 
     expect(textoVisible("Solo veo 1`2 productos.")).toBe("Solo veo 12 productos.");
     expect(revisarCifras("Solo veo 1`2 productos.", { resultados: [], pregunta: "¿el 1 o el 2?" }).ok).toBe(true);
     const red = interceptarRed([
-      { llamadas: [{ nombre: "resumen", argumentos: { periodo: "no es un período" } }] },
+      CON_DATOS,
       { texto: "Solo veo 1`2 productos." },
     ]);
     const registros = capturarRegistros();
     await procesar(env, siguienteUpdate++, mensajeDe("¿el 1 o el 2?"), AHORA);
     expect(registros.leer().map((r) => r.evento)).toContain("cifra_sin_respaldo");
-    expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.sinDato]);
+    expect(red.enviados).toHaveLength(1);
+    expect(red.enviados[0]!.text).not.toContain("12 productos");
   });
 });
 
@@ -561,57 +551,32 @@ describe("A2-07 · una opción de aclaración solo se guarda si es ejecutable y 
 // ------------------------------------------------------------------ A2-15
 
 describe("A2-15 · con el cupo agotado, un mensaje descartado no deja estado", () => {
-  test("cupo del día cerrado y aviso ya dado: ni la marca del update ni contadores", async () => {
-    const { datos, escrituras, entorno } = kvEnMemoria();
-    const chat = await hashChat(DUENO, SECRETO);
-    datos.set(claves.mensajesDia(chat, momentoGuatemala(AHORA).dia), { valor: "41" }); // tope de producción: 40
+  const mensajes = async () => filasDelChat(await hashChat(DUENO, SECRETO), "SELECT * FROM mensajes");
+  const limitado: Env = { ...env, LIMITE_MENSAJES_DIA: "3", LIMITE_MENSAJES_MINUTO: "100" };
+
+  test.each([
+    ["del día", limitado, TEXTOS.topeDia],
+    ["del minuto", { ...env, LIMITE_MENSAJES_MINUTO: "3" } as Env, TEXTOS.topeMinuto],
+  ])("cupo %s: el que lo agota se cuenta y recibe el aviso una vez; los demás no escriben nada", async (_caso, entorno, aviso) => {
     const red = interceptarRed();
-    const antes = datos.size;
-    for (const texto of ["/ayuda", "¿cuánto se vendió ayer?", "hola"]) {
-      await procesar(entorno, siguienteUpdate++, mensajeDe(texto), AHORA);
-    }
-    expect(datos.size).toBe(antes);
-    expect(escrituras()).toEqual([]);
-    expect(red.espia).not.toHaveBeenCalled();
+    for (let i = 0; i < 3; i++) await procesar(entorno, siguienteUpdate++, mensajeDe("/ayuda"), AHORA);
+    const ultimo = siguienteUpdate++;
+    await procesar(entorno, ultimo, mensajeDe("/ayuda"), AHORA);
+    expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.ayuda, TEXTOS.ayuda, TEXTOS.ayuda, aviso]);
+    const antes = await mensajes();
+    expect(antes).toHaveLength(4);
+    // Ni una segunda entrega del que avisó, ni mensajes nuevos.
+    await procesar(entorno, ultimo, mensajeDe("/ayuda"), AHORA);
+    for (const texto of ["/ayuda", "¿cuánto se vendió ayer?", "hola"]) await procesar(entorno, siguienteUpdate++, mensajeDe(texto), AHORA);
+    expect(await mensajes()).toEqual(antes);
+    expect(red.espia).toHaveBeenCalledTimes(4);
   });
 
-  test("cupo del minuto cerrado y aviso ya dado: tampoco se escribe", async () => {
-    const { datos, escrituras, entorno } = kvEnMemoria();
-    const chat = await hashChat(DUENO, SECRETO);
-    const { dia, minuto } = momentoGuatemala(AHORA);
-    datos.set(claves.mensajesMinuto(chat, dia, minuto), { valor: "7" }); // tope de producción: 6
-    const red = interceptarRed();
-    await procesar(entorno, siguienteUpdate++, mensajeDe("/ayuda"), AHORA);
-    expect(escrituras()).toEqual([]);
-    expect(red.espia).not.toHaveBeenCalled();
-  });
-
-  test("el mensaje que agota el cupo sí se cuenta y recibe el aviso, una sola vez", async () => {
-    const { datos, escrituras, entorno } = kvEnMemoria();
-    const chat = await hashChat(DUENO, SECRETO);
-    const claveDia = claves.mensajesDia(chat, momentoGuatemala(AHORA).dia);
-    datos.set(claveDia, { valor: "40" });
-    const red = interceptarRed();
-    const primero = siguienteUpdate++;
-    await procesar(entorno, primero, mensajeDe("/ayuda"), AHORA);
-    expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.topeDia]);
-    expect(datos.get(claveDia)?.valor).toBe("41");
-    // Ese sí fue admitido para el aviso: su marca queda y una segunda entrega no avisa otra vez.
-    const escritas = escrituras().length;
-    await procesar(entorno, primero, mensajeDe("/ayuda"), AHORA);
-    await procesar(entorno, siguienteUpdate++, mensajeDe("/ayuda"), AHORA);
-    expect(red.enviados).toHaveLength(1);
-    expect(escrituras()).toHaveLength(escritas);
-  });
-
-  test("lo que un chat puede dejar en KV en un día queda acotado por su tope", async () => {
-    const { datos, entorno } = kvEnMemoria();
+  test("lo que un chat puede dejar en un día queda acotado por su tope", async () => {
     interceptarRed();
-    const limitado: Env = { ...entorno, LIMITE_MENSAJES_DIA: "3", LIMITE_MENSAJES_MINUTO: "100" };
     for (let i = 0; i < 50; i++) await procesar(limitado, siguienteUpdate++, mensajeDe("/ayuda"), AHORA);
-    // 3 atendidos + el del aviso: 4 marcas de update y los dos contadores. Los otros 46, nada.
-    expect([...datos.keys()].filter((clave) => clave.startsWith("upd:"))).toHaveLength(4);
-    expect(datos.size).toBe(6);
+    expect(await mensajes()).toHaveLength(4);
+    expect(await clavesKv()).toEqual([]);
   });
 });
 
@@ -708,27 +673,43 @@ describe("A2-05 · el gasto de una pregunta se reserva antes de llamar al modelo
   });
 
   test("si la liquidación falla, la reserva (que es mayor) se queda como cargo", async () => {
-    const { datos, entorno } = kvEnMemoria();
-    const kv = entorno.ESTADO;
-    let cargos = 0;
-    const put = kv.put.bind(kv);
-    kv.put = (async (clave: string, ...resto: unknown[]) => {
-      // La primera escritura del cargo es la reserva; la segunda, la liquidación, falla.
-      if (clave.startsWith("gasto:") && ++cargos === 2) throw new Error("KV no disponible");
-      return (put as (...a: unknown[]) => Promise<void>)(clave, ...resto);
-    }) as typeof kv.put;
+    const entorno = conGlobal((metodo) => {
+      if (metodo === "cargar") throw new Error("estado no disponible");
+    });
     interceptarRed();
     const registros = capturarRegistros();
     await procesar(entorno, siguienteUpdate++, mensajeDe("hola"), AHORA);
-    expect(cargos).toBe(2);
-    expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(cotaDePregunta(leerTopes(entorno), LIMITES));
-    expect(registros.leer()).toContainEqual(expect.objectContaining({ evento: "error", codigo_error: "kv" }));
-    expect([...datos.keys()].filter((clave) => clave.startsWith("gasto:"))).toHaveLength(1);
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(cotaDePregunta(leerTopes(env), LIMITES));
+    expect(registros.leer()).toContainEqual(expect.objectContaining({ evento: "error", codigo_error: "estado" }));
   });
 
   test("la cota de entrada nunca queda por debajo de los bytes que se envían", () => {
     const solicitud = { instrucciones: "ñandú ✓", mensajes: [{ rol: "usuario" as const, texto: "¿cuánto?" }], herramientas: [] };
     expect(cotaTokensEntrada(solicitud)).toBeGreaterThan(new TextEncoder().encode("ñandú ✓¿cuánto?").length);
+  });
+
+  test.each([
+    ["otro modelo con los precios de luna", { MODELO_ID: "gpt-6.2-sol" }],
+    ["un precio mal escrito", { PRECIO_SALIDA_USD_MTOK: "0.05" }],
+    ["un modelo que no está en la tabla", { MODELO_ID: "modelo-inventado" }],
+    ["sin modelo", { MODELO_ID: "" }],
+  ])("precios que no son los del modelo (%s): se cuenta con el más alto conocido", (_caso, cambio) => {
+    expect(leerTopes(env).precioDudoso).toBe(false);
+    expect(leerTopes({ ...env, ...cambio })).toMatchObject({ precioEntradaUsdMtok: 2, precioSalidaUsdMtok: 10, precioDudoso: true });
+  });
+
+  test("el más alto conocido incluye el configurado", () => {
+    const topes = leerTopes({ ...env, MODELO_ID: "modelo-inventado", PRECIO_ENTRADA_USD_MTOK: "8", PRECIO_SALIDA_USD_MTOK: "3" });
+    expect(topes).toMatchObject({ precioEntradaUsdMtok: 8, precioSalidaUsdMtok: 10 });
+  });
+
+  test("los precios dudosos dejan una alerta sin datos, y el gasto se cobra a ese precio", async () => {
+    interceptarRed([{ texto: "GRACIAS", uso: { entrada: 1_000, salida: 10 } }]);
+    const registros = capturarRegistros();
+    await procesar({ ...env, MODELO_ID: "modelo-inventado" }, siguienteUpdate++, mensajeDe("gracias"), AHORA);
+    expect(registros.leer()[0]).toEqual({ evento: "error", codigo_error: "precio_modelo" });
+    expect(registros.lineas.join()).not.toContain("modelo-inventado");
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(2_100); // 1000 × 2 + 10 × 10
   });
 
   test("un precio en 0 no vale: se usa el de por defecto y se marca la configuración", () => {
@@ -739,114 +720,150 @@ describe("A2-05 · el gasto de una pregunta se reserva antes de llamar al modelo
 
 // ------------------------------------------------------------------ A2-04
 
-describe("A2-04 · lo que KV sí garantiza (sin Durable Objects)", () => {
-  test("dos entregas del mismo update, una después de la otra, producen una sola respuesta", async () => {
-    const { entorno } = kvEnMemoria();
+describe("A2-04 · las operaciones de estado son atómicas (Durable Objects)", () => {
+  const CHAT = "0123456789abcdef";
+
+  test("dos entregas del mismo update, una después de la otra o a la vez, producen una sola respuesta", async () => {
     const red = interceptarRed();
-    await procesar(entorno, 77, mensajeDe("/ayuda"), AHORA);
-    await procesar(entorno, 77, mensajeDe("/ayuda"), AHORA);
+    const entregar = (id: number) => procesar(env, id, mensajeDe("/ayuda"), AHORA);
+    await entregar(77);
+    await entregar(77);
     expect(red.enviados).toHaveLength(1);
+    await Promise.all(Array.from({ length: 5 }, () => entregar(79)));
+    expect(red.enviados).toHaveLength(2);
   });
 
-  test("la marca del update se escribe antes de llamar a Telegram o al modelo, en la primera escritura", async () => {
-    const { operaciones, entorno } = kvEnMemoria();
+  test("dos entregas simultáneas de una pregunta llaman al modelo una sola vez y dejan un solo cargo", async () => {
+    const red = interceptarRed([{ texto: "GRACIAS", uso: { entrada: 1_000, salida: 10 } }]);
+    await Promise.all([1, 2].map(() => procesar(env, 80, mensajeDe("gracias"), AHORA)));
+    expect(red.peticiones).toHaveLength(1);
+    expect(red.enviados).toHaveLength(1);
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(105);
+  });
+
+  test("el mensaje queda admitido y su gasto reservado antes de salir a la red", async () => {
     const red = interceptarRed();
     const simulado = red.espia.getMockImplementation()!;
+    const chat = await hashChat(DUENO, SECRETO);
+    let alSalir: unknown;
     red.espia.mockImplementation(async (entrada, init) => {
-      operaciones.push(`fetch ${new URL(String(entrada)).hostname}`);
+      alSalir ??= {
+        mensajes: await filasDelChat(chat, "SELECT update_id, terminado FROM mensajes"), gasto: await gastoDelDiaMicro(env, AHORA),
+      };
       return simulado(entrada, init);
     });
-    await procesar(entorno, 78, mensajeDe("hola"), AHORA);
-    const primeraRed = operaciones.findIndex((o) => o.startsWith("fetch "));
-    const marca = operaciones.indexOf("put upd:78");
-    expect(marca).toBeGreaterThan(-1);
-    expect(marca).toBeLessThan(primeraRed);
-    // Antes de la marca solo hubo lecturas: ninguna otra escritura va primero.
-    expect(operaciones.slice(0, marca).every((o) => o.startsWith("get "))).toBe(true);
-    // Y la reserva del gasto también está antes de la primera salida a la red.
-    expect(operaciones.indexOf("put " + claves.cargo(momentoGuatemala(AHORA).dia, "78"))).toBeLessThan(primeraRed);
+    await procesar(env, 78, mensajeDe("hola"), AHORA);
+    expect(alSalir).toEqual({ mensajes: [{ update_id: 78, terminado: 0 }], gasto: cotaDePregunta(leerTopes(env), LIMITES) });
   });
 
-  test("dos cargos simultáneos se conservan completos: cada pregunta escribe su propio cargo", async () => {
-    const { entorno } = kvEnMemoria();
-    await Promise.all([sumarGasto(entorno, AHORA, 0.01), sumarGasto(entorno, AHORA, 0.02)]);
-    expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(30_000);
+  test("mensajes simultáneos del mismo chat: pasan los que caben, ni uno más, y el aviso sale una vez", async () => {
+    const topes = { ...leerTopes(env), mensajesMinuto: 3, mensajesDia: 100 };
+    const admisiones = await Promise.all(Array.from({ length: 10 }, (_, i) => admitirMensaje(env, CHAT, i, AHORA, topes)));
+    expect(admisiones.filter((a) => a.tipo === "admitido")).toHaveLength(3);
+    expect(admisiones.filter((a) => a.tipo === "tope" && a.avisar)).toHaveLength(1);
   });
 
-  test("el cargo de una pregunta es idempotente: liquidarlo dos veces no lo cuenta dos veces", async () => {
-    const { entorno } = kvEnMemoria();
-    const topes = leerTopes(entorno);
-    expect(await reservarGasto(entorno, AHORA, topes, "501", 9_000)).toBe(9_000);
-    await liquidarGasto(entorno, AHORA, "501", 0.0004);
-    await liquidarGasto(entorno, AHORA, "501", 0.0004);
-    expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(400);
-  });
-
-  test("la reserva nunca pasa del saldo: una pregunta sola no puede dejar el día por encima del presupuesto", async () => {
-    const { entorno } = kvEnMemoria();
-    const topes = { ...leerTopes(entorno), presupuestoUsd: 0.01 };
-    await sumarGasto(entorno, AHORA, 0.0097);
-    expect(await reservarGasto(entorno, AHORA, topes, "502", 20_000)).toBe(300);
-    expect(await reservarGasto(entorno, AHORA, topes, "503", 20_000)).toBe(0);
-    expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(10_000);
-  });
-});
-
-/**
- * Lo que KV NO garantiza, escrito tal cual en 003 plan §6 («Riesgo residual de A2-04»).
- * Julio lo aceptó para el MVP (29/11/2026): son 2 o 3 usuarios, y el gasto queda acotado
- * por el tope del Worker y por el crédito del proyecto en OpenAI. La solución con Durable
- * Objects está en tasks.md (sprint 2). Estas pruebas fijan el comportamiento de hoy: cuando
- * se corrija, tienen que cambiar.
- */
-describe("A2-04 · riesgo residual documentado (plan §6)", () => {
-  test("dos entregas SIMULTÁNEAS del mismo update pueden contestarse dos veces", async () => {
-    const { entorno } = kvEnMemoria();
-    const red = interceptarRed();
-    await Promise.all([procesar(entorno, 79, mensajeDe("/ayuda"), AHORA), procesar(entorno, 79, mensajeDe("/ayuda"), AHORA)]);
-    // Las dos leen la marca antes de que ninguna la escriba. Como mucho, una respuesta por entrega.
-    expect(red.enviados).toHaveLength(2);
-    // Una tercera entrega, ya con la marca escrita, no se contesta.
-    await procesar(entorno, 79, mensajeDe("/ayuda"), AHORA);
-    expect(red.enviados).toHaveLength(2);
-  });
-
-  test("dos mensajes SIMULTÁNEOS del mismo chat pueden contar como uno", async () => {
-    const { entorno } = kvEnMemoria();
-    const topes = { ...leerTopes(entorno), mensajesMinuto: 1, mensajesDia: 100 };
-    const contar = () => contarMensaje(entorno, "0123456789abcdef", AHORA, topes);
-    const cupos = await Promise.all([contar(), contar()]);
-    // El tope era 1 y pasaron los dos: el exceso es de un mensaje por cada simultáneo.
-    expect(cupos.filter((c) => c.permitido)).toHaveLength(2);
-    // El siguiente, ya en serie, sí encuentra el contador escrito.
-    expect((await contar()).permitido).toBe(false);
-  });
-
-  test("dos mensajes SIMULTÁNEOS después de una aclaración pueden leerla los dos", async () => {
-    const { entorno } = kvEnMemoria();
+  test("dos mensajes simultáneos después de una aclaración: la recibe uno solo", async () => {
     const parametros = { producto_ids: [1], categorias: null, orden: null, limite: null };
     const opciones: Opcion[] = [
       { herramienta: "ventas", parametros: { ...parametros, periodo: null } }, { herramienta: "existencias", parametros },
     ];
-    await guardarAclaracion(entorno, "0123456789abcdef", opciones, AHORA);
-    const tomar = () => tomarAclaracion(entorno, "0123456789abcdef", AHORA);
-    const leidas = await Promise.all([tomar(), tomar()]);
-    expect(leidas.filter((l) => l !== null)).toHaveLength(2);
-    // En serie se gasta al leerla: el siguiente ya no la encuentra.
-    expect(await tomar()).toBeNull();
+    await guardarAclaracion(env, CHAT, opciones, AHORA);
+    const tomar = () => tomarAclaracion(env, CHAT, AHORA);
+    const leidas = await Promise.all([tomar(), tomar(), tomar()]);
+    expect(leidas.filter((l) => l !== null)).toEqual([opciones]);
   });
 
-  test("dos preguntas SIMULTÁNEAS pueden reservar las dos el mismo saldo; el exceso queda acotado y nada se pierde", async () => {
-    const { entorno } = kvEnMemoria();
-    const topes = { ...leerTopes(entorno), presupuestoUsd: 0.01 };
-    const reservas = await Promise.all([
-      reservarGasto(entorno, AHORA, topes, "601", 8_000), reservarGasto(entorno, AHORA, topes, "602", 8_000),
-    ]);
-    // Cabía una sola (10 000 de saldo), y ninguna vio la reserva de la otra.
-    expect(reservas).toEqual([8_000, 8_000]);
-    // Los dos cargos quedan anotados: el siguiente que llega ya no entra.
-    expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(16_000);
-    expect(await reservarGasto(entorno, AHORA, topes, "603", 8_000)).toBe(0);
+  test("cargos simultáneos: se suman completos", async () => {
+    await Promise.all(Array.from({ length: 20 }, () => sumarGasto(env, AHORA, 0.01)));
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(200_000);
+  });
+
+  test("preguntas simultáneas nunca reservan el mismo saldo", async () => {
+    const topes = { ...leerTopes(env), presupuestoUsd: 0.01 };
+    const reservas = await Promise.all(["601", "602", "603"].map((id) => reservarGasto(env, AHORA, topes, id, 8_000)));
+    expect(reservas).toEqual([8_000, 2_000, 0]);
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(10_000);
+  });
+
+  test("el cargo de una pregunta es idempotente: liquidarlo dos veces no lo cuenta dos veces", async () => {
+    expect(await reservarGasto(env, AHORA, leerTopes(env), "501", 9_000)).toBe(9_000);
+    await liquidarGasto(env, AHORA, "501", 0.0004);
+    await liquidarGasto(env, AHORA, "501", 0.0004);
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(400);
+    await liquidarGasto(env, AHORA, "501", 0);
+    expect(await gastoDelDiaMicro(env, AHORA)).toBe(0);
+  });
+
+  describe("un mensaje admitido no es uno terminado", () => {
+    const despues = (ms: number) => new Date(AHORA.getTime() + ms);
+    const admitir = (ms: number) => admitirMensaje(env, CHAT, 90, despues(ms), leerTopes(env));
+
+    test("admitido y sin terminar: se retoma una vez, pasado el tiempo en que Cloudflare ya lo cortó", async () => {
+      expect(await admitir(0)).toEqual({ tipo: "admitido", intento: 1 });
+      expect(await admitir(ABANDONADO_MS - 1)).toEqual({ tipo: "duplicado" });
+      // Dos entregas a la vez de un mensaje abandonado: lo retoma una.
+      expect(await Promise.all([admitir(ABANDONADO_MS), admitir(ABANDONADO_MS)])).toEqual([
+        { tipo: "admitido", intento: 2 }, { tipo: "duplicado" },
+      ]);
+      expect(await admitir(3 * ABANDONADO_MS)).toEqual({ tipo: "duplicado" });
+      // No volvió a gastar cupo.
+      expect(await filasDelChat(CHAT, "SELECT COUNT(*) AS n FROM mensajes")).toEqual([{ n: 1 }]);
+    });
+
+    test("ya contestado: no se retoma nunca", async () => {
+      const red = interceptarRed();
+      await procesar(env, 91, mensajeDe("/ayuda"), AHORA);
+      await procesar(env, 91, mensajeDe("/ayuda"), despues(ABANDONADO_MS));
+      expect(red.enviados).toHaveLength(1);
+    });
+  });
+
+  test("los objetos no guardan el id del chat ni texto de la conversación", async () => {
+    interceptarRed();
+    await procesar(env, 92, mensajeDe("texto privado del dueño"), AHORA);
+    const guardado = JSON.stringify(await filasDelChat(await hashChat(DUENO, SECRETO), "SELECT * FROM mensajes"));
+    expect(guardado).not.toMatch(new RegExp(`${DUENO}|privado`));
+  });
+});
+
+// ------------------------------------------------------------------ A2-11
+
+describe("A2-11 · un vencimiento por mensaje llega al estado, a la base y al envío", () => {
+  const nunca = () => new Promise<never>(() => {});
+
+  test("una operación de estado colgada no pasa del vencimiento", async () => {
+    await expect(aTiempo(nunca(), { vence: 20, reloj: () => 0 })).rejects.toThrow("estado_tiempo");
+    await expect(aTiempo(nunca(), { vence: 0, reloj: () => 5 })).rejects.toThrow("estado_tiempo");
+    expect(await aTiempo(Promise.resolve(7), { vence: 1_000, reloj: () => 0 })).toBe(7);
+  });
+
+  test("si el estado no contesta, el dueño recibe el texto de respaldo dentro del plazo", async () => {
+    const red = interceptarRed();
+    const registros = capturarRegistros();
+    const entorno = conGlobal((metodo) => (metodo === "reservar" ? nunca() : undefined));
+    await procesar(entorno, siguienteUpdate++, mensajeDe("¿cuánto se vendió ayer?"), AHORA, { limites: { totalMs: 300 } });
+    expect(red.peticiones).toEqual([]);
+    expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.falla]);
+    expect(registros.leer().at(-1)).toMatchObject({ evento: "error", codigo_error: "inesperado" });
+  });
+
+  test("con la liquidación colgada la respuesta sale igual", async () => {
+    const red = interceptarRed();
+    // Al liquidar ya solo quedan 50 ms del plazo de entrega.
+    let reloj = 0;
+    const entorno = conGlobal((metodo) => {
+      if (metodo !== "cargar") return undefined;
+      return nunca();
+    });
+    const simulado = red.espia.getMockImplementation()!;
+    red.espia.mockImplementation(async (entrada, init) => {
+      const respuesta = await simulado(entrada, init);
+      if (!String(entrada).includes("api.telegram.org")) reloj = PLAZO_ENTREGA_MS - 300;
+      return respuesta;
+    });
+    await procesar(entorno, siguienteUpdate++, mensajeDe("gracias"), AHORA, { reloj: () => reloj });
+    expect(red.enviados.map((e) => e.text)).toEqual([TEXTOS.cortesia]);
   });
 });
 
@@ -859,15 +876,13 @@ describe("A2-08 · una aclaración solo queda activa si su pregunta se entregó"
     { herramienta: "existencias", parametros: PARAMETROS },
   ];
   const CON_BLOQUE = `¿Vendidas o las que quedan? <opciones>${JSON.stringify(OPCIONES)}</opciones>`;
-  // Las opciones son por categoría: validar sus nombres consulta el catálogo de la base de pruebas.
-  const CON_BASE = (env as unknown as { PRUEBAS_CON_BASE: string }).PRUEBAS_CON_BASE === "1";
 
   test.skipIf(!CON_BASE)("entregada: queda activa", async () => {
     const chat = await hashChat(DUENO, SECRETO);
     interceptarRed([{ texto: CON_BLOQUE }]);
     const registros = capturarRegistros();
     await procesar(env, siguienteUpdate++, mensajeDe("¿cuántas cervezas?"), AHORA);
-    expect(JSON.parse((await env.ESTADO.get(claveAclaracion(chat)))!).opciones).toEqual(OPCIONES);
+    expect(JSON.parse((await aclaracionGuardada(chat))!).opciones).toEqual(OPCIONES);
     expect(registros.leer().map((r) => r.evento)).toEqual(["aclaracion_guardada", "mensaje"]);
   });
 
@@ -881,7 +896,7 @@ describe("A2-08 · una aclaración solo queda activa si su pregunta se entregó"
     red.espia.mockImplementation(async (entrada, init) => (String(entrada).endsWith("/sendMessage") ? falla() : simulado(entrada, init)));
     const registros = capturarRegistros();
     await procesar(env, siguienteUpdate++, mensajeDe("¿cuántas cervezas?"), AHORA);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
     expect(registros.leer().map((r) => r.evento)).toEqual(["envio_fallido", "aclaracion_no_entregada", "mensaje"]);
   });
 
@@ -897,34 +912,31 @@ describe("A2-08 · una aclaración solo queda activa si su pregunta se entregó"
       if (!String(entrada).includes("api.telegram.org")) reloj = 24_000;
       return respuesta;
     });
-    const put = env.ESTADO.put.bind(env.ESTADO);
-    vi.spyOn(env.ESTADO, "put").mockImplementation((async (...args: unknown[]) => {
+    const entorno = conGlobal((metodo) => {
       // La liquidación del gasto es lo último antes de enviar.
-      if (reloj === 24_000 && String(args[0]).startsWith("gasto:")) reloj = 30_000;
-      return (put as (...a: unknown[]) => Promise<void>)(...args);
-    }) as never);
+      if (metodo === "cargar") reloj = 30_000;
+    });
     const registros = capturarRegistros();
-    await procesar(env, siguienteUpdate++, mensajeDe("¿cuántas cervezas?"), AHORA, { reloj: () => reloj });
+    await procesar(entorno, siguienteUpdate++, mensajeDe("¿cuántas cervezas?"), AHORA, { reloj: () => reloj });
     expect(red.enviados).toEqual([]);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
     expect(registros.leer()).toContainEqual(expect.objectContaining({ evento: "envio_fallido", codigo_error: "telegram_tiempo" }));
     expect(registros.leer().map((r) => r.evento)).toContain("aclaracion_no_entregada");
   });
 
   test.skipIf(!CON_BASE)("si mientras se contestaba llegó otro mensaje del chat, la aclaración ya no se activa", async () => {
     const chat = await hashChat(DUENO, SECRETO);
-    const claveDia = claves.mensajesDia(chat, momentoGuatemala(AHORA).dia);
     const red = interceptarRed([{ texto: CON_BLOQUE }]);
     const simulado = red.espia.getMockImplementation()!;
     red.espia.mockImplementation(async (entrada, init) => {
-      // Mientras sale el sendMessage, otro mensaje del mismo chat es admitido (sube el contador).
-      if (String(entrada).endsWith("/sendMessage")) await env.ESTADO.put(claveDia, "2");
+      // Mientras sale el sendMessage, otro mensaje del mismo chat es admitido.
+      if (String(entrada).endsWith("/sendMessage")) await admitirMensaje(env, chat, siguienteUpdate++, AHORA, leerTopes(env));
       return simulado(entrada, init);
     });
     const registros = capturarRegistros();
     await procesar(env, siguienteUpdate++, mensajeDe("¿cuántas cervezas?"), AHORA);
     expect(red.enviados).toHaveLength(1);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
     expect(registros.leer().map((r) => r.evento)).toEqual(["aclaracion_no_entregada", "mensaje"]);
   });
 });
@@ -978,13 +990,18 @@ describe("A2-16 · sin ninguna herramienta ejecutada, el modelo no afirma nada d
     expect(eventos.at(-1)).toEqual(["error", "sin_herramienta"]);
   });
 
-  test("con una herramienta ejecutada el modelo sí redacta (y la guarda revisa sus cifras)", async () => {
+  test.each([
+    ["un período de 900 días", periodo("ultimos_n_dias", { n: 900 }), "Son demasiados días para consultarlos de una vez. Pregunte por menos días."],
+    ["una fecha futura", periodo("dia", { desde: { dia: 5, mes: 1, anio: 2027 } }), "Solo tengo datos hasta hoy."],
+    ["argumentos mal armados", "no es un período", TEXTOS.repetir],
+  ])("todas las consultas en error (%s): el texto es del servidor, no del modelo", async (_caso, pedido, esperado) => {
     const red = interceptarRed([
-      { llamadas: [{ nombre: "resumen", argumentos: { periodo: periodo("ultimos_n_dias", { n: 900 }) } }] },
-      { texto: "No puedo consultar tanto tiempo de una vez; pregunte por un período más corto." },
+      { llamadas: [{ nombre: "resumen", argumentos: { periodo: pedido } }] }, { texto: "No se vendió nada en esos días." },
     ]);
-    await procesar(env, siguienteUpdate++, mensajeDe("¿y los últimos 900 días?"), AHORA);
-    expect(red.enviados.map((e) => e.text)).toEqual(["No puedo consultar tanto tiempo de una vez; pregunte por un período más corto."]);
+    const registros = capturarRegistros();
+    await procesar(env, siguienteUpdate++, mensajeDe("¿cómo nos fue entonces?"), AHORA);
+    expect(red.enviados.map((e) => e.text)).toEqual([esperado]);
+    expect(registros.lineas.join()).not.toContain("No se vendió");
   });
 
   test("las instrucciones le piden al modelo la clave, no una frase", () => {

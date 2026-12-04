@@ -65,7 +65,7 @@ const RANKING = [
  */
 async function ventasPorBase(producto_ids: number[], periodo: PeriodoResuelto, contexto: Contexto) {
   const pedir = (base_ids: number[]) => contexto.consultor.consulta("ventas_unidades_base", {
-    desde: periodo.desde, hasta: periodo.hasta, producto_base_ids: base_ids,
+    desde: periodo.desde, hasta: periodo.hasta, producto_base_ids: base_ids, producto_ids, filas: MAX_FILAS,
   });
   const baseDe = new Map<number, number>();
   const presentaciones = new Set<number>();
@@ -127,21 +127,22 @@ async function porProductoBase(producto_ids: number[], periodo: PeriodoResuelto,
     productos_base: [...bases.values()],
     // Un id que no existe no devuelve nada. Todo base que existe sale, aunque no haya vendido (§3.7).
     ids_no_encontrados: no_existen,
-    recortado: filas.length > mostradas,
+    recortado: ((filas[0]?.total_filas as number | undefined) ?? 0) > mostradas,
   };
 }
 
 /** Con `categorias`: `categorias.sql` → `ventas_por_categoria.sql`. */
 async function porCategoria(categorias: { ids: number[]; nombres: string[] }, cuantos: number,
   periodo: PeriodoResuelto, contexto: Contexto) {
-  // Se piden todas las filas y se recortan aquí, para no perder los totales de una
-  // categoría cuyos productos queden fuera del límite.
+  // Después de las `cuantos` primeras puede venir una fila más por categoría, para no perder
+  // los totales de una cuyos productos queden fuera.
   const filas = await contexto.consultor.consulta("ventas_por_categoria", {
-    desde: periodo.desde, hasta: periodo.hasta, categoria_ids: categorias.ids, limite: null,
+    desde: periodo.desde, hasta: periodo.hasta, categoria_ids: categorias.ids, limite: null, filas: cuantos,
   });
   const totales = new Map<unknown, Fila>();
   for (const f of filas) if (!totales.has(f.categoria_id)) totales.set(f.categoria_id, f);
   const primera = filas[0];
+  const total_productos = (primera?.total_productos as number | undefined) ?? 0;
   return {
     modo: "por_categoria" as const,
     categorias: [...totales.values()].map((f) => columnas(f, [
@@ -150,11 +151,11 @@ async function porCategoria(categorias: { ids: number[]; nombres: string[] }, cu
     categorias_sin_ventas: categorias.nombres.filter((n) => ![...totales.values()].some((f) => f.categoria === n)),
     productos: filas.slice(0, cuantos).map((f) => columnas(f, POR_CATEGORIA)),
     // Sin filas no se vendió nada (§3.8): los totales son cero, no se calculan aquí.
-    total_productos: primera?.total_productos ?? 0,
+    total_productos,
     total_cantidad: primera?.total_cantidad ?? 0,
     total_unidades_base: primera?.total_unidades_base ?? 0,
     total_importe: primera?.total_importe ?? "0.00",
-    recortado: filas.length > cuantos,
+    recortado: total_productos > cuantos,
   };
 }
 

@@ -457,6 +457,11 @@ const FRASES_COMO_VA: ReadonlySet<string> = new Set(normalizadas("cómo va", "c�
 const ARTICULOS = new Set(["el", "la", "los", "las"]);
 const PREGUNTA_POR_EL_ENVIO =
   /\b(?:a que hora (?:sale|llega|viene|mandan|envian)|llega|llegan|llego|llegaron|llegado|viene|vino|recib\w*|trae|dice|que es)\b/;
+/** «¿Cuál es el estado de mi PDF?»: pregunta por uno ya pedido. */
+export const ESTADO_DE_UN_PDF = /\b(?:estado|estatus|status|avance|progreso) (?:(?:de|del|mi|su|el|ese|reporte|archivo|en) )*pdf\b/;
+const PREGUNTA = /^(?:(?:y|oiga|hola|disculpe|perdone?|buen[oa]s|dias|tardes|noches) )*(?:a )?(?:que|cual|cuales|cuant[oa]s?|cuando|donde|como|quien|quienes|por que)\b/;
+/** Con esto, una pregunta también pide el PDF: «¿cuánto se vendió ayer, en PDF?». */
+const EN_PDF = /\b(?:en|a) (?:(?:un|formato|archivo|documento) )*pdf\b/;
 /** «No me llegó el PDF, mándemelo»: aunque hable del envío, está pidiendo uno. */
 const PIDE_QUE_LO_MANDEN = /\b(?:(?:mand|pas|envi|gener|prepar|arm)[ae]me\w*|hagame\w*|haceme\w*)\b/;
 /** Si algo de esto separa «cubetazos» de un producto, son dos cosas y no una. */
@@ -662,11 +667,13 @@ function sinContradicciones(
   // «¿a qué hora llega el PDF?» pregunta por el reporte de cada mañana: no pide que se genere uno.
   const hablaDelEnvio = PREGUNTA_POR_EL_ENVIO.test(texto.join(" "));
   const pideOtro = PIDE_QUE_LO_MANDEN.test(texto.join(" "));
+  // «¿cuántos PDF puedo pedir?» pregunta algo de los PDF: tampoco pide uno (A4b-10).
+  const preguntaPorPdf = ESTADO_DE_UN_PDF.test(texto.join(" ")) || (empiezaPreguntando(texto) && !EN_PDF.test(texto.join(" ")));
 
   return encontradas.flatMap((c): Coincidencia[] => {
     if (c.clase === "intencion") {
       if (c.entrada.clave === "NO_DISPONIBLE" && hablaDelEnvio) return [];
-      if (c.entrada.funcion === "pedir_pdf" && hablaDelEnvio && !pideOtro) return [];
+      if (c.entrada.funcion === "pedir_pdf" && (hablaDelEnvio || preguntaPorPdf) && !pideOtro) return [];
       if (c.entrada.cedeAntePerdidas && hablaDePerdidas) return [];
       if (preguntaLoQueSobra(c)) return [{ ...c, entrada: { frases: c.entrada.frases, ...CUANTO_QUEDO_DE } }];
       if (c.entrada.funcion !== "resumen" || productos.length === 0) return [c];
@@ -738,6 +745,9 @@ export function formatoPedido(texto: string): string | null {
 
 /** «mándeme otro», «haceme uno»: pide que se lo manden, aunque también diga que no llegó. */
 export const pideQueLoManden = (texto: string) => PIDE_QUE_LO_MANDEN.test(palabras(texto).join(" "));
+
+/** «¿cuántos…?», «¿cuál es…?»: el mensaje es una pregunta, no un pedido. */
+export const empiezaPreguntando = (lista: readonly string[]) => PREGUNTA.test(lista.join(" "));
 
 /** ¿El dueño pide un PDF? «¿A qué hora llega el PDF?» no pide ninguno. */
 export function pidePdf(texto: string): boolean {

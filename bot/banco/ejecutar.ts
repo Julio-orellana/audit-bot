@@ -15,7 +15,9 @@ import { busquedasDelDiccionario, intencionCerrada } from "../src/textos.ts";
 import { resolver, type PeriodoModelo } from "../src/herramientas/periodo.ts";
 import type { ResultadoPeriodo } from "../src/fechas.ts";
 import { normalizar } from "../src/normalizar.ts";
-import { pideTodo, preguntaPorSuPdf, respondeTodo } from "../src/pedido_pdf.ts";
+import {
+  pdfDeLoAnterior, pideLoAnteriorEnPdf, pideTodo, preguntaPorSuPdf, respondeFecha, respondeTodo,
+} from "../src/pedido_pdf.ts";
 
 // ---------------------------------------------------------------------------
 // `periodo` (CONTRATO §4.2): la traducción a fechas es la de las herramientas
@@ -527,17 +529,26 @@ export interface OpcionesEjecucion {
 }
 
 /**
- * Lo que el Worker resuelve antes de llamar al modelo (005): una pregunta por un PDF ya pedido
- * y «todo» como respuesta a un PDF pendiente. `null`: le toca al modelo.
+ * Lo que el Worker resuelve antes de llamar al modelo (005): una pregunta por un PDF ya pedido,
+ * «en pdf» después de una respuesta, y «todo» o «de ayer» como respuesta a un PDF pendiente.
+ * `null`: le toca al modelo.
  */
-function delServidor(caso: Caso, historial: readonly Mensaje[]): RespuestaModelo | null {
+function delServidor(caso: Caso, historial: readonly Mensaje[], ahora: Date): RespuestaModelo | null {
   const porSuPdf = preguntaPorSuPdf(caso.texto);
   if (porSuPdf === "siempre" || (porSuPdf === "en_curso" && "pdf_en_curso" in caso && caso.pdf_en_curso)) {
     return { tipo: "texto", texto: "(el servidor contesta el estado del PDF)" };
   }
   const anterior = historial[0];
-  return anterior?.rol === "consulta_anterior" && anterior.llamada.nombre === "pedir_pdf" && respondeTodo(caso.texto)
-    ? { tipo: "herramienta", llamada: anterior.llamada } : null;
+  const previa = anterior?.rol === "consulta_anterior" ? anterior.llamada : null;
+  const pedir = (argumentos: Record<string, unknown>): RespuestaModelo => ({ tipo: "herramienta", llamada: { nombre: "pedir_pdf", argumentos } });
+  if (pideLoAnteriorEnPdf(caso.texto)) {
+    const pdf = previa && pdfDeLoAnterior([{ funcion: previa.nombre, parametros: previa.argumentos }], ahora);
+    return pdf?.periodo ? pedir(pdf) : { tipo: "texto", texto: "(el servidor pregunta de qué fecha)" };
+  }
+  if (previa?.nombre !== "pedir_pdf") return null;
+  if (previa.argumentos.periodo !== null) return respondeTodo(caso.texto) ? pedir(previa.argumentos) : null;
+  const periodo = respondeFecha(caso.texto);
+  return periodo && pedir({ ...previa.argumentos, periodo });
 }
 
 /** Como el Worker: en un PDF «de todo», los productos y categorías que ponga el modelo no cuentan. */
@@ -580,7 +591,7 @@ export async function ejecutarCaso(
 
   const inicio = reloj();
   let rondas = 0;
-  let final = delServidor(caso, historial);
+  let final = delServidor(caso, historial, ahora);
   /** La última llamada que devolvió error de categorías: si el modelo no la corrige, es la que se califica. */
   let sinCorregir: RespuestaModelo | null = null;
   /** Lo que pidió el modelo en cada ronda (diagnóstico). */

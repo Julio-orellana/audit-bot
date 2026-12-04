@@ -16,7 +16,8 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 | `src/aclaracion.ts` | Las opciones de una aclaración («¿vendidos o los que quedan?»), validadas como se van a ejecutar, y las palabras clave con que el dueño elige una |
 | `src/textos.ts` | Respuestas fijas, intenciones cerradas (lo único que el modelo puede elegir sin consultar) e instrucciones del modelo |
 | `src/seguimiento.ts` | La última consulta del chat en KV: solo parámetros efectivos, sin texto |
-| `src/topes.ts` | Mensajes por chat y gasto del día: un cargo por pregunta, con reserva antes de llamar al modelo |
+| `src/estado.ts` | Los dos Durable Objects: mensajes admitidos, aclaraciones, gasto y PDF pedidos, con operaciones atómicas (003 plan §6) |
+| `src/topes.ts` | Los límites y los precios del modelo; mensajes por chat y gasto del día, con reserva antes de llamar al modelo |
 | `src/registro.ts` | Registros sin texto: evento, función y códigos son listas cerradas |
 | `src/despachar.ts` | Cron Trigger de producción (6:47 a. m.): lanza el flujo del reporte diario en PDF en GitHub (abajo, «Reporte diario a la hora») |
 | `src/inventario_bajo.ts` | Cron Trigger de producción: avisa a los dueños cuando un producto llega al 20 % de su última carga o se agota (abajo, «Aviso de inventario bajo») |
@@ -34,7 +35,7 @@ npm test
 
 Ninguna prueba llama a una API real: el proveedor del modelo, Telegram y GitHub están simulados (`pruebas/utiles.ts`), y las claves de `vitest.config.ts` son inventadas. Las pruebas corren con el entorno `produccion` de `wrangler.toml`.
 
-`pruebas/auditoria_a2.test.ts` tiene una sección por hallazgo corregido de la auditoría de seguridad A2 (abajo), y las pruebas que documentan qué garantiza KV y qué no (A2-04).
+`pruebas/auditoria_a2.test.ts` tiene una sección por hallazgo corregido de la auditoría de seguridad A2 (abajo).
 
 Las pruebas que ejecutan herramientas necesitan un Postgres local con los casos de referencia. Sin él se saltan; en la CI son obligatorias.
 
@@ -58,9 +59,9 @@ npm test
 | `PRESUPUESTO_DIARIO_USD` | 10.00 | 0.50 |
 | Mensajes por chat | 200 al día, 20 por minuto | 40 al día, 6 por minuto |
 | Bot de Telegram | el de prueba | `@AyLupitaReportesBot` |
-| KV y Hyperdrive | los suyos | los suyos |
+| Durable Objects, KV y Hyperdrive | los suyos | los suyos |
 
-Cada entorno tiene su propio KV (el gasto y los topes de las pruebas no se mezclan con los reales), su propio Hyperdrive y sus propios secretos.
+Cada entorno tiene sus propios Durable Objects (el gasto y los topes de las pruebas no se mezclan con los reales), su propio KV, su propio Hyperdrive y sus propios secretos.
 
 ### Preparar un entorno (una sola vez)
 
@@ -69,7 +70,7 @@ Antes, `npm ci --ignore-scripts` (instala el wrangler del lockfile). Los pasos s
 ```bash
 cd bot
 
-# 1. KV para el estado (duplicados, topes, cargos de gasto, última consulta, aclaraciones).
+# 1. KV para la última consulta y los avisos de inventario. Los Durable Objects los crea el despliegue.
 npx --no-install wrangler kv namespace create ESTADO                      # [--env produccion]
 
 # 2. Hyperdrive con el rol reportes_lector y la caché de consultas DESACTIVADA
@@ -93,6 +94,21 @@ npx --no-install wrangler deploy                      # desarrollo
 npx --no-install wrangler deploy --env produccion     # producción
 ```
 
+#### La migración de los Durable Objects
+
+`wrangler.toml` declara las clases `EstadoChat` y `EstadoGlobal` en `[[migrations]]`, con almacenamiento SQLite. No hay que crear nada en el panel: `wrangler deploy` la aplica la primera vez, en cada entorno.
+
+1. Si ya tiene preparado el entorno de desarrollo, despliéguelo primero y pregúntele algo al bot de prueba.
+2. Despliegue producción, de preferencia con el bar cerrado. Los contadores de mensajes, el gasto y los PDF de ese día empiezan en cero.
+3. Mire los registros: no debe haber `"codigo_error"` con `estado`, `inesperado` ni `precio_modelo`.
+
+- Tiene que ser `wrangler deploy`: `wrangler versions upload` no aplica migraciones.
+- Las claves viejas de KV vencen solas en 3 días. No hay que borrarlas.
+- Una migración ya desplegada no se edita. Para otra clase se agrega otro `[[migrations]]` con su `tag`.
+- **Para volver atrás**, despliegue una corrección que siga exportando las dos clases. No cuente con `wrangler rollback` a una versión anterior a la migración.
+
+### Configurar el webhook
+
 Después del primer despliegue se configura el webhook de ese bot (003 plan §7), con los chat id ya obtenidos con `getUpdates`:
 
 ```bash
@@ -105,7 +121,7 @@ curl -s "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
 
 Orden para pasar a producción: medir el modelo con el banco (abajo), desplegar producción solo con el chat de Julio en `TELEGRAM_CHAT_IDS` y, cuando responda bien, agregar a los dueños.
 
-Para cambiar de modelo se editan `MODELO_ID` y los dos precios del entorno, y se despliega: el costo de cada pregunta se calcula con esos precios.
+Para cambiar de modelo se editan `MODELO_ID` y los dos precios del entorno, y se despliega: el costo de cada pregunta se calcula con esos precios. Si el modelo no está en `PRECIOS` (`src/topes.ts`), se agrega ahí con los suyos.
 
 `MODELO_ESFUERZO` (opcional, solo con OpenAI) baja el esfuerzo de razonamiento del modelo. Antes de ponerlo en `wrangler.toml` se mide con `npm run banco -- --modelo=real --esfuerzo=low`: tiene que cumplir `banco-preguntas.md` §8.
 
@@ -125,7 +141,7 @@ Ahí se filtra por texto o por campo: `escribiendo_estado`, `"evento":"error"`, 
 npx --no-install wrangler tail --env produccion --format json | jq -r '.logs[].message[]'
 ```
 
-Cada pregunta deja una línea `"evento":"mensaje"`, sin texto, con sus milisegundos: `ms_admision` (KV), `ms_busqueda_previa`, `ms_modelo` (uno por petición), `ms_herramientas` (uno por consulta), `ms_guarda`, `ms_envio` (Telegram) y `duracion_ms`, hasta quedar enviada la respuesta. En Workers el reloj solo avanza con la red: lo que es puro cálculo, como la guarda, marca 0.
+Cada pregunta deja una línea `"evento":"mensaje"`, sin texto, con sus milisegundos: `ms_admision` (Durable Object), `ms_busqueda_previa`, `ms_modelo` (uno por petición), `ms_herramientas` (uno por consulta), `ms_guarda`, `ms_envio` (Telegram) y `duracion_ms`, hasta quedar enviada la respuesta. En Workers el reloj solo avanza con la red: lo que es puro cálculo, como la guarda, marca 0.
 
 ### Verificar «escribiendo…»
 
@@ -191,11 +207,13 @@ La primera revisión después de desplegar solo anota la hora: cuentan las carga
 «PDF de gallos de ayer» → el bot confirma en una línea y el flujo `pdf-a-pedido.yml` de GitHub le manda el PDF a ese mismo chat en uno o dos minutos.
 
 - **Qué se puede pedir:** de 1 a 5 productos, o de 1 a 3 categorías, hasta 92 días. Sin producto ni categoría, un día es el reporte diario de ese día y varios días son el reporte general del período. El bot no pregunta de qué. «Todo», «todos los productos», «general», «completo» y «el reporte» cuentan como sin producto ni categoría (`src/pedido_pdf.ts`).
-- **Preguntas por un PDF ya pedido** («¿ya está mi pdf?», «no me ha llegado»): las contesta el servidor con un texto fijo, sin modelo y sin pedir otro. El estado sale de la marca «en preparación» de KV, que guarda qué PDF es y a qué hora se pidió.
+- **Preguntas por un PDF ya pedido** («¿ya está mi pdf?», «no me ha llegado»): las contesta el servidor con un texto fijo, sin modelo y sin pedir otro. El estado sale del último pedido guardado: qué PDF es y a qué hora se pidió.
 - **El modelo solo dice qué se pide.** `pedir_pdf` se le ofrece solo si el dueño pidió un PDF. El servidor valida, revisa los topes, firma y dispara una vez por mensaje, y todos los textos son fijos.
-- **Topes:** 3 por chat al día, 10 entre todos y 1 en preparación por chat, que se libera a los 5 minutos. Solo cuentan los pedidos que GitHub aceptó. Están en KV, que no es atómico: dos pedidos en el mismo instante podrían pasar los dos (como en A2-04).
+- **Topes:** 3 por chat al día, 10 entre todos y 1 en preparación por chat, que se libera a los 5 minutos. No cuentan los que GitHub rechazó. Dos pedidos en el mismo instante no pasan de ningún tope.
 - **Lo que ve GitHub** (el repositorio es público): ids, fechas, la hora del pedido, la referencia del chat y la firma. Nunca nombres ni el chat id.
-- **Si GitHub no acepta el pedido**, se reintenta una vez; si tampoco, Julio recibe un aviso fijo y el chat lo sabe.
+- **Si GitHub rechaza el pedido**, se reintenta una vez; si tampoco, Julio recibe un aviso fijo, el chat lo sabe y ese pedido no cuenta.
+- **Si la respuesta de GitHub se pierde**, no se reintenta: el pedido pudo salir y llegarían dos PDF. Sigue contando y el dueño recibe «Si en 5 minutos no le llega, pídamelo de nuevo.» En los registros queda `pdf_incierto`.
+- **«En pdf» después de una respuesta** («mándamelo en pdf», «¿y en pdf?») pide el PDF de la consulta anterior, sin modelo. Sin consulta anterior, el bot pregunta de qué fecha.
 
 ### Cargar el secreto de la firma
 
@@ -220,23 +238,21 @@ Lo que se corrigió antes de abrir el bot a los dueños. El detalle de cada regl
 | A2-01 | Un número de la pregunta solo respalda ese mismo dato, con su tipo; los errores no respaldan nada | `guarda_cifras.ts`, `campos.ts` |
 | A2-02 | La guarda revisa exactamente el texto que se envía | `pregunta.ts` |
 | A2-03 | El seguimiento guarda solo parámetros efectivos y validados | `seguimiento.ts`, `herramientas/` |
-| A2-05 | El gasto de una pregunta se reserva antes de llamar al modelo; un costo desconocido no cuenta cero | `topes.ts`, `modelo/` |
+| A2-04 | Un update se contesta una vez y los topes son exactos, también con mensajes simultáneos | `estado.ts` |
+| A2-05 | El gasto de una pregunta se reserva antes de llamar al modelo; un costo desconocido no cuenta cero; los precios tienen que ser los del modelo | `topes.ts`, `modelo/` |
 | A2-06 | `funcion` del registro es una lista cerrada | `registro.ts` |
 | A2-07 | Una opción de aclaración se valida como se va a ejecutar | `aclaracion.ts` |
 | A2-08 | Una aclaración queda activa solo después de entregarse | `index.ts` |
 | A2-09 | El cuerpo se limita a 128 KB antes de interpretarlo; un texto de más de 1000 caracteres no va al modelo | `index.ts` |
-| A2-11 | El envío a Telegram usa el tiempo que queda del plazo | `telegram.ts` |
+| A2-10 | El detalle se recorta en Postgres, no en el Worker | `db/consultas/bot/`, `consultas.ts` |
+| A2-11 | Un vencimiento por mensaje para el estado, la base, el modelo y el envío | `index.ts`, `estado.ts`, `consultas.ts`, `telegram.ts` |
 | A2-12 | `.gitignore` cubre `.dev.vars.<entorno>` | `.gitignore` |
 | A2-13 | `wrangler` fijado con versión exacta | `package.json` |
 | A2-14 | El validador del update exige el mensaje completo | `telegram.ts` |
-| A2-15 | Con el cupo agotado, un mensaje descartado no escribe en KV | `index.ts`, `topes.ts` |
-| A2-16 | Sin ninguna herramienta ejecutada, el texto es del servidor (intenciones cerradas) | `pregunta.ts`, `textos.ts` |
+| A2-15 | Con el cupo agotado, un mensaje descartado no escribe nada | `estado.ts` |
+| A2-16 | Sin ninguna consulta que haya respondido, el texto es del servidor | `pregunta.ts`, `textos.ts` |
 
-**Mitigado, con riesgo residual (A2-04).** KV no tiene operaciones atómicas. La admisión va en el orden más seguro posible (leer todo de una vez, escribir la marca del update antes de salir a la red) y cada pregunta tiene su propio cargo de gasto, pero dos entregas o dos mensajes **simultáneos** todavía pueden pasar los dos. Qué se garantiza y qué no está en plan §6 («Riesgo residual de A2-04») y como pruebas en `auditoria_a2.test.ts`. El gasto sigue acotado por el presupuesto diario del Worker y por el límite de gasto del proyecto en OpenAI.
-
-**Diferido al sprint 2** (`tasks.md`): A2-04 con Durable Objects, y A2-10 (acotar el detalle en SQL), que cambia consultas que también usa el PDF.
-
-Al cambiar de modelo: los dos precios del entorno tienen que ser los de ese modelo, porque con ellos se calcula la reserva y el costo. Un precio en 0 no se acepta.
+Al cambiar de modelo: los dos precios del entorno tienen que ser los de ese modelo, porque con ellos se calcula la reserva y el costo. Si no lo son, el Worker registra `precio_modelo` y cuenta con el precio más alto que conozca: el presupuesto se agota antes. Un precio en 0 no se acepta.
 
 ## Banco de preguntas
 

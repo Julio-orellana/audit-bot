@@ -7,9 +7,14 @@
  * GITHUB_DISPATCH_TOKEN y PDF_FIRMA_SECRETO.
  * Variables (`[vars]` de wrangler.toml): el resto de los textos.
  */
+import type { EstadoChat, EstadoGlobal } from "./estado";
+
 export interface Env {
-  /** KV con el estado del bot (003 plan §6 y 004 plan §2). */
+  /** KV con lo que no necesita exclusión: la última consulta del chat y los avisos de inventario (003 plan §6). */
   ESTADO: KVNamespace;
+  /** Durable Objects con el estado atómico (estado.ts): uno por chat y uno global. */
+  CHATS: DurableObjectNamespace<EstadoChat>;
+  GLOBAL: DurableObjectNamespace<EstadoGlobal>;
   /** Conexión a Neon con el rol `reportes_lector`, con la caché desactivada. */
   HYPERDRIVE: Hyperdrive;
 

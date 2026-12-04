@@ -6,7 +6,7 @@
  * Lo que sale del modelo solo se envía si ejecutó alguna herramienta (y pasa la guarda).
  * Sin ninguna, el modelo elige una intención cerrada —saludo, ayuda, solo consulta,
  * aclarar…— y el texto lo pone el servidor; cualquier otra cosa se cambia por una respuesta
- * fija (A2-16). La pregunta de una aclaración con opciones también la escribe el servidor.
+ * fija (A2-16). Si todas las consultas dieron error, el texto sale del código del error. La pregunta de una aclaración con opciones también la escribe el servidor.
  *
  * y, de paso, el gasto del día, la última consulta del chat y las aclaraciones:
  *
@@ -31,20 +31,23 @@ import {
 } from "./aclaracion";
 import { abrirLector, type Consultor, type Lector } from "./consultas";
 import type { Env } from "./env";
+import { aTiempo } from "./estado";
 import { ahoraEnGuatemala, datosHasta, periodoCorto } from "./formato";
 import { revisarCifras } from "./guarda_cifras";
 import { crearContexto, ejecutarHerramienta, herramientasPara } from "./herramientas";
 import type { Resultado as PedidoPdf } from "./herramientas/pedir_pdf";
-import { pideTodo, respondeTodo } from "./pedido_pdf";
+import type { PeriodoModelo } from "./herramientas/periodo";
+import { pdfDeLoAnterior, pideLoAnteriorEnPdf, pideTodo, respondeFecha, respondeTodo } from "./pedido_pdf";
 import {
   codigoDeError, conversar, crearAdaptador, ErrorModelo,
   type Adaptador, type Conversacion, type Ejecucion, type Limites, type Resultado,
 } from "./modelo";
-import { armarPlantilla, deError } from "./plantilla";
+import { armarPlantilla, deError, sinMovimientos } from "./plantilla";
 import { registrar, type Registro } from "./registro";
 import { detallePedido, respuestaDirecta } from "./respuesta_directa";
-import { guardarUltima, insistirPdf, leerUltima } from "./seguimiento";
+import { claveUltima, dejarPdfPendiente, guardarUltima, leerUltimaConHora } from "./seguimiento";
 import { buscarSinonimos, formatoPedido, pidePdf } from "./sinonimos";
+import type { Plazo } from "./telegram";
 import {
   busquedasDelDiccionario, instrucciones, INTENCIONES, intencionCerrada, mensajeDeOpcionElegida, mensajeParaModelo,
   noDisponible, preguntaEntreProductos, sinMarkdown, sinPalabrasProhibidas, TEXTOS,
@@ -205,6 +208,27 @@ export function finDePdf(ejecuciones: readonly Ejecucion[]): { pdf: PedidoPdf } 
   return { texto, funcion: "pdf_rechazado" };
 }
 
+type ParametrosPdf = { producto_ids: number[] | null; categorias: string[] | null; periodo: PeriodoModelo };
+
+const PEDIDO_COMPLETO = { texto: TEXTOS.pdfRepetir as string, funcion: "pdf_repetir" };
+
+/** El PDF pendiente, si la respuesta le da justo lo que le falta. */
+function completarPdf(respuesta: string, pendiente: ParametrosPdf): ParametrosPdf | null {
+  if (pendiente.periodo !== null) return respondeTodo(respuesta) ? pendiente : null;
+  const periodo = respondeFecha(respuesta);
+  return periodo && { ...pendiente, periodo };
+}
+
+/**
+ * Los errores de una conversación en la que NINGUNA consulta respondió; vacío si alguna sí.
+ * `buscar_productos` es un paso intermedio: solo cuenta cuando no se consultó nada más.
+ */
+function errores(ejecuciones: readonly Ejecucion[]): Resultado[] {
+  const consultas = ejecuciones.filter((e) => e.nombre !== "buscar_productos");
+  const revisadas = consultas.length > 0 ? consultas : ejecuciones;
+  return revisadas.every((e) => codigoDeError(e.resultado) !== undefined) ? revisadas.map((e) => e.resultado.error as Resultado) : [];
+}
+
 /** La herramienta con datos que respondió la pregunta (la última), para el registro. */
 function funcionPrincipal(conversacion: Conversacion): string {
   const nombres = conversacion.ejecuciones.map((e) => e.nombre);
@@ -216,21 +240,23 @@ export async function responderPregunta(
   chat: string,
   pregunta: string,
   ahora: Date,
-  /** Instante (ms) en que se acaba el presupuesto total de 25 s. */
-  vence: number,
+  /** `trabajo`: hasta cuándo se consulta (25 s). `entrega`: hasta cuándo se puede cerrar lo que el dueño no espera. */
+  { trabajo, entrega }: { trabajo: Plazo; entrega: Plazo },
   topes: Topes,
   /** Lo reservado para esta pregunta al admitirla (`reservarGasto`): aquí se liquida. */
   reserva: Reserva,
   opciones: OpcionesPregunta = {},
 ): Promise<RespuestaPregunta> {
+  const { vence } = trabajo;
   const fallaDeKv = () => registrar({ evento: "error", chat, codigo_error: "kv" });
+  const fallaDeEstado = () => registrar({ evento: "error", chat, codigo_error: "estado" });
   let adaptador: Adaptador;
   try {
     adaptador = crearAdaptador(env);
   } catch (error) {
     const codigo = error instanceof ErrorModelo ? error.codigo : "modelo_config";
     // No se llamó al modelo: la reserva se suelta.
-    await liquidarGasto(env, ahora, reserva.id, 0).catch(fallaDeKv);
+    await liquidarGasto(env, ahora, reserva.id, 0, trabajo).catch(fallaDeEstado);
     return { texto: TEXTOS.falla, registro: { evento: "error", funcion: "modelo", codigo_error: codigo }, cierre: Promise.resolve() };
   }
 
@@ -239,7 +265,7 @@ export async function responderPregunta(
   let lector: Promise<Lector> | null = null;
   const consultor: Consultor = {
     async consulta(nombre, valores) {
-      lector ??= abrirLector(env.HYPERDRIVE.connectionString);
+      lector ??= abrirLector(env.HYPERDRIVE.connectionString, { plazo: trabajo });
       return (await lector).consulta(nombre, valores);
     },
   };
@@ -250,30 +276,59 @@ export async function responderPregunta(
 
   // Si la pregunta habla de datos, la conexión se abre ya, mientras el modelo decide qué
   // consultar: abrirla, verificarla y leer `corte.sql` no hacen esperar a la primera consulta.
-  if (opciones.busquedaPrevia !== false && hablaDeDatos(pregunta)) void contexto.datosHasta().catch(() => undefined);
+  const loAnteriorEnPdf = pideLoAnteriorEnPdf(pregunta);
+  if (opciones.busquedaPrevia !== false && !loAnteriorEnPdf && hablaDeDatos(pregunta)) void contexto.datosHasta().catch(() => undefined);
 
   // ¿Es la respuesta corta a una aclaración pendiente? Leerla la gasta: si el mensaje no
   // elige una opción, va como pregunta nueva y la aclaración ya no existe.
-  const [pendientes, ultimas] = await Promise.all([
-    tomarAclaracion(env, chat, ahora).catch(() => {
-      fallaDeKv();
+  const [pendientes, ultima] = await Promise.all([
+    tomarAclaracion(env, chat, ahora, trabajo).catch(() => {
+      fallaDeEstado();
       return null;
     }),
-    leerUltima(env, chat, ahora).catch(() => []),
+    aTiempo(leerUltimaConHora(env, chat, ahora), trabajo).catch(() => null),
   ]);
+  const ultimas = ultima?.consultas ?? [];
   const elegidas = pendientes === null ? null : opcionesElegidas(pregunta, pendientes);
   if (elegidas !== null) {
     const funcion = elegidas.length === 1 ? elegidas[0]!.herramienta : elegidas.length === 2 ? "las_dos" : "todas";
     registrar({ evento: "aclaracion_elegida", chat, funcion });
   }
 
-  // Un PDF al que le faltaba el producto (lo preguntaba una versión anterior, hasta 15 minutos
-  // antes): «todo» lo resuelve el servidor con su período; lo demás, el modelo con esa consulta.
+  // Un PDF al que le falta la fecha (R10), o el producto (lo preguntaba una versión anterior):
+  // «ayer» o «todo» lo resuelve el servidor; lo demás, el modelo con esa consulta.
   const pdfPendiente = elegidas === null ? ultimas.find((c) => c.funcion === "pedir_pdf") : undefined;
-  const todoElPendiente = pdfPendiente !== undefined && respondeTodo(pregunta);
+  const delPendiente = pdfPendiente && completarPdf(pregunta, pdfPendiente.parametros as ParametrosPdf);
+  /** Deja el PDF pendiente y lo confirma ANTES de preguntar (A4b-11). Si no se pudo, se pide el pedido completo. */
+  const preguntarPorPdf = async (parametros: unknown, texto: string, funcion: string) => {
+    try {
+      await aTiempo(dejarPdfPendiente(env, chat, parametros, ahora), trabajo);
+      return { texto, funcion };
+    } catch {
+      fallaDeKv();
+      return PEDIDO_COMPLETO;
+    }
+  };
+  /** Ya se le preguntó una vez: se olvida el pendiente. */
+  const olvidarPdf = async () => {
+    await aTiempo(env.ESTADO.delete(claveUltima(chat)), trabajo).catch(fallaDeKv);
+    return PEDIDO_COMPLETO;
+  };
+
+  // «en pdf», después de una respuesta: el PDF de esa consulta (R10). Sin fecha, se pregunta.
+  let deLoAnterior: ParametrosPdf | null = null;
+  if (loAnteriorEnPdf && elegidas === null) {
+    deLoAnterior = ultima === null || pdfPendiente !== undefined ? null : pdfDeLoAnterior(ultimas, ultima.en);
+    if (!deLoAnterior?.periodo) {
+      const { texto, funcion } = deLoAnterior !== null ? await preguntarPorPdf(deLoAnterior, TEXTOS.pdfDeQueFecha, "pdf_de_que_fecha")
+        : pdfPendiente !== undefined ? await olvidarPdf() : PEDIDO_COMPLETO;
+      return { texto, registro: { evento: "mensaje", funcion }, cierre: liquidarGasto(env, ahora, reserva.id, 0, entrega).catch(fallaDeEstado) };
+    }
+  }
+  const pdfListo = deLoAnterior ?? delPendiente;
   /** Las llamadas que decide el servidor, sin el modelo. */
   const delServidor = elegidas?.map((o) => ({ nombre: o.herramienta as string, argumentos: o.parametros as unknown }))
-    ?? (todoElPendiente ? [{ nombre: "pedir_pdf", argumentos: pdfPendiente.parametros }] : null);
+    ?? (pdfListo ? [{ nombre: "pedir_pdf", argumentos: pdfListo as unknown }] : null);
 
   let conversacion: Conversacion;
   /** El texto del modelo sin el bloque de opciones: lo único que puede llegar al dueño. */
@@ -368,7 +423,7 @@ export async function responderPregunta(
   // La reserva se cambia por el costo real, también si la pregunta terminó en falla: los
   // tokens ya se cobraron. Si esta escritura falla, queda la reserva, que es mayor (A2-05).
   const costo = costoUsd(conversacion.uso.entrada, conversacion.uso.salida, topes);
-  const tareas: Promise<unknown>[] = [cerrada, liquidarGasto(env, ahora, reserva.id, costo).catch(fallaDeKv)];
+  const tareas: Promise<unknown>[] = [cerrada, liquidarGasto(env, ahora, reserva.id, costo, entrega).catch(fallaDeEstado)];
 
   const registro: Registro = {
     evento: "mensaje",
@@ -384,14 +439,14 @@ export async function responderPregunta(
   };
 
   const antesDeRevisar = reloj();
-  const respuesta = redactarRespuesta();
+  const respuesta = await redactarRespuesta();
   return { ...respuesta, registro: { ...respuesta.registro, ms_guarda: reloj() - antesDeRevisar }, cierre: Promise.all(tareas) };
 
-  /** Con la conversación terminada: qué se le contesta al dueño. No espera nada. */
-  function redactarRespuesta(): Omit<RespuestaPregunta, "cierre"> {
+  /** Con la conversación terminada: qué se le contesta al dueño. Solo espera si hay que insistir por un PDF. */
+  async function redactarRespuesta(): Promise<Omit<RespuestaPregunta, "cierre">> {
     const resultados = conversacion.ejecuciones.map((e) => ({ nombre: e.nombre, resultado: e.resultado }));
     const detalle = detallePedido(pregunta);
-    const recordar = () => void tareas.push(guardarUltima(env, chat, conversacion.ejecuciones, ahora).catch(fallaDeKv));
+    const recordar = () => void tareas.push(aTiempo(guardarUltima(env, chat, conversacion.ejecuciones, ahora), entrega).catch(fallaDeKv));
     /** Lo que pidió el modelo; sin la búsqueda previa del servidor (ronda 0). */
     const propias = conversacion.ejecuciones.filter((e) => e.ronda > 0);
 
@@ -428,10 +483,9 @@ export async function responderPregunta(
       && finDePdf(conversacion.ejecuciones) === null) {
       const intencion = intencionCerrada(textoVisible(texto));
       if (intencion === null || intencion === "ACLARAR" || intencion === "NO_DISPONIBLE" || intencion === "SIN_DATO") {
-        tareas.push(insistirPdf(env, chat, pdfPendiente, ahora).catch(fallaDeKv));
-        return pdfPendiente.insistido
-          ? { texto: TEXTOS.pdfRepetir, registro: { ...registro, funcion: "pdf_repetir" } }
-          : { texto: TEXTOS.pdfDeQue, registro: { ...registro, funcion: "pdf_de_que" } };
+        const { texto, funcion } = pdfPendiente.insistido ? await olvidarPdf()
+          : await preguntarPorPdf(pdfPendiente.parametros, TEXTOS.pdfDeQue, "pdf_de_que");
+        return { texto, registro: { ...registro, funcion } };
       }
     }
 
@@ -478,6 +532,12 @@ export async function responderPregunta(
     // cifras («1`2» → «12») y lo revisado no puede ser distinto de lo enviado (A2-02).
     const visible = textoVisible(texto);
 
+    // ---- Todas las consultas dieron error (A2-16): no hay ningún dato, así que el modelo no
+    // redacta. El texto sale del código del error; el último es el que el modelo no pudo corregir.
+    const fallidas = errores(conversacion.ejecuciones);
+    const delError = fallidas.map(deError).findLast((t) => t !== null);
+    if (delError) return { texto: sinPalabrasProhibidas(delError), registro };
+
     // ---- Intención cerrada (A2-16): el modelo eligió una clave y el texto es del servidor.
     // Una clave nunca se envía tal cual, se haya consultado o no.
     const intencion = intencionCerrada(visible);
@@ -486,6 +546,9 @@ export async function responderPregunta(
       const formato = intencion === "NO_DISPONIBLE" ? formatoPedido(pregunta) : null;
       return { texto: formato === null ? TEXTOS[clave] : noDisponible(formato), registro: { ...registro, funcion } };
     }
+
+    // Un error sin texto propio (argumentos que el modelo armó mal): que el dueño lo pregunte de nuevo.
+    if (fallidas.length > 0) return { texto: TEXTOS.repetir, registro };
 
     // ---- Sin ninguna herramienta ejecutada, el modelo no tiene datos: lo que haya redactado
     // (aunque no traiga cifras: «ya no hay existencias») no se envía (A2-16). Si solo está la
@@ -507,6 +570,11 @@ export async function responderPregunta(
     }
 
     const deRespaldo = () => armarPlantilla(resultados, hoy, detalle) ?? TEXTOS.sinDato;
+
+    // Un día sin movimientos: lo dice el servidor, no un «ganó Q0» del modelo.
+    if (resultados.some((r) => sinMovimientos(r.nombre, r.resultado, hoy) !== null)) {
+      return { texto: sinPalabrasProhibidas(deRespaldo()), registro };
+    }
 
     // El modelo no escribió nada: la plantilla con los resultados.
     if (visible === "") {

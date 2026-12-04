@@ -28,7 +28,7 @@ export async function ejecutar(_argumentos: Argumentos, contexto: Contexto) {
   const ventana = resolverPeriodo({ tipo: "ultimos_n_dias", n: 7 }, contexto.ahora);
   if ("error" in ventana) throw new ErrorHerramienta(ventana.error);
   const [filas, datos_hasta] = await Promise.all([
-    contexto.consultor.consulta("para_revisar", { desde: ventana.desde, hasta: ventana.hasta }),
+    contexto.consultor.consulta("para_revisar", { desde: ventana.desde, hasta: ventana.hasta, filas: MAX_FILAS }),
     contexto.datosHasta(),
   ]);
   const total_filas = (filas[0]?.total_filas as number | undefined) ?? 0;

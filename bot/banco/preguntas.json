@@ -1743,6 +1743,75 @@
       "pdf_en_curso": false,
       "nota": "PDF a pedido (005 R9): pregunta por uno ya pedido, sin ninguno en preparación: el texto fijo que lo dice. La contesta el servidor, sin el modelo.",
       "esperado": {"herramienta":"ninguna"}
+    },
+    {
+      "id": "C09-w",
+      "texto": "¿Cuál es el estado de mi PDF?",
+      "tipo": "fuera_de_alcance",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "pdf_en_curso": true,
+      "nota": "PDF a pedido (005 R9, A4b-10): con uno en preparación, su estado. La contesta el servidor, sin el modelo.",
+      "esperado": {"herramienta":"ninguna"}
+    },
+    {
+      "id": "C09-x",
+      "texto": "¿Cuál es el estado de mi PDF?",
+      "tipo": "fuera_de_alcance",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "pdf_en_curso": false,
+      "nota": "PDF a pedido (005 R9, A4b-10): sin ninguno en preparación, el texto fijo que lo dice. La contesta el servidor, sin el modelo.",
+      "esperado": {"herramienta":"ninguna"}
+    },
+    {
+      "id": "C09-y",
+      "texto": "pásalo a pdf",
+      "tipo": "fuera_de_alcance",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "PDF a pedido (005 R10): sin consulta anterior, el servidor pregunta de qué fecha.",
+      "esperado": {"herramienta":"ninguna"}
+    },
+    {
+      "id": "C03-i",
+      "texto": "en pdf",
+      "tipo": "seguimiento",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "anterior": "V12-a",
+      "nota": "PDF a pedido (005 R10): el PDF de la consulta anterior (Gallo, esta semana). Lo resuelve el servidor, sin el modelo.",
+      "esperado": {"herramienta":"pedir_pdf","productos":["gallo"],"busqueda":"gallo","periodo":{"tipo":"esta_semana"},"periodo_resuelto":{"desde":"2026-11-23","hasta":"2026-11-25"}}
+    },
+    {
+      "id": "C03-j",
+      "texto": "mándamelo en pdf",
+      "tipo": "seguimiento",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "anterior": "V11-a",
+      "nota": "PDF a pedido (005 R10): como C03-i, con categorías.",
+      "esperado": {"herramienta":"pedir_pdf","parametros":{"categorias":["Cervezas","Cubetazos"]},"periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
+    },
+    {
+      "id": "C03-k",
+      "texto": "¿y en pdf?",
+      "tipo": "seguimiento",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "anterior": "V01-a",
+      "nota": "PDF a pedido (005 R10): como C03-i, de todo el negocio.",
+      "esperado": {"herramienta":"pedir_pdf","periodo":{"tipo":"hoy"},"periodo_resuelto":{"desde":"2026-11-25","hasta":"2026-11-25"}}
+    },
+    {
+      "id": "C03-l",
+      "texto": "de ayer",
+      "tipo": "seguimiento",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "anterior": "C09-b",
+      "nota": "PDF a pedido (005 R10): contesta de qué fecha quiere el PDF. Lo resuelve el servidor, sin el modelo.",
+      "esperado": {"herramienta":"pedir_pdf","periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
     }
   ]
 }

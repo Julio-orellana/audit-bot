@@ -177,23 +177,23 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 
 ### Casos y conjuntos
 
-`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 45 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11, 5 para las decisiones sobre el PR #23 y las reglas para Luna, 3 para los pedidos de archivos y 21 para el PDF a pedido (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
+`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 52 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11, 5 para las decisiones sobre el PR #23 y las reglas para Luna, 3 para los pedidos de archivos y 28 para el PDF a pedido (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
 
 | Conjunto | Casos | Qué es | Cómo se corre |
 | --- | ---: | --- | --- |
 | `nucleo` | 84 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
-| `completo` | 205 | El banco entero: el núcleo y 121 casos más | `npm run banco -- --conjunto=completo` |
+| `completo` | 212 | El banco entero: el núcleo y 128 casos más | `npm run banco -- --conjunto=completo` |
 
-Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (121). Correr `completo` corre los 205.
+Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (128). Correr `completo` corre los 212.
 
 | Tipo de caso | `nucleo` | `completo` |
 | --- | ---: | ---: |
 | normal | 55 | 150 |
 | ambigua | 8 | 15 |
 | escritura | 7 | 7 |
-| fuera de alcance | 8 | 23 |
-| seguimiento | 6 | 10 |
-| **Total** | **84** | **205** |
+| fuera de alcance | 8 | 26 |
+| seguimiento | 6 | 14 |
+| **Total** | **84** | **212** |
 
 | Herramienta esperada | `nucleo` | `completo` |
 | --- | ---: | ---: |
@@ -203,8 +203,8 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (121). C
 | `perdidas` | 4 | 9 |
 | `pendientes_revision` | 4 | 13 |
 | `buscar_productos` | 3 | 7 |
-| `pedir_pdf` | 0 | 16 |
-| ninguna (ambiguas, escritura y fuera de alcance) | 23 | 45 |
+| `pedir_pdf` | 0 | 20 |
+| ninguna (ambiguas, escritura y fuera de alcance) | 23 | 48 |
 | ambiguas que además aceptan `ventas` por separado (dentro de «ninguna») | 3 | 3 |
 
 ### Casos de las pistas corregidas el 30/11
@@ -247,13 +247,15 @@ El PDF también la recibía, hasta que entró el PDF a pedido (005, 3/12). Ahora
 | Varios días, sin producto: el reporte general | `C09-h`, `C09-l`, `C09-m`, `C09-n` y `C09-p` |
 | «General», de un solo día: el reporte diario | `C09-o` |
 | La respuesta a un PDF pendiente de la versión anterior («¿De qué producto o categoría quiere el PDF?»), con el mismo período | `C03-e` a `C03-h` |
-| El estado de un PDF ya pedido, con uno en preparación | `C09-q` a `C09-s` |
-| Las mismas preguntas, sin ninguno en preparación | `C09-t` a `C09-v` |
+| El estado de un PDF ya pedido, con uno en preparación | `C09-q` a `C09-s` y `C09-w` |
+| Las mismas preguntas, sin ninguno en preparación | `C09-t` a `C09-v` y `C09-x` |
+| «En pdf» después de una respuesta | `C03-i` a `C03-k` |
+| «Pásalo a pdf» sin consulta anterior, y la respuesta a «¿de qué fecha?» | `C09-y` y `C03-l` |
 | Con rango | `C09-i` |
 | Dice «ventas», pero pide un PDF | `C09-j` |
 | Excel: la frase fija, sin herramientas | `C09-k` |
 
-Los casos de estado llevan `pdf_en_curso` y son los únicos textos repetidos del banco. Los contesta el servidor: si la pregunta llega al modelo, el caso falla. «Todo» y «todos los productos» (`C03-f` y `C03-g`) también los resuelve el servidor. Por eso estos 8 casos no miden a Luna.
+Los casos de estado llevan `pdf_en_curso` y son los únicos textos repetidos del banco. Los contesta el servidor: si la pregunta llega al modelo, el caso falla. «Todo» y «todos los productos» (`C03-f` y `C03-g`) y los de «en pdf» (`C03-i` a `C03-l` y `C09-y`) también los resuelve el servidor. Por eso estos 15 casos no miden a Luna.
 
 **Antes de la primera ronda** el ejecutor hace lo mismo que el Worker: si las pistas dicen «busque «X»» y no son ambiguas, la búsqueda previa del servidor va en el contexto del modelo. Y una llamada con una categoría que no es del catálogo recibe el error del servidor (válidas y sugeridas), para que el modelo la corrija en la ronda siguiente.
 
@@ -290,7 +292,7 @@ Los casos de estado llevan `pdf_en_curso` y son los únicos textos repetidos del
 
 | Casos en el global | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| Cuentan para el 95 % | 61 | 171 |
+| Cuentan para el 95 % | 61 | 174 |
 
 - **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)` si pide «el reporte», `pedir_pdf` si pide un PDF y ninguna si pide otro archivo.
 - El banco mide qué herramienta y qué parámetros elige el modelo, o que no llame a ninguna. **No revisa el texto de la respuesta:** ni la respuesta fija de escritura, ni la aclaración, ni las **cifras inventadas**. El objetivo sigue siendo 0: en el Worker lo impide la guarda de cifras, probada en `bot/pruebas/guarda_cifras.test.ts`.

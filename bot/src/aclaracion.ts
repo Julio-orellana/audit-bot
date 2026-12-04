@@ -205,7 +205,7 @@ async function opcionEjecutable(opcion: Opcion, contexto: Contexto): Promise<Opc
     if (opcion.herramienta === "ventas") {
       const argumentos = opcion.parametros as unknown as ventas.Argumentos;
       const { producto_ids, categorias, orden, limite } = ventas.preparar(argumentos, contexto.ahora);
-      const delCatalogo = await idsDeCategorias(categorias, contexto);
+      const delCatalogo = await idsDeCategorias(categorias, contexto, { ventas: true });
       return {
         ...opcion,
         parametros: { producto_ids, categorias: delCatalogo?.nombres ?? null, periodo: argumentos.periodo, orden, limite },

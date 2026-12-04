@@ -107,6 +107,8 @@ export function errorDeEsquema(esquema: Esquema, valor: unknown, ruta = "$"): st
 export interface Contexto {
   consultor: Consultor;
   ahora: Date;
+  /** Lo que escribió el dueño: completa el grupo de categorías que nombró (`categorias.ts`). */
+  pregunta: string;
   /** `corte.sql`, una vez por contexto. */
   datosHasta(): Promise<string | null>;
   /** `categorias.sql`, una vez por contexto. */
@@ -115,12 +117,13 @@ export interface Contexto {
 
 export type { CategoriaCatalogo } from "./categorias";
 
-export function crearContexto(consultor: Consultor, ahora = new Date()): Contexto {
+export function crearContexto(consultor: Consultor, ahora = new Date(), pregunta = ""): Contexto {
   let corte: Promise<string | null> | null = null;
   let catalogo: Promise<CategoriaCatalogo[]> | null = null;
   return {
     consultor,
     ahora,
+    pregunta,
     datosHasta() {
       corte ??= consultor.consulta("corte").then(([fila]) => horaGuatemala(fila?.ultimo_en_servidor));
       return corte;
@@ -187,7 +190,7 @@ export function ids(valor: number[] | null, maximo: number): number[] | null {
  * normalizado (§1.3) y, si no coincide, sin la «s» final («Cerveza» encuentra «Cervezas»).
  * Una que no existe devuelve error con los nombres válidos del catálogo y, si el diccionario
  * reconoce la palabra, los que le corresponden (`sugeridas`; con `ventas`, los de ventas).
- * Una lista vacía cuenta como `null`.
+ * Una lista vacía cuenta como `null`. Si el dueño nombró un grupo, vuelve completo.
  */
 export async function idsDeCategorias(
   valor: string[] | null,
@@ -195,7 +198,7 @@ export async function idsDeCategorias(
   opciones: { ventas?: boolean } = {},
 ): Promise<{ ids: number[]; nombres: string[] } | null> {
   if (valor === null || valor.length === 0) return null;
-  return resolverCategorias(valor, await contexto.categorias(), opciones);
+  return resolverCategorias(valor, await contexto.categorias(), { ...opciones, pregunta: contexto.pregunta });
 }
 
 /** Convierte cualquier falla en un error con código cerrado. */

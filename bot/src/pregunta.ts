@@ -274,7 +274,7 @@ export async function responderPregunta(
       return (await lector).consulta(nombre, valores);
     },
   };
-  const contexto = crearContexto(consultor, ahora);
+  const contexto = crearContexto(consultor, ahora, pregunta);
 
   const reloj = opciones.reloj ?? Date.now;
   const hoy = ahoraEnGuatemala(ahora).dia;

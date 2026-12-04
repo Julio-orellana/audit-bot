@@ -631,7 +631,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres Â
     expect(buena.textos).toEqual([TEXTOS.aclararVendidoOQueda]);
     expect(buena.registros.map((r) => r.evento)).toEqual(["aclaracion_guardada", "mensaje"]);
     const guardado = JSON.parse((await aclaracionGuardada(chat))!);
-    expect(guardado.opciones.map((o: Opcion) => o.parametros.categorias)).toEqual([["Cervezas"], ["Cervezas"]]);
+    expect(guardado.opciones.map((o: Opcion) => o.parametros.categorias)).toEqual([["Cervezas", "Cubetazos"], ["Cervezas"]]);
     vi.restoreAllMocks();
     await estadoDelChat(env, chat).tomarAclaracion();
 

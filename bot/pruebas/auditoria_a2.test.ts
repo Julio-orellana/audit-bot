@@ -882,7 +882,10 @@ describe("A2-08 · una aclaración solo queda activa si su pregunta se entregó"
     interceptarRed([{ texto: CON_BLOQUE }]);
     const registros = capturarRegistros();
     await procesar(env, siguienteUpdate++, mensajeDe("¿cuántas cervezas?"), AHORA);
-    expect(JSON.parse((await aclaracionGuardada(chat))!).opciones).toEqual(OPCIONES);
+    expect(JSON.parse((await aclaracionGuardada(chat))!).opciones).toEqual([
+      // En ventas, «cervezas» es también Cubetazos: el servidor completa el grupo.
+      { ...OPCIONES[0], parametros: { ...OPCIONES[0]!.parametros, categorias: ["Cervezas", "Cubetazos"] } }, OPCIONES[1],
+    ]);
     expect(registros.leer().map((r) => r.evento)).toEqual(["aclaracion_guardada", "mensaje"]);
   });
 

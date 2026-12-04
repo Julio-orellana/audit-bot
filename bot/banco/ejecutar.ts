@@ -301,17 +301,18 @@ function resultadoSimulado(catalogo: Catalogo, llamada: LlamadaHerramienta): unk
 }
 
 /**
- * Como `ventas` y `existencias` con `categorias`: si alguna no es del catálogo, el error que
- * devolvería el servidor (con las válidas y las sugeridas), para que el modelo corrija en la
- * ronda siguiente. `null` si las categorías valen o no hay.
+ * Las `categorias` de la llamada como las usa el servidor, con las que falten del grupo que
+ * nombró el dueño. Si alguna no es del catálogo, el error que devolvería (con las válidas y las
+ * sugeridas), para que el modelo corrija en la ronda siguiente. `null` si no hay categorías.
  */
-export function errorDeCategorias(catalogo: Catalogo, llamada: LlamadaHerramienta): { error: Record<string, unknown> } | null {
+export function categoriasDelServidor(
+  catalogo: Catalogo, llamada: LlamadaHerramienta, pregunta: string,
+): { nombres: string[] } | { error: Record<string, unknown> } | null {
   if (llamada.nombre !== "ventas" && llamada.nombre !== "existencias" && llamada.nombre !== "pedir_pdf") return null;
   const categorias = llamada.argumentos.categorias;
   if (!Array.isArray(categorias) || categorias.length === 0 || comoLista<number>(llamada.argumentos.producto_ids).length > 0) return null;
   try {
-    resolverCategorias(categorias.map(String), catalogo.categorias, { ventas: llamada.nombre !== "existencias" });
-    return null;
+    return resolverCategorias(categorias.map(String), catalogo.categorias, { ventas: llamada.nombre !== "existencias", pregunta });
   } catch (error) {
     if (error instanceof ErrorHerramienta) return { error: { codigo: error.codigo, ...error.detalle } };
     throw error;
@@ -615,12 +616,16 @@ export async function ejecutarCaso(
       historial.push({ rol: "resultado", nombre: "buscar_productos", resultado: resultadoSimulado(catalogo, respuesta.llamada) });
       continue;
     }
-    const error = respuesta.tipo === "herramienta" ? errorDeCategorias(catalogo, respuesta.llamada) : null;
-    if (respuesta.tipo === "herramienta" && error !== null) {
-      historial.push({ rol: "llamada", llamada: respuesta.llamada });
-      historial.push({ rol: "resultado", nombre: respuesta.llamada.nombre, resultado: error });
-      sinCorregir = respuesta;
-      continue;
+    const categorias = respuesta.tipo === "herramienta" ? categoriasDelServidor(catalogo, respuesta.llamada, caso.texto) : null;
+    if (respuesta.tipo === "herramienta" && categorias !== null) {
+      if ("error" in categorias) {
+        historial.push({ rol: "llamada", llamada: respuesta.llamada });
+        historial.push({ rol: "resultado", nombre: respuesta.llamada.nombre, resultado: categorias });
+        sinCorregir = respuesta;
+        continue;
+      }
+      const argumentos = { ...respuesta.llamada.argumentos, categorias: categorias.nombres };
+      respuesta = { ...respuesta, llamada: { ...respuesta.llamada, argumentos } };
     }
     final = respuesta;
     break;

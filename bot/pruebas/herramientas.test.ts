@@ -908,6 +908,33 @@ describe("categorías: se normalizan contra el catálogo y, si no existen, el er
     expect(error(["tragos"])).not.toHaveProperty("sugeridas");
   });
 
+  test.each<[string, boolean, string[], string[]]>([
+    ["¿cuántas cervezas se vendieron?", true, ["Cervezas"], ["Cervezas", "Cubetazos"]],
+    ["¿cuántas chelas se vendieron?", true, ["Cubetazos"], ["Cubetazos", "Cervezas"]],
+    // En existencias, el grupo de «cerveza» es solo Cervezas.
+    ["¿cuántas cervezas hay?", false, ["Cervezas"], ["Cervezas"]],
+    // Lo que el dueño nombró aparte lo decide el modelo.
+    ["cervezas vendidas, sin los cubetazos", true, ["Cervezas"], ["Cervezas"]],
+    ["¿cuántos cubetazos se vendieron?", true, ["Cubetazos"], ["Cubetazos"]],
+    ["¿cuántas gaseosas se vendieron?", true, ["Cervezas"], ["Cervezas"]],
+    ["", true, ["Cervezas"], ["Cervezas"]],
+    // Los Tragos del grupo no están en este catálogo: no se agregan ni dan error.
+    ["¿cuánta bebida hay?", false, ["Gaseosas"], ["Gaseosas", "Cervezas", "Cubetazos"]],
+  ])("el grupo que nombró el dueño se completa: %s", (pregunta, ventas, pedidas, nombres) => {
+    expect(resolverCategorias(pedidas, CATALOGO, { ventas, pregunta })!.nombres).toEqual(nombres);
+  });
+
+  test("ventas y existencias consultan el grupo completo", async () => {
+    const pedidas = async (nombre: string, argumentos: object, pregunta: string, consulta: NombreConsulta) => {
+      const { llamadas, contexto } = baseFalsa();
+      await ejecutarHerramienta(nombre, { ...argumentos, categorias: ["Cervezas"] }, { ...contexto, pregunta });
+      return llamadas.find((l) => l.nombre === consulta)!.valores!.categoria_ids;
+    };
+    expect(await pedidas("ventas", VENTAS, "¿cuántas chelas salieron?", "ventas_por_categoria")).toEqual([1, 2]);
+    expect(await pedidas("existencias", EXISTENCIAS, "¿cuánta bebida hay?", "existencias")).toEqual([1, 2]);
+    expect(await pedidas("existencias", EXISTENCIAS, "¿cuántas chelas hay?", "existencias")).toEqual([1]);
+  });
+
   test("la lista de válidas no está escrita en el código: sale de categorias.sql", async () => {
     const { contexto } = baseFalsa({ categorias: [{ categoria_id: 9, categoria: "Inventada", categoria_busqueda: "inventada" }] as Fila[] });
     expect(await ejecutarHerramienta("ventas", { ...VENTAS, categorias: ["aguas"] }, contexto)).toEqual({

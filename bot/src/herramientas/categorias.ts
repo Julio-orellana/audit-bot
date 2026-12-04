@@ -9,7 +9,7 @@
  * sintético). El banco la carga con Node: rutas con `.ts`.
  */
 import { normalizar, sinPlural } from "../normalizar.ts";
-import { buscarProductoOCategoria } from "../sinonimos.ts";
+import { buscarProductoOCategoria, type EntradaProducto } from "../sinonimos.ts";
 import { ErrorHerramienta } from "./errores.ts";
 
 export interface CategoriaCatalogo {
@@ -29,6 +29,26 @@ function delCatalogo(nombre: string, catalogo: readonly CategoriaCatalogo[]): Ca
   return exactas.length ? exactas : catalogo.filter((c) => sinPlural(c.categoria_busqueda) === sinPlural(pedida));
 }
 
+/** El grupo del diccionario en el catálogo: «cerveza» es Cervezas y, en ventas, también Cubetazos. */
+function grupo(entrada: EntradaProducto, catalogo: readonly CategoriaCatalogo[], ventas = false): CategoriaCatalogo[] {
+  const nombres = (ventas ? entrada.categoriasVentas : undefined) ?? entrada.categorias ?? [];
+  return nombres.flatMap((nombre) => delCatalogo(nombre, catalogo));
+}
+
+/**
+ * Las categorías que le faltan a la llamada: si el dueño nombró un grupo («cervezas») y el
+ * modelo mandó solo una parte, el resto. Una que el dueño nombró aparte («cervezas, sin los
+ * cubetazos») la decide el modelo.
+ */
+function faltanDelGrupo(
+  pedidas: ReadonlySet<number>, pregunta: string, catalogo: readonly CategoriaCatalogo[], ventas?: boolean,
+): CategoriaCatalogo[] {
+  const grupos = buscarProductoOCategoria(pregunta).map(({ entrada }) => grupo(entrada, catalogo, ventas));
+  const pedido = (g: readonly CategoriaCatalogo[]) => g.some((c) => pedidas.has(c.categoria_id));
+  const aparte = new Set(grupos.filter((g) => !pedido(g)).flat());
+  return grupos.filter(pedido).flat().filter((c) => !pedidas.has(c.categoria_id) && !aparte.has(c));
+}
+
 /**
  * Lo que el diccionario del bar dice de unas palabras que no son categorías del catálogo:
  * «aguas» → Gaseosas. Con `ventas`, las de ventas («chelas» → Cervezas y Cubetazos). Solo
@@ -40,22 +60,21 @@ export function categoriasSugeridas(
   const sugeridas = new Set<string>();
   for (const palabra of desconocidas) {
     for (const { entrada } of buscarProductoOCategoria(palabra)) {
-      const nombres = (ventas ? entrada.categoriasVentas : undefined) ?? entrada.categorias ?? [];
-      for (const nombre of nombres) for (const c of delCatalogo(nombre, catalogo)) sugeridas.add(c.categoria);
+      for (const c of grupo(entrada, catalogo, ventas)) sugeridas.add(c.categoria);
     }
   }
   return [...sugeridas];
 }
 
 /**
- * Los ids y los nombres del catálogo de las categorías pedidas. Una lista vacía cuenta como
- * `null`. Si alguna no existe, lanza `categoria_desconocida` con `desconocidas` (como se
+ * Los ids y los nombres del catálogo de las categorías pedidas, con las que falten del grupo
+ * que nombró el dueño en `pregunta`. Una lista vacía cuenta como `null`. Si alguna no existe, lanza `categoria_desconocida` con `desconocidas` (como se
  * normalizaron), `validas` y, si el diccionario la reconoce, `sugeridas`.
  */
 export function resolverCategorias(
   valor: readonly string[] | null,
   catalogo: readonly CategoriaCatalogo[],
-  opciones: { ventas?: boolean; maximo?: number } = {},
+  opciones: { ventas?: boolean; maximo?: number; pregunta?: string } = {},
 ): { ids: number[]; nombres: string[] } | null {
   if (valor === null || valor.length === 0) return null;
   const maximo = opciones.maximo ?? MAX_CATEGORIAS;
@@ -79,6 +98,10 @@ export function resolverCategorias(
       validas: [...new Set(catalogo.map((c) => c.categoria))],
       ...(sugeridas.length ? { sugeridas } : {}),
     });
+  }
+  for (const c of faltanDelGrupo(ids, opciones.pregunta ?? "", catalogo, opciones.ventas)) {
+    ids.add(c.categoria_id);
+    nombres.add(c.categoria);
   }
   return { ids: [...ids], nombres: [...nombres] };
 }

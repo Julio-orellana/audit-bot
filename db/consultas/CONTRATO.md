@@ -1022,6 +1022,8 @@ En `ventas`, `perdidas` y `resumen`, `"periodo": { … §4.2 … }` significa el
 - `ventas` lleva cada id a su producto base y responde por esos bases, sin repetidos, en el orden pedido: `[gallo, cubetazo gallo]` es lo mismo que `[gallo]`, y `[cubetazo gallo]` da las ventas de Gallo con el cubetazo en el desglose. Primero pide `ventas_unidades_base.sql` con los ids tal como llegaron: cada base trae sus presentaciones (§3.7), y con eso se ubica casi siempre cada id. Solo si queda alguno sin ubicar (una presentación sin su base en la lista, o una inactiva sin ventas) se lee su `producto_base_id` en `existencias.sql` y se vuelve a pedir `ventas_unidades_base.sql` con los bases. Si algún id era de una presentación, `ajustes` lleva `presentacion_cambiada_por_su_base` (§4.5). `ids_no_encontrados` son los ids que no existen.
 - `existencias` acepta los dos sin cambiar nada (§3.11): el id de un base trae sus existencias; el de una presentación, `existencias_base` y el último conteo de su base, y `alcanza_para`.
 
+**Grupos de categorías (4/12/2026).** Si el dueño nombró un grupo del diccionario («cervezas», que en ventas son Cervezas y Cubetazos) y el modelo mandó solo una parte, el servidor agrega las que faltan, en `ventas`, `existencias` y `pedir_pdf` (005). En `existencias` el grupo de «cervezas» es solo Cervezas. Una categoría que el dueño nombró aparte («cervezas, sin los cubetazos») no se agrega, ni una que no esté en el catálogo.
+
 Para todo `periodo`: `n` de 1 a 366; rangos al revés, futuros o de más de 366 días se rechazan (003 §4).
 
 ### 4.5 `ajustes`: lo que se ignoró

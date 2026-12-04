@@ -287,6 +287,9 @@ function resumen(r: Objeto, c: Contexto): string[] {
   return lineas.filter((l) => l !== "");
 }
 
+/** Como el PDF (`reporte/textos.py`). */
+const SIN_VALORAR = "(sin valorar)";
+
 const TIPO_REVISAR: Record<string, string> = {
   venta_eliminada: "Se borró una venta",
   registro_eliminado: "Se borró un registro",
@@ -330,8 +333,10 @@ function pendientes(r: Objeto, c: Contexto): string[] {
     }
     const que = (typeof e.tipo === "string" && TIPO_REVISAR[e.tipo]) || "Hay algo para revisar";
     const motivo = texto(e.motivo);
+    // Monto nulo en una discrepancia: no se pudo valorar (A14, CONTRATO §2.7). No es Q0. El sobrante nunca lleva monto.
+    const monto = dinero(e.monto) ?? (e.tipo === "faltante_sin_revisar" ? SIN_VALORAR : null);
     lineas.push(punto(unir(": ", que, unir(" | ",
-      unir(" ", numero(e.cantidad), texto(e.producto)), dinero(e.monto), texto(e.quien), diaCorto(e.dia, c.hoy), motivo && `"${motivo}"`))));
+      unir(" ", numero(e.cantidad), texto(e.producto)), monto, texto(e.quien), diaCorto(e.dia, c.hoy), motivo && `"${motivo}"`))));
   }
   if (r.recortado === true) lineas.push("Hay más; aquí va solo una parte.");
   return lineas;

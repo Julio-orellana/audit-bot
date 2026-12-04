@@ -96,7 +96,7 @@ npx --no-install wrangler deploy --env produccion     # producción
 
 #### La migración de los Durable Objects
 
-`wrangler.toml` declara las clases `EstadoChat` y `EstadoGlobal` en `[[migrations]]`, con almacenamiento SQLite, que funciona en el plan gratuito. No hay que crear nada en el panel: `wrangler deploy` la aplica la primera vez, en cada entorno.
+`wrangler.toml` declara las clases `EstadoChat` y `EstadoGlobal` en `[[migrations]]`, con almacenamiento SQLite. No hay que crear nada en el panel: `wrangler deploy` la aplica la primera vez, en cada entorno.
 
 1. Si ya tiene preparado el entorno de desarrollo, despliéguelo primero y pregúntele algo al bot de prueba.
 2. Despliegue producción, de preferencia con el bar cerrado. Los contadores de mensajes, el gasto y los PDF de ese día empiezan en cero.
@@ -209,9 +209,11 @@ La primera revisión después de desplegar solo anota la hora: cuentan las carga
 - **Qué se puede pedir:** de 1 a 5 productos, o de 1 a 3 categorías, hasta 92 días. Sin producto ni categoría, un día es el reporte diario de ese día y varios días son el reporte general del período. El bot no pregunta de qué. «Todo», «todos los productos», «general», «completo» y «el reporte» cuentan como sin producto ni categoría (`src/pedido_pdf.ts`).
 - **Preguntas por un PDF ya pedido** («¿ya está mi pdf?», «no me ha llegado»): las contesta el servidor con un texto fijo, sin modelo y sin pedir otro. El estado sale del último pedido guardado: qué PDF es y a qué hora se pidió.
 - **El modelo solo dice qué se pide.** `pedir_pdf` se le ofrece solo si el dueño pidió un PDF. El servidor valida, revisa los topes, firma y dispara una vez por mensaje, y todos los textos son fijos.
-- **Topes:** 3 por chat al día, 10 entre todos y 1 en preparación por chat, que se libera a los 5 minutos. Solo cuentan los pedidos que GitHub aceptó. Dos pedidos en el mismo instante no pasan de ningún tope.
+- **Topes:** 3 por chat al día, 10 entre todos y 1 en preparación por chat, que se libera a los 5 minutos. No cuentan los que GitHub rechazó. Dos pedidos en el mismo instante no pasan de ningún tope.
 - **Lo que ve GitHub** (el repositorio es público): ids, fechas, la hora del pedido, la referencia del chat y la firma. Nunca nombres ni el chat id.
-- **Si GitHub no acepta el pedido**, se reintenta una vez; si tampoco, Julio recibe un aviso fijo y el chat lo sabe.
+- **Si GitHub rechaza el pedido**, se reintenta una vez; si tampoco, Julio recibe un aviso fijo, el chat lo sabe y ese pedido no cuenta.
+- **Si la respuesta de GitHub se pierde**, no se reintenta: el pedido pudo salir y llegarían dos PDF. Sigue contando y el dueño recibe «Si en 5 minutos no le llega, pídamelo de nuevo.» En los registros queda `pdf_incierto`.
+- **«En pdf» después de una respuesta** («mándamelo en pdf», «¿y en pdf?») pide el PDF de la consulta anterior, sin modelo. Sin consulta anterior, el bot pregunta de qué fecha.
 
 ### Cargar el secreto de la firma
 

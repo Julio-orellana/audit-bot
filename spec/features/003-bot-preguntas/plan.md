@@ -137,7 +137,7 @@ Límite de la plataforma: Cloudflare cancela lo que sigue pendiente en `waitUnti
 | `EstadoChat`, uno por chat (su nombre es el hash del chat) | Los mensajes admitidos: `update_id`, día, minuto, intento y si terminó | `admitir`: una sola vez por `update_id`, y cuenta el mensaje en el día y en el minuto. `terminar`: ya tiene respuesta |
 | | La aclaración pendiente | `guardarAclaracion`: solo si ese sigue siendo el último mensaje del chat. `tomarAclaracion`: la lee y la borra; de dos mensajes simultáneos la recibe uno |
 | `EstadoGlobal`, uno solo | Un cargo de gasto por pregunta, en millonésimas de USD | `reservar`: aparta lo que queda del presupuesto. `cargar`: cambia la reserva por el costo real |
-| | Los PDF pedidos (005): chat, nombres del catálogo, fechas y hora | `anotarPdf`: comprueba los tres topes y anota. `soltarPdf`: GitHub no lo aceptó. `pdfEnCurso`: lo que lee «¿ya está mi PDF?» |
+| | Los PDF pedidos (005): chat, nombres del catálogo, fechas y hora | `anotarPdf`: comprueba los tres topes y anota. `soltarPdf`: GitHub lo rechazó; suelta solo ese intento. `pdfEnCurso`: lo que lee «¿ya está mi PDF?» |
 
 - **Por qué dos clases.** Los topes de un chat no dependen de los demás, y así un chat no espera a otro. El presupuesto y los 10 PDF diarios son de todos: necesitan un solo lugar.
 - **Admitido no es terminado.** Cloudflare corta el trabajo a los 30 s. Si Telegram vuelve a entregar un update que quedó sin terminar hace un minuto o más, se retoma una vez, sin gastar cupo de nuevo; el segundo intento lleva su propio cargo. Uno terminado no se contesta otra vez.

@@ -90,39 +90,48 @@ export interface Despacho {
   cuerpo: () => unknown;
   esperaMs: number;
   tiempoMs: number;
+  /** Si no se sabe si GitHub aceptó el pedido, no se repite: saldría dos veces (A4b-09). El reporte diario sí: es idempotente. */
+  sinRepetir?: true;
   /** Hasta cuándo se puede intentar; un intento no recibe más tiempo del que queda. */
   plazo?: Plazo;
   esperar?: (ms: number) => Promise<void>;
 }
 
+/** `incierto`: no llegó la respuesta, y GitHub pudo haber aceptado el pedido. */
+export type ResultadoDespacho = "aceptado" | "rechazado" | "incierto";
+
+/** 502 y 504 los contesta un intermediario: tampoco dicen si GitHub recibió el pedido. */
+const sinRespuesta = (http: number | undefined) => http === undefined || http === 502 || http === 504;
+
 /**
- * Le pide a GitHub que corra un flujo, hasta `INTENTOS` veces. `true` si lo aceptó (204).
- * Sin token configurado no se llama a GitHub.
+ * Le pide a GitHub que corra un flujo, hasta `INTENTOS` veces; solo un 204 es un sí. Sin token
+ * configurado no se llama a GitHub.
  */
-export async function despachar(env: Env, despacho: Despacho): Promise<boolean> {
+export async function despachar(env: Env, despacho: Despacho): Promise<ResultadoDespacho> {
   const { url, evento, plazo } = despacho;
   const fallido = `${evento}_fallido` as const;
   const token = env.GITHUB_DISPATCH_TOKEN?.trim();
   if (!token) {
     registrarDespacho(fallido, { codigo_error: "sin_token" });
-    return false;
+    return "rechazado";
   }
   const queda = () => (plazo === undefined ? Infinity : plazo.vence - (plazo.reloj ?? Date.now)());
   for (let intento = 1; intento <= INTENTOS; intento++) {
     const tiempo = Math.floor(Math.min(despacho.tiempoMs, queda()));
     if (tiempo <= 0) {
       registrarDespacho(fallido, { intento, codigo_error: "sin_tiempo" });
-      return false;
+      return "rechazado";
     }
     const http = await pedirUnaVez(url, token, await despacho.cuerpo(), tiempo);
     if (http === 204) {
       registrarDespacho(evento, { intento, http });
-      return true;
+      return "aceptado";
     }
     registrarDespacho(fallido, http === undefined ? { intento, codigo_error: "red" } : { intento, http });
+    if (despacho.sinRepetir && sinRespuesta(http)) return "incierto";
     if (intento < INTENTOS) await (despacho.esperar ?? dormir)(despacho.esperaMs);
   }
-  return false;
+  return "rechazado";
 }
 
 /** Pide el reporte diario a GitHub. `true` si GitHub lo aceptó; si no, Julio recibe el aviso. Nunca lanza. */
@@ -130,7 +139,7 @@ export async function despacharReporte(env: Env, opciones: OpcionesDespacho = {}
   const aceptado = await despachar(env, {
     url: URL_DESPACHO, evento: "despacho_reporte", cuerpo: () => CUERPO_DESPACHO,
     esperaMs: ESPERA_REINTENTO_MS, tiempoMs: TIEMPO_DESPACHO_MS, ...opciones,
-  });
+  }) === "aceptado";
   if (!aceptado) await avisarAJulio(env, AVISO_DESPACHO);
   return aceptado;
 }

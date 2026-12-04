@@ -36,15 +36,16 @@ import { ahoraEnGuatemala, datosHasta, periodoCorto } from "./formato";
 import { revisarCifras } from "./guarda_cifras";
 import { crearContexto, ejecutarHerramienta, herramientasPara } from "./herramientas";
 import type { Resultado as PedidoPdf } from "./herramientas/pedir_pdf";
-import { pideTodo, respondeTodo } from "./pedido_pdf";
+import type { PeriodoModelo } from "./herramientas/periodo";
+import { pdfDeLoAnterior, pideLoAnteriorEnPdf, pideTodo, respondeFecha, respondeTodo } from "./pedido_pdf";
 import {
   codigoDeError, conversar, crearAdaptador, ErrorModelo,
   type Adaptador, type Conversacion, type Ejecucion, type Limites, type Resultado,
 } from "./modelo";
-import { armarPlantilla, deError } from "./plantilla";
+import { armarPlantilla, deError, sinMovimientos } from "./plantilla";
 import { registrar, type Registro } from "./registro";
 import { detallePedido, respuestaDirecta } from "./respuesta_directa";
-import { guardarUltima, insistirPdf, leerUltima } from "./seguimiento";
+import { claveUltima, dejarPdfPendiente, guardarUltima, leerUltimaConHora } from "./seguimiento";
 import { buscarSinonimos, formatoPedido, pidePdf } from "./sinonimos";
 import type { Plazo } from "./telegram";
 import {
@@ -207,6 +208,17 @@ export function finDePdf(ejecuciones: readonly Ejecucion[]): { pdf: PedidoPdf } 
   return { texto, funcion: "pdf_rechazado" };
 }
 
+type ParametrosPdf = { producto_ids: number[] | null; categorias: string[] | null; periodo: PeriodoModelo };
+
+const PEDIDO_COMPLETO = { texto: TEXTOS.pdfRepetir as string, funcion: "pdf_repetir" };
+
+/** El PDF pendiente, si la respuesta le da justo lo que le falta. */
+function completarPdf(respuesta: string, pendiente: ParametrosPdf): ParametrosPdf | null {
+  if (pendiente.periodo !== null) return respondeTodo(respuesta) ? pendiente : null;
+  const periodo = respondeFecha(respuesta);
+  return periodo && { ...pendiente, periodo };
+}
+
 /**
  * Los errores de una conversación en la que NINGUNA consulta respondió; vacío si alguna sí.
  * `buscar_productos` es un paso intermedio: solo cuenta cuando no se consultó nada más.
@@ -264,30 +276,59 @@ export async function responderPregunta(
 
   // Si la pregunta habla de datos, la conexión se abre ya, mientras el modelo decide qué
   // consultar: abrirla, verificarla y leer `corte.sql` no hacen esperar a la primera consulta.
-  if (opciones.busquedaPrevia !== false && hablaDeDatos(pregunta)) void contexto.datosHasta().catch(() => undefined);
+  const loAnteriorEnPdf = pideLoAnteriorEnPdf(pregunta);
+  if (opciones.busquedaPrevia !== false && !loAnteriorEnPdf && hablaDeDatos(pregunta)) void contexto.datosHasta().catch(() => undefined);
 
   // ¿Es la respuesta corta a una aclaración pendiente? Leerla la gasta: si el mensaje no
   // elige una opción, va como pregunta nueva y la aclaración ya no existe.
-  const [pendientes, ultimas] = await Promise.all([
+  const [pendientes, ultima] = await Promise.all([
     tomarAclaracion(env, chat, ahora, trabajo).catch(() => {
       fallaDeEstado();
       return null;
     }),
-    aTiempo(leerUltima(env, chat, ahora), trabajo).catch(() => []),
+    aTiempo(leerUltimaConHora(env, chat, ahora), trabajo).catch(() => null),
   ]);
+  const ultimas = ultima?.consultas ?? [];
   const elegidas = pendientes === null ? null : opcionesElegidas(pregunta, pendientes);
   if (elegidas !== null) {
     const funcion = elegidas.length === 1 ? elegidas[0]!.herramienta : elegidas.length === 2 ? "las_dos" : "todas";
     registrar({ evento: "aclaracion_elegida", chat, funcion });
   }
 
-  // Un PDF al que le faltaba el producto (lo preguntaba una versión anterior, hasta 15 minutos
-  // antes): «todo» lo resuelve el servidor con su período; lo demás, el modelo con esa consulta.
+  // Un PDF al que le falta la fecha (R10), o el producto (lo preguntaba una versión anterior):
+  // «ayer» o «todo» lo resuelve el servidor; lo demás, el modelo con esa consulta.
   const pdfPendiente = elegidas === null ? ultimas.find((c) => c.funcion === "pedir_pdf") : undefined;
-  const todoElPendiente = pdfPendiente !== undefined && respondeTodo(pregunta);
+  const delPendiente = pdfPendiente && completarPdf(pregunta, pdfPendiente.parametros as ParametrosPdf);
+  /** Deja el PDF pendiente y lo confirma ANTES de preguntar (A4b-11). Si no se pudo, se pide el pedido completo. */
+  const preguntarPorPdf = async (parametros: unknown, texto: string, funcion: string) => {
+    try {
+      await aTiempo(dejarPdfPendiente(env, chat, parametros, ahora), trabajo);
+      return { texto, funcion };
+    } catch {
+      fallaDeKv();
+      return PEDIDO_COMPLETO;
+    }
+  };
+  /** Ya se le preguntó una vez: se olvida el pendiente. */
+  const olvidarPdf = async () => {
+    await aTiempo(env.ESTADO.delete(claveUltima(chat)), trabajo).catch(fallaDeKv);
+    return PEDIDO_COMPLETO;
+  };
+
+  // «en pdf», después de una respuesta: el PDF de esa consulta (R10). Sin fecha, se pregunta.
+  let deLoAnterior: ParametrosPdf | null = null;
+  if (loAnteriorEnPdf && elegidas === null) {
+    deLoAnterior = ultima === null || pdfPendiente !== undefined ? null : pdfDeLoAnterior(ultimas, ultima.en);
+    if (!deLoAnterior?.periodo) {
+      const { texto, funcion } = deLoAnterior !== null ? await preguntarPorPdf(deLoAnterior, TEXTOS.pdfDeQueFecha, "pdf_de_que_fecha")
+        : pdfPendiente !== undefined ? await olvidarPdf() : PEDIDO_COMPLETO;
+      return { texto, registro: { evento: "mensaje", funcion }, cierre: liquidarGasto(env, ahora, reserva.id, 0, entrega).catch(fallaDeEstado) };
+    }
+  }
+  const pdfListo = deLoAnterior ?? delPendiente;
   /** Las llamadas que decide el servidor, sin el modelo. */
   const delServidor = elegidas?.map((o) => ({ nombre: o.herramienta as string, argumentos: o.parametros as unknown }))
-    ?? (todoElPendiente ? [{ nombre: "pedir_pdf", argumentos: pdfPendiente.parametros }] : null);
+    ?? (pdfListo ? [{ nombre: "pedir_pdf", argumentos: pdfListo as unknown }] : null);
 
   let conversacion: Conversacion;
   /** El texto del modelo sin el bloque de opciones: lo único que puede llegar al dueño. */
@@ -398,11 +439,11 @@ export async function responderPregunta(
   };
 
   const antesDeRevisar = reloj();
-  const respuesta = redactarRespuesta();
+  const respuesta = await redactarRespuesta();
   return { ...respuesta, registro: { ...respuesta.registro, ms_guarda: reloj() - antesDeRevisar }, cierre: Promise.all(tareas) };
 
-  /** Con la conversación terminada: qué se le contesta al dueño. No espera nada. */
-  function redactarRespuesta(): Omit<RespuestaPregunta, "cierre"> {
+  /** Con la conversación terminada: qué se le contesta al dueño. Solo espera si hay que insistir por un PDF. */
+  async function redactarRespuesta(): Promise<Omit<RespuestaPregunta, "cierre">> {
     const resultados = conversacion.ejecuciones.map((e) => ({ nombre: e.nombre, resultado: e.resultado }));
     const detalle = detallePedido(pregunta);
     const recordar = () => void tareas.push(aTiempo(guardarUltima(env, chat, conversacion.ejecuciones, ahora), entrega).catch(fallaDeKv));
@@ -442,10 +483,9 @@ export async function responderPregunta(
       && finDePdf(conversacion.ejecuciones) === null) {
       const intencion = intencionCerrada(textoVisible(texto));
       if (intencion === null || intencion === "ACLARAR" || intencion === "NO_DISPONIBLE" || intencion === "SIN_DATO") {
-        tareas.push(aTiempo(insistirPdf(env, chat, pdfPendiente, ahora), entrega).catch(fallaDeKv));
-        return pdfPendiente.insistido
-          ? { texto: TEXTOS.pdfRepetir, registro: { ...registro, funcion: "pdf_repetir" } }
-          : { texto: TEXTOS.pdfDeQue, registro: { ...registro, funcion: "pdf_de_que" } };
+        const { texto, funcion } = pdfPendiente.insistido ? await olvidarPdf()
+          : await preguntarPorPdf(pdfPendiente.parametros, TEXTOS.pdfDeQue, "pdf_de_que");
+        return { texto, registro: { ...registro, funcion } };
       }
     }
 
@@ -530,6 +570,11 @@ export async function responderPregunta(
     }
 
     const deRespaldo = () => armarPlantilla(resultados, hoy, detalle) ?? TEXTOS.sinDato;
+
+    // Un día sin movimientos: lo dice el servidor, no un «ganó Q0» del modelo.
+    if (resultados.some((r) => sinMovimientos(r.nombre, r.resultado, hoy) !== null)) {
+      return { texto: sinPalabrasProhibidas(deRespaldo()), registro };
+    }
 
     // El modelo no escribió nada: la plantilla con los resultados.
     if (visible === "") {

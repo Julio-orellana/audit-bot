@@ -71,7 +71,7 @@ Cada mañana, los dueños del bar (un matrimonio) reciben en Telegram un **PDF A
 
 - **Telegram:** gratis.
 - **GitHub Actions:** un trabajo diario de 1 o 2 minutos entra en el plan gratuito.
-- **Cloudflare Workers:** el plan gratuito da 100,000 solicitudes al día y 10 ms de CPU por solicitud; el tiempo de espera por red o base de datos no cuenta. Hyperdrive está incluido. Si el bot pasa el límite de CPU, el plan pagado cuesta US$5 al mes.
+- **Cloudflare Workers:** la cuenta está en el plan de pago (US$5 al mes más uso). El bot no pasa de lo que ese plan incluye; Hyperdrive y los Durable Objects también están incluidos.
 - **OpenAI:** entre US$0.20 y US$2 al mes con dos usuarios haciendo unas 10 preguntas al día.
 - **Neon:** la base ya existe. Revisar el plan del cliente, porque el bot la consulta más seguido.
 

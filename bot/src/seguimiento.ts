@@ -69,30 +69,34 @@ export async function guardarUltima(env: Env, chat: string, ejecuciones: readonl
 }
 
 /**
- * No se entendió la respuesta a un PDF pendiente (005 R8): se guarda que ya se le insistió una
- * vez, con su período; o se olvida, si ya se le había insistido.
+ * Deja un PDF pendiente al que ya se le preguntó una vez lo que le falta (005 R8 y R10). Quien
+ * llama espera a que termine antes de preguntar: sin esto guardado, la pregunta se repetiría.
  */
-export async function insistirPdf(env: Env, chat: string, pendiente: ConsultaAnterior, ahora: Date): Promise<void> {
-  if (pendiente.insistido) return env.ESTADO.delete(claveUltima(chat));
-  const consultas = [{ ...pendiente, insistido: true as const }];
+export async function dejarPdfPendiente(env: Env, chat: string, parametros: unknown, ahora: Date): Promise<void> {
+  const consultas = [{ funcion: "pedir_pdf", parametros, insistido: true as const }];
   await env.ESTADO.put(claveUltima(chat), JSON.stringify({ v: VERSION, en: ahora.getTime(), consultas } satisfies Guardado), { expirationTtl: TTL_ULTIMA_S });
 }
 
 /** La última consulta del chat, si tiene menos de 15 minutos. Algo mal guardado cuenta como nada. */
-export async function leerUltima(env: Env, chat: string, ahora: Date): Promise<ConsultaAnterior[]> {
+export const leerUltima = async (env: Env, chat: string, ahora: Date) => (await leerUltimaConHora(env, chat, ahora)).consultas;
+
+/** Lo mismo, y cuándo se hizo. */
+export async function leerUltimaConHora(env: Env, chat: string, ahora: Date): Promise<{ en: Date; consultas: ConsultaAnterior[] }> {
   const crudo = await env.ESTADO.get(claveUltima(chat));
-  if (crudo === null) return [];
+  const nada = { en: ahora, consultas: [] };
+  if (crudo === null) return nada;
   try {
     const guardado = JSON.parse(crudo) as Partial<Guardado>;
     const edad = ahora.getTime() - Number(guardado.en);
-    if (guardado.v !== VERSION) return [];
-    if (!(edad >= 0 && edad < TTL_ULTIMA_S * 1000) || !Array.isArray(guardado.consultas)) return [];
-    return guardado.consultas
+    if (guardado.v !== VERSION) return nada;
+    if (!(edad >= 0 && edad < TTL_ULTIMA_S * 1000) || !Array.isArray(guardado.consultas)) return nada;
+    const consultas = guardado.consultas
       .filter((c) => typeof c === "object" && c !== null && typeof c.funcion === "string"
         && sonParametrosEfectivos(c.funcion, c.parametros))
       .slice(0, MAX_CONSULTAS)
       .map((c) => ({ funcion: c.funcion, parametros: c.parametros, ...(c.insistido === true && { insistido: true as const }) }));
+    return { en: new Date(Number(guardado.en)), consultas };
   } catch {
-    return [];
+    return nada;
   }
 }

@@ -36,5 +36,6 @@
 - [ ] T12. Correcciones de A4.
   - [x] A4a-01 a A4a-11 (3/12/2026): hora del pedido firmada y vigencia de 15 minutos (01); entradas validadas en el primer paso y fuera del entorno del trabajo (02); fechas sin datos (03); avisos por destinatario y solo con `ok: true` (04 y 06); aviso a Julio sin el repositorio (05); categoría sin ventas (07); tamaño del PDF antes de enviar (08); cifras completas (09); rojo por significado (10); registros de las bibliotecas en WARNING (11).
   - [x] Las dos decisiones que dejó A4a en `reporte/` (#38): un pedido vencido o con la hora adelantada le avisa a Julio, y al chat no; y el reporte diario también deja las bibliotecas en WARNING.
-  - [ ] Las de la parte del bot.
+  - [x] A4b-07 a A4b-11 (3/12/2026): cupos atómicos y liberación por intento (07 y 08), sin reintento si se pierde la respuesta (09), preguntas por un PDF (10) e insistencia confirmada (11).
+  - [ ] Las demás de la parte del bot.
 - [ ] T13. Julio: `PDF_FIRMA_SECRETO` en el Worker y en GitHub, desplegar y probar CA-1 a CA-6 desde Telegram.

@@ -4,8 +4,8 @@
  *
  * Los pedidos se anotan en el objeto global (`estado.ts`, `anotarPdf`), con el hash del chat,
  * nunca su id. Revisar los tres topes y anotar es una sola operación: dos pedidos simultáneos
- * no pasan los dos. Se anota ANTES de llamar a GitHub y se suelta si el disparo falla: solo
- * cuentan los pedidos que salieron. Del mismo registro sale la respuesta a «¿ya está mi PDF?».
+ * no pasan los dos. Se anota ANTES de llamar a GitHub y se suelta, solo ese, si GitHub lo rechaza.
+ * Si no se sabe si salió, sigue contando y no se repite (A4b-07 a 09). Del mismo registro sale la respuesta a «¿ya está mi PDF?».
  */
 import { avisarAJulio, despachar, URL_DESPACHO_PDF } from "./despachar";
 import type { Env } from "./env";
@@ -93,7 +93,7 @@ export interface SolicitudPdf {
   chatId: number;
   /** El hash del chat. */
   chat: string;
-  /** El update_id: un mismo mensaje no cuenta dos veces. */
+  /** El del intento de contestar el mensaje: soltar este no suelta otro que sí salió. */
   id: string;
   pedido: Resultado;
   ahora: Date;
@@ -124,15 +124,15 @@ export async function pedirPdf(env: Env, solicitud: SolicitudPdf): Promise<Respu
   // La primera vez se firma aquí para comprobar las entradas; cada intento se vuelve a firmar.
   const firmadas = () => entradasFirmadas(secreto!, chatId, pedido, new Date());
   const valido = secreto !== null && (await firmadas()) !== null;
-  const aceptado = valido && await despachar(env, {
+  const despacho = !valido ? "rechazado" : await despachar(env, {
     url: URL_DESPACHO_PDF, evento: "despacho_pdf",
     cuerpo: async () => ({ ref: "main", inputs: await firmadas() }),
-    esperaMs: ESPERA_REINTENTO_PDF_MS, tiempoMs: TIEMPO_DESPACHO_PDF_MS,
+    esperaMs: ESPERA_REINTENTO_PDF_MS, tiempoMs: TIEMPO_DESPACHO_PDF_MS, sinRepetir: true,
     plazo: plazoEstado,
     ...(solicitud.esperar ? { esperar: solicitud.esperar } : {}),
   });
 
-  if (!aceptado) {
+  if (despacho === "rechazado") {
     const plazoAviso = { ...plazo, vence: plazo.vence - RESERVA_RESPUESTA_MS };
     const [avisado] = await Promise.all([
       avisarAJulio(env, AVISO_PDF, plazoAviso),
@@ -141,13 +141,14 @@ export async function pedirPdf(env: Env, solicitud: SolicitudPdf): Promise<Respu
     ]);
     return { texto: avisado ? TEXTOS.pdfFalla : TEXTOS.pdfFallaSinAviso, funcion: "pdf_fallido" };
   }
-  // Si era la respuesta a «¿de qué producto o categoría?», esa pregunta ya no está pendiente.
+  // Si era la respuesta a «¿de qué fecha quiere el PDF?», esa pregunta ya no está pendiente.
   try {
     const ultimas = await aTiempo(leerUltima(env, chat, ahora), plazoEstado);
     if (ultimas.some((c) => c.funcion === "pedir_pdf")) await aTiempo(env.ESTADO.delete(claveUltima(chat)), plazoEstado);
   } catch {
     // El PDF ya se pidió: si KV falla aquí, la pregunta pendiente vence sola.
   }
+  if (despacho === "incierto") return { texto: TEXTOS.pdfIncierto, funcion: "pdf_incierto" };
   const periodo = periodoCorto(pedido.periodo_resuelto, ahoraEnGuatemala(ahora).dia)!;
   return { texto: confirmacionPdf(nombres, periodo, desde !== hasta), funcion: "pedir_pdf" };
 }

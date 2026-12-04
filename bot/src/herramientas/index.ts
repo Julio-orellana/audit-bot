@@ -17,7 +17,8 @@ import * as pendientes_revision from "./pendientes_revision";
 import * as perdidas from "./perdidas";
 import * as resumen from "./resumen";
 import * as ventas from "./ventas";
-import { pidePdf } from "../sinonimos";
+import { preguntaPorSuPdf } from "../pedido_pdf";
+import { empiezaPreguntando, palabrasDe, pidePdf } from "../sinonimos";
 
 const CONSULTAS = { buscar_productos, existencias, ventas, perdidas, resumen, pendientes_revision } as const;
 const MODULOS = { ...CONSULTAS, pedir_pdf } as const;
@@ -31,10 +32,14 @@ export const HERRAMIENTAS_CON_PDF: readonly Definicion[] = Object.values(MODULOS
 
 /**
  * Las herramientas que se le entregan al modelo. `pedir_pdf` va solo si el dueño pidió un PDF,
- * o si está contestando de qué lo quiere: en las demás preguntas el modelo no puede pedir uno.
+ * o si está contestando de qué o de cuándo lo quiere: en las demás preguntas, también en las que
+ * son por un PDF (A4b-10), el modelo no puede pedir uno.
  */
 export function herramientasPara(pregunta: string, anteriores: readonly { funcion: string }[]): readonly Definicion[] {
-  return pidePdf(pregunta) || anteriores.some((a) => a.funcion === "pedir_pdf") ? HERRAMIENTAS_CON_PDF : HERRAMIENTAS;
+  const palabras = palabrasDe(pregunta);
+  const pide = pidePdf(pregunta) ? preguntaPorSuPdf(pregunta) === null
+    : anteriores.some((a) => a.funcion === "pedir_pdf") && !palabras.includes("pdf") && !empiezaPreguntando(palabras);
+  return pide ? HERRAMIENTAS_CON_PDF : HERRAMIENTAS;
 }
 
 export type ResultadoHerramienta = Record<string, unknown> | ResultadoError;

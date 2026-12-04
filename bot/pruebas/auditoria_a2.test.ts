@@ -446,8 +446,8 @@ describe("A2-03 · el seguimiento guarda solo parámetros efectivos", () => {
 // ------------------------------------------------------------------ A2-02
 
 describe.skipIf(!CON_BASE)("A2-02 · la guarda revisa exactamente el texto que llega al chat", () => {
-  /** Una consulta con datos: sin ninguna, el modelo no redacta (A2-16). */
-  const CON_DATOS = { llamadas: [{ nombre: "resumen", argumentos: { periodo: periodo("ayer") } }] };
+  /** Una consulta con datos: sin ninguna, o en un día sin movimientos, el modelo no redacta. */
+  const CON_DATOS = { llamadas: [{ nombre: "resumen", argumentos: { periodo: periodo("dia", { desde: { dia: 18, mes: 11, anio: 2026 } }) } }] };
 
   test("lo revisado y lo enviado son el mismo texto, ya sin markdown", async () => {
     const revision = vi.spyOn(guarda, "revisarCifras");

@@ -524,6 +524,23 @@ describe("plantilla de respaldo", () => {
     ...extra,
   });
 
+  test("un día sin movimientos no sale en ceros (3/12)", () => {
+    const vacio = (desde: string, hasta = desde, extra = {}) => con("resumen", {
+      ...RESUMEN, periodo_resuelto: { desde, hasta }, dias_con_datos: 0, vendio: { actual: "0" }, ganancia: { actual: "0" }, datos_hasta: "2026-11-19T21:05:00-06:00", ...extra,
+    });
+    const HOY_VACIO = "Todavía no hay ventas de hoy registradas en Audit App.";
+    expect(vacio(HOY)).toBe(`${HOY_VACIO} Lo último llegó a las 9:05 p. m.`);
+    expect(vacio(HOY, HOY, { datos_hasta: "2026-11-19T01:10:00-06:00" })).toBe(`${HOY_VACIO} Lo último llegó a la 1:10 a. m.`);
+    // Si lo último es de otro día, se dice cuál.
+    expect(vacio(HOY, HOY, { datos_hasta: "2026-11-18T23:48:00-06:00" })).toBe(`${HOY_VACIO} Lo último llegó a las 11:48 p. m. de ayer.`);
+    expect(vacio(HOY, HOY, { datos_hasta: null })).toBe(HOY_VACIO);
+    expect(vacio("2026-11-18")).toBe("No hay movimientos registrados el miércoles 18.");
+    expect(vacio("2026-11-16")).toBe("No hay movimientos registrados el lunes 16.");
+    // Con alguna pérdida, o en varios días, las cifras de siempre.
+    expect(vacio(HOY, HOY, { dias_con_datos: 1 })).toMatch(/^Hoy vendió Q0/);
+    expect(vacio("2026-11-16", "2026-11-18")).toMatch(/vendió Q0/);
+  });
+
   test("los tres ejemplos de Julio, letra por letra (2/12)", () => {
     // Sin las líneas en cero, y sin desglose si solo queda una.
     expect(con("ventas", deProducto("Gallo", [["Gallo", 115], ["Michelada Gallo", 0], ["cubetazo Gallo", 0], ["picosita Gallo", 0]])))

@@ -55,6 +55,10 @@ export const TEXTOS = {
   // ---- PDF a pedido (005). La confirmación es `confirmacionPdf`.
   /** No se entendió la respuesta a «¿de qué producto o categoría?». Sale una sola vez. */
   pdfDeQue: 'Dígame un producto, una categoría o "todo".',
+  /** Pidió «en pdf» sin una consulta anterior, o sin fecha (005 R10). */
+  pdfDeQueFecha: "¿De qué fecha quiere el PDF?",
+  /** GitHub no contestó: no se sabe si el pedido salió y no se repite (A4b-09). */
+  pdfIncierto: "Si en 5 minutos no le llega, pídamelo de nuevo.",
   /** Pidió un PDF y el modelo no llegó a pedirlo: no encontró el producto o no entendió. */
   pdfRepetir: "No me quedó claro de qué quiere el PDF. Escríbame el pedido completo, por ejemplo: «PDF de Gallo de ayer».",
   pdfMuyLargo: "Un PDF cubre como máximo 92 días. Pídalo de menos días.",
@@ -308,7 +312,7 @@ Sirven para entender la pregunta, no para calcular períodos.`;
 export interface ConsultaAnterior {
   funcion: string;
   parametros: unknown;
-  /** Solo en un `pedir_pdf` pendiente: ya se le insistió una vez con `pdfDeQue`. */
+  /** Solo en un `pedir_pdf` pendiente: ya se le preguntó una vez lo que falta (`pdfDeQue` o `pdfDeQueFecha`). */
   insistido?: true;
 }
 

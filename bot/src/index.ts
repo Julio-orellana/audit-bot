@@ -240,7 +240,7 @@ export async function procesar(
     const { texto, registro, aclaracion, pdf, cierre } = await responderPregunta(
       env, chat, mensaje.text!, ahora, { trabajo, entrega: plazo }, topes, reserva, opciones,
     );
-    const delPdf = pdf && await pedirPdf(env, { chatId, chat, id: String(updateId), pedido: pdf, ahora, plazo });
+    const delPdf = pdf && await pedirPdf(env, { chatId, chat, id: reserva.id, pedido: pdf, ahora, plazo });
     dejarDeEscribir();
     const antesDeEnviar = reloj();
     const entregado = await contestar(delPdf?.texto ?? texto);

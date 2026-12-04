@@ -710,7 +710,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     const { textos } = await preguntar("¿cómo nos fue el 11?", [{ llamadas: [viejo] }, { texto: "tarde", demoraMs: 8_000 }], {
       entorno, limites: { porLlamadaMs: 300, totalMs: 10_000 },
     });
-    expect(textos[0]).toMatch(/^El miércoles 11 vendió Q0/);
+    expect(textos[0]).toMatch(/^No hay movimientos registrados el miércoles 11\./);
     expect(textos[0]!.endsWith(`\n${TEXTOS.fueraDeTiempo}`)).toBe(true);
     vi.restoreAllMocks();
 
@@ -718,6 +718,21 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     const elegida = await preguntar("quedan", [{ texto: "tarde", demoraMs: 8_000 }], { entorno, limites: { porLlamadaMs: 300, totalMs: 10_000 } });
     expect(elegida.textos[0]).toMatch(/^Quedan 70 Gallo\./);
     expect(elegida.registros.map((r) => r.evento)).toEqual(["aclaracion_elegida", "herramienta", "fuera_de_tiempo_plantilla", "mensaje"]);
+  });
+
+  test("un día sin movimientos lo dice el servidor, aunque el modelo redacte ceros", async () => {
+    const redactado = { texto: "Vendió Q0 y la ganancia fue Q0. Pérdidas: Q0." };
+    const resumen = (p: unknown) => ({ llamadas: [{ nombre: "resumen", argumentos: { periodo: p } }] });
+    for (const [pregunta, p, esperado] of [
+      ["¿cómo nos fue el 11?", periodo("dia", { desde: { dia: 11, mes: 11, anio: null } }), /^No hay movimientos registrados el miércoles 11\.$/],
+      ["¿cuánto se ganó hoy?", periodo("hoy"), /^Todavía no hay ventas de hoy registradas en Audit App\. Lo último llegó a las? \d{1,2}:\d\d [ap]\. m\./],
+    ] as const) {
+      for (const respuestaDirecta of [false, true]) {
+        const { textos } = await preguntar(pregunta, [resumen(p), redactado], { entorno, respuestaDirecta });
+        expect(textos).toEqual([expect.stringMatching(esperado)]);
+        vi.restoreAllMocks();
+      }
+    }
   });
 
   test("fuera de tiempo con solo resultados de buscar_productos: la falla fija (R3)", async () => {

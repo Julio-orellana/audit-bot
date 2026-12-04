@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | Datos | Postgres de Audit App en Neon; esquema `reportes` con funciones de solo lectura | Neon |
 | Reporte diario | Python 3.12, `psycopg`, `reportlab`, API de bots de Telegram (`sendDocument`) | GitHub Actions, lanzado a las 6:47 a. m. de Guatemala por el Cron Trigger del Worker de producción (`workflow_dispatch`); los horarios de GitHub `47 12 * * *` y `27 13 * * *` quedan de respaldo; más ejecución manual |
-| Bot de preguntas | TypeScript, Cloudflare Worker, Hyperdrive con `pg`, Responses API de OpenAI por `fetch` | Cloudflare Workers (plan gratuito) |
+| Bot de preguntas | TypeScript, Cloudflare Worker, Hyperdrive con `pg`, Responses API de OpenAI por `fetch` | Cloudflare Workers (plan de pago, US$5 al mes más uso) |
 | Pruebas | `pytest` (reporte) y `vitest` (Worker); banco de preguntas versionado | Local y CI |
 
 ## Estructura del repositorio

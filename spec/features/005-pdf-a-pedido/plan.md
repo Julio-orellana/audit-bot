@@ -9,7 +9,7 @@
    - Calcula `destino_ref = base64url(HMAC-SHA256(PDF_FIRMA_SECRETO, chat_id))[:22]`.
    - Pone en `emitido` la hora de ese momento, en UTC (§1.1).
    - Firma todas las entradas: `firma = HMAC(PDF_FIRMA_SECRETO, entradas ordenadas)`.
-   - Dispara `pdf-a-pedido.yml` con workflow_dispatch, con el mismo token y la misma lógica de reintento que `despachar.ts`.
+   - Dispara `pdf-a-pedido.yml` con workflow_dispatch, con el mismo token que el reporte diario (`despachar.ts`). Solo se reintenta si GitHub contestó que no; sin respuesta (o con un 502 o 504) el pedido queda incierto y no se repite.
    - Responde al chat con el texto fijo «Listo, le preparo el PDF de <qué> de <cuándo>. Le llega en uno o dos minutos.» o «Listo, le preparo el reporte general de <cuándo>. …» El servidor lo redacta con nombres del resultado de la herramienta.
 3. **Flujo `pdf-a-pedido.yml`:**
    - entradas: `productos`, `categorias`, `desde`, `hasta`, `emitido`, `destino_ref`, `firma`;
@@ -81,11 +81,12 @@ Si las entradas no pasaron el primer paso del flujo, ninguno de los tres corre.
 - **El reporte general** usa las consultas del diario (`resumen_comparado.sql`, `resumen_por_dia.sql`, `ventas_por_producto.sql`…) y una nueva para más de 31 días: `resumen_por_semana.sql` (CONTRATO §3.18).
 - **Nueva:** `ventas_por_dia.sql`, con `:desde`, `:hasta`, `:producto_base_ids` o `:categoria_ids`. Da una fila por día calendario con unidades e importe, sobre `reportes.ventas()`. Es solo un archivo de consulta: no cambia la base ni la versión de `reportes`. Va en CONTRATO §3 con su número de cambio.
 
-### 2.1 Cómo decide el bot (spec R8 y R9)
+### 2.1 Cómo decide el bot (spec R8 a R10)
 
 1. **¿Pregunta por un PDF ya pedido?** (`preguntaPorSuPdf`, en `bot/src/pedido_pdf.ts`.) Lo contesta el servidor con la marca `pdf_en_curso:<hash chat>`, que guarda qué PDF es y a qué hora se pidió, y vence a los 5 minutos. Algunas frases («¿a qué hora llega el PDF?») solo cuentan si hay uno en preparación; si no, son por el reporte de cada mañana.
-2. **¿Hay un PDF pendiente y contestó «todo»?** El servidor lo pide con su período, sin el modelo. Cualquier otra respuesta va al modelo con el pendiente. Si es solo un producto o una categoría («de cervezas»), lleva las mismas pistas que «PDF de cervezas» (`respondeDeQue`). Desde esta versión no quedan pendientes nuevos: el caso se acaba 15 minutos después de desplegar.
-3. **Lo demás** va al modelo, que llama a `pedir_pdf`. Si el mensaje dice «todo», «general» o parecido y no nombra nada más, el servidor descarta los productos y categorías que el modelo haya puesto.
+2. **¿Pide en PDF lo anterior?** (`pideLoAnteriorEnPdf` y `pdfDeLoAnterior`.) El servidor llama a `pedir_pdf` con los parámetros de `ultima:`. Los días se resuelven con la hora de esa consulta: «ayer» no cambia al pasar la medianoche.
+3. **¿Hay un PDF pendiente y contestó justo lo que falta** («todo», o una fecha)**?** El servidor lo pide, sin el modelo. Cualquier otra respuesta va al modelo con el pendiente. Si es solo un producto o una categoría («de cervezas»), lleva las mismas pistas que «PDF de cervezas» (`respondeDeQue`). Los únicos pendientes nuevos son los que preguntan la fecha.
+4. **Lo demás** va al modelo, que llama a `pedir_pdf`; se le ofrece solo si el mensaje pide un PDF, no si pregunta por uno. Si el mensaje dice «todo», «general» o parecido y no nombra nada más, el servidor descarta los productos y categorías que el modelo haya puesto.
 
 ## 3. Secretos nuevos
 

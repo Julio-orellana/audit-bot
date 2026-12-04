@@ -19,7 +19,7 @@ compatibility_flags = ["nodejs_compat"]
 
 # ------------------------------------------------------------------ Durable Objects (los dos entornos)
 
-# Crea las clases de src/estado.ts con almacenamiento SQLite, el único del plan gratuito. A
+# Crea las clases de src/estado.ts con almacenamiento SQLite. A
 # diferencia de los bindings, `migrations` sí se hereda: cada entorno la aplica en su primer
 # `wrangler deploy`. Una migración ya desplegada no se edita: se agrega otra con su `tag`.
 [[migrations]]

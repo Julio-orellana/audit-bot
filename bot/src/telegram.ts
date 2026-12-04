@@ -15,6 +15,8 @@ export interface AudioRecibido {
   file_id: string;
   /** Segundos, según quien lo envió. */
   duration: number;
+  /** Bytes, según Telegram. Puede faltar. */
+  file_size?: number;
 }
 
 export interface Mensaje {
@@ -58,7 +60,8 @@ function esMensaje(valor: unknown): valor is Mensaje {
 function esAudio(valor: unknown): valor is AudioRecibido {
   if (typeof valor !== "object" || valor === null) return false;
   const a = valor as Record<string, unknown>;
-  return typeof a.file_id === "string" && typeof a.duration === "number" && a.duration >= 0;
+  return typeof a.file_id === "string" && typeof a.duration === "number" && a.duration >= 0 &&
+    (a.file_size === undefined || (typeof a.file_size === "number" && a.file_size >= 0));
 }
 
 function esBoton(valor: unknown): valor is Boton {
@@ -254,12 +257,16 @@ const TIEMPO_METODO_MS = 8_000;
 const senalHasta = (plazo: Plazo) =>
   AbortSignal.timeout(Math.max(0, Math.min(TIEMPO_METODO_MS, Math.floor(plazo.vence - (plazo.reloj ?? Date.now)()))));
 
-/** Los demás métodos de Telegram. Un `FormData` lleva un archivo. Nunca lanza: `null` si falló. */
+/**
+ * Los demás métodos de Telegram. Un `FormData` lleva un archivo. Nunca lanza: `null` si falló.
+ * No sigue redirecciones (A5-02): una respuesta 3xx no es de la API y cuenta como falla.
+ */
 async function llamar(env: Env, metodo: string, cuerpo: unknown, plazo: Plazo): Promise<unknown> {
   try {
     const respuesta = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${metodo}`, {
       method: "POST",
       ...(cuerpo instanceof FormData ? { body: cuerpo } : { headers: { "content-type": "application/json" }, body: JSON.stringify(cuerpo) }),
+      redirect: "manual",
       signal: senalHasta(plazo),
     });
     const bytes = await leerBytes(respuesta.body, MAX_RESPUESTA_BYTES);
@@ -270,17 +277,46 @@ async function llamar(env: Env, metodo: string, cuerpo: unknown, plazo: Plazo): 
   }
 }
 
-/** Descarga un archivo del chat, de `maximo` bytes o menos. Nunca lanza: `null` si no se pudo. */
+/**
+ * Las rutas de archivo que se descargan (A5-02): hasta tres carpetas y un nombre con una sola
+ * extensión, como `voice/file_12.oga`. Sin `..`, barras al principio, `%`, `?` ni `#`: la ruta va
+ * en la dirección de la descarga, después del token.
+ */
+const RUTA_DE_ARCHIVO = /^(?:[A-Za-z0-9_-]{1,64}\/){0,3}[A-Za-z0-9_-]{1,128}\.[A-Za-z0-9]{1,8}$/;
+
+/** ¿Un tamaño declarado pasa de `maximo`? Uno que falta o no es un número no dice nada: decide el siguiente control. */
+const pasaDe = (declarado: unknown, maximo: number) => typeof declarado === "number" && !(declarado <= maximo);
+
+/**
+ * Descarga un archivo del chat, de `maximo` bytes o menos. Nunca lanza: `null` si no se pudo.
+ *
+ * El cuerpo solo se pide y se lee si todo lo anterior pasa (A5-01 y A5-02), en este orden:
+ *   1. `declarado`, el tamaño que trae el update, no pasa de `maximo`: si pasa, ni se llama a `getFile`;
+ *   2. la ruta de `getFile` es de las admitidas y `admite(ruta)` acepta su extensión;
+ *   3. el tamaño que informa `getFile` no pasa de `maximo`;
+ *   4. la descarga contesta 2xx sin redirección, y su `Content-Length`, si viene, no pasa de `maximo`.
+ * Al leer se cuentan los bytes de verdad, por si los tamaños faltan o mienten.
+ */
 export async function bajarArchivo(
-  env: Env, fileId: string, maximo: number, plazo: Plazo,
+  env: Env, archivo: { file_id: string; file_size?: number }, maximo: number, plazo: Plazo, admite: (ruta: string) => boolean,
 ): Promise<{ ruta: string; bytes: Uint8Array<ArrayBuffer> } | null> {
-  const archivo = (await llamar(env, "getFile", { file_id: fileId }, plazo)) as { file_path?: unknown } | null;
-  const ruta = archivo?.file_path;
-  if (typeof ruta !== "string") return null;
+  if (pasaDe(archivo.file_size, maximo)) return null;
+  const datos = (await llamar(env, "getFile", { file_id: archivo.file_id }, plazo)) as { file_path?: unknown; file_size?: unknown } | null;
+  const ruta = datos?.file_path;
+  if (typeof ruta !== "string" || !RUTA_DE_ARCHIVO.test(ruta) || !admite(ruta)) return null;
+  if (pasaDe(datos?.file_size, maximo)) return null;
   try {
-    const respuesta = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${ruta}`, { signal: senalHasta(plazo) });
+    const respuesta = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${ruta}`, {
+      redirect: "manual", signal: senalHasta(plazo),
+    });
+    const largo = respuesta.headers.get("content-length");
+    if (!respuesta.ok || (largo !== null && !(/^\d{1,15}$/.test(largo) && Number(largo) <= maximo))) {
+      // Sin leerlo: se suelta la conexión.
+      await respuesta.body?.cancel().catch(() => undefined);
+      return null;
+    }
     const bytes = await leerBytes(respuesta.body, maximo);
-    return respuesta.ok && bytes !== null ? { ruta, bytes } : null;
+    return bytes === null ? null : { ruta, bytes };
   } catch {
     return null;
   }

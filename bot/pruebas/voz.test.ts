@@ -124,7 +124,8 @@ describe("la nota", () => {
   test.each<[string, Red, number]>([
     ["vacía", { transcripcion: [dice("")] }, 1500],
     ["sin palabras", { transcripcion: [dice(" … ")] }, 1500],
-    ["con error HTTP", { transcripcion: [() => Response.json({}, { status: 500 })] }, 0],
+    ["con un error del servidor de la API: se cuenta el minuto entero (A5-03)", { transcripcion: [() => Response.json({}, { status: 500 })] }, MINUTO_MICRO],
+    ["con un rechazo de la API", { transcripcion: [() => Response.json({}, { status: 401 })] }, 0],
     ["sin red: se cuenta el minuto entero", { transcripcion: [() => Promise.reject(new Error("red"))] }, MINUTO_MICRO],
     ["con una respuesta ilegible: se cuenta el minuto entero", { transcripcion: [() => new Response("no es json")] }, MINUTO_MICRO],
     ["sin poder descargar el audio", { archivo: () => new Response("", { status: 404 }) }, 0],
@@ -158,7 +159,7 @@ describe("la nota", () => {
 });
 
 describe("topes", () => {
-  test("se cobra lo que duró: 20 s son US$0.0015; si la API informa los segundos, esos", async () => {
+  test("se cobra lo que duró: 20 s son US$0.0015; si la API informa más segundos, esos", async () => {
     red({ transcripcion: [dice(PREGUNTA), dice(PREGUNTA, { usage: { type: "duration", seconds: 40 } })] });
     await enviarNota(nota(20));
     expect(await gasto()).toBe(1500);

@@ -167,9 +167,13 @@ export async function reservarGasto(
  * Cambia la reserva de una pregunta por lo que de verdad costó. Si esta escritura falla, la
  * reserva (que es mayor) se queda como cargo: el gasto registrado nunca queda por debajo.
  */
-export async function liquidarGasto(env: Env, ahora: Date, id: string, usd: number, plazo?: Plazo): Promise<void> {
-  const micro = Math.ceil(Math.max(0, usd) * MICRO);
-  await aTiempo<void>(estadoGlobal(env).cargar(momentoGuatemala(ahora).dia, id, micro), plazo);
+export function liquidarGasto(env: Env, ahora: Date, id: string, usd: number, plazo?: Plazo): Promise<void> {
+  return fijarCargo(env, ahora, id, Math.ceil(Math.max(0, usd) * MICRO), plazo);
+}
+
+/** Deja el cargo `id` en `micro` millonésimas de USD; con 0, lo borra. */
+export async function fijarCargo(env: Env, ahora: Date, id: string, micro: number, plazo?: Plazo): Promise<void> {
+  await aTiempo<void>(estadoGlobal(env).cargar(momentoGuatemala(ahora).dia, id, Math.max(0, Math.ceil(micro))), plazo);
 }
 
 /** Anota un cargo suelto, con un id propio. */

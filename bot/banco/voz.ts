@@ -17,6 +17,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ErrorModelo } from "../src/modelo/tipos.ts";
 import { palabrasClave, transcribir } from "../src/transcripcion.ts";
+import { construirCatalogo, type CatalogoJson } from "./ejecutar.ts";
 import { correrVoz, falsoErrado, falsoEsperado, MINIMO, VERSIONES, type CasoVoz, type Transcriptor, type Version } from "./voz_evaluar.ts";
 
 const carpeta = dirname(fileURLToPath(import.meta.url));
@@ -27,6 +28,7 @@ const argumentos = new Map(process.argv.slice(2).map((a) => {
 }));
 
 const { casos } = leer<{ casos: CasoVoz[] }>("voz.json");
+const catalogo = construirCatalogo(leer<CatalogoJson>("catalogo.json"));
 
 /** Genera el audio de un caso y devuelve su archivo. */
 function grabar(destino: string, caso: CasoVoz, version: Version, voz: string): string {
@@ -41,8 +43,7 @@ function grabar(destino: string, caso: CasoVoz, version: Version, voz: string): 
 }
 
 function real(destino: string): Transcriptor {
-  const { productos } = leer<{ productos: { nombre: string; categoria: string }[] }>("catalogo.json");
-  const pistas = argumentos.has("sin-pistas") ? [] : palabrasClave(productos.flatMap((p) => [p.nombre, p.categoria]));
+  const pistas = argumentos.has("sin-pistas") ? [] : palabrasClave(catalogo.productos.flatMap((p) => [p.nombre, p.categoria]));
   const voz = argumentos.get("voz") || "Paulina";
   return async (caso, version) => {
     const bytes = new Uint8Array(readFileSync(grabar(destino, caso, version, voz)));
@@ -63,7 +64,7 @@ if (modelo === "real" && !process.env.OPENAI_API_KEY) {
 const temporal = mkdtempSync(join(tmpdir(), "banco-voz-"));
 try {
   const transcriptor = modelo === "real" ? real(temporal) : modelo === "errado" ? falsoErrado : falsoEsperado;
-  const { resultados, tasas, aprobado } = await correrVoz(casos, transcriptor);
+  const { resultados, tasas, aprobado } = await correrVoz(casos, transcriptor, catalogo);
   for (const r of resultados) {
     const falta = r.faltan.length > 0 ? `  → falta: ${r.faltan.join(", ")}` : "";
     console.log(`${r.faltan.length > 0 ? "✗" : "✓"} ${r.caso.id} ${r.version.padEnd(6)} ${r.transcrito}${falta}`);

@@ -342,7 +342,7 @@ Al cambiar de modelo: los dos precios del entorno tienen que ser los de ese mode
 ## Banco de preguntas
 
 ```bash
-npm run banco                          # modelo falso que contesta lo esperado, conjunto núcleo: 84/84
+npm run banco                          # modelo falso que contesta lo esperado, conjunto núcleo: 85/85
 npm run banco -- --conjunto=completo   # el banco entero: 191/191
 npm run banco -- --modelo=errado       # modelo falso que se equivoca: termina con código 1
 ```

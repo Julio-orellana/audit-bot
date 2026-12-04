@@ -343,7 +343,7 @@ Esto no es del bot sino de cómo están cargados los productos. Conviene corregi
 
 ## 11. Notas de voz (007)
 
-Mide la transcripción, no la respuesta: si lo transcrito trae las palabras que importan, la pregunta sigue el camino de una escrita y la miden §4 a §8. Los casos están en `bot/banco/voz.json` y se corren con `npm run banco:voz` (`bot/README.md`).
+Mide la transcripción, no la respuesta: si lo transcrito trae las palabras que importan, la pregunta sigue el camino de una escrita y la miden §4 a §8. También vale otra palabra si la búsqueda del bot llega al mismo producto o categoría: "quetzal" encuentra Quetzalteca. Los casos están en `bot/banco/voz.json` y se corren con `npm run banco:voz` (`bot/README.md`).
 
 - Cada frase se prueba dos veces: limpia y con ruido de fondo.
 - Los audios se generan con una voz sintética al correr el banco real. No hay grabaciones en el repositorio.

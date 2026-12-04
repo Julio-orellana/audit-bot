@@ -16,10 +16,44 @@ const LARGO_REF = 22;
 
 const codificador = new TextEncoder();
 
-/** `PDF_FIRMA_SECRETO` sin espacios ni saltos en los extremos, o `null` si falta o es muy corto. */
+/**
+ * La normalización del secreto (005 plan §1.1), la misma de `reporte/firma.py`. De los extremos se
+ * recortan SOLO el espacio ASCII (U+0020) y los saltos de línea (U+000A y U+000D), que es lo que
+ * deja un copiar y pegar. No se usa `trim()`: en JavaScript y en Python recorta caracteres
+ * distintos (U+FEFF, U+0085…), y con ellos el mismo secreto daba dos firmas.
+ */
+const RECORTE = /^[ \n\r]+|[ \n\r]+$/g;
+
+/**
+ * Lo que no puede quedar en un extremo después de recortar: controles (también el tabulador),
+ * espacios que no son el ASCII y caracteres que no se ven. Es una lista explícita de códigos, y no
+ * una categoría de Unicode, para que los dos lenguajes decidan igual con cualquier versión.
+ */
+const INVISIBLES =
+  "\\u0000-\\u001f\\u007f-\\u00a0\\u00ad\\u1680\\u180e\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u206f\\u3000\\ufeff\\ufff9-\\ufffb";
+const EXTREMO_INVALIDO = new RegExp(`^[${INVISIBLES}]|[${INVISIBLES}]$`, "u");
+/** Media pareja suelta de UTF-16: no tiene una sola escritura en UTF-8. Con «u» no coincide con un emoji completo. */
+const SUSTITUTO_SUELTO = /[\ud800-\udfff]/u;
+
+export type SecretoInvalido = "falta" | "extremos" | "codificacion" | "corto";
+
+/** Por qué no sirve `PDF_FIRMA_SECRETO`, o el secreto ya normalizado. */
+export function revisarSecreto(valor: string | undefined): { secreto: string } | { invalido: SecretoInvalido } {
+  const secreto = (valor ?? "").replace(RECORTE, "");
+  if (secreto === "") return { invalido: "falta" };
+  if (SUSTITUTO_SUELTO.test(secreto)) return { invalido: "codificacion" };
+  if (EXTREMO_INVALIDO.test(secreto)) return { invalido: "extremos" };
+  return [...secreto].length >= SECRETO_MINIMO ? { secreto } : { invalido: "corto" };
+}
+
+/**
+ * `PDF_FIRMA_SECRETO` normalizado, o `null` si no sirve: falta, es muy corto, o empieza o termina
+ * con un carácter que no se ve y que no es de los que se recortan. Un Worker no tiene arranque:
+ * se comprueba en el primer pedido, que falla con el aviso fijo a Julio y sin llamar a GitHub.
+ */
 export function secretoDeFirma(valor: string | undefined): string | null {
-  const secreto = valor?.trim() ?? "";
-  return [...secreto].length >= SECRETO_MINIMO ? secreto : null;
+  const revisado = revisarSecreto(valor);
+  return "secreto" in revisado ? revisado.secreto : null;
 }
 
 /** HMAC-SHA256 en base64url sin relleno (43 caracteres). El secreto se usa como texto. */

@@ -219,6 +219,8 @@ La primera revisión después de desplegar solo anota la hora: cuentan las carga
 
 `PDF_FIRMA_SECRETO` tiene que ser **el mismo valor** en el Worker y en GitHub, de 32 caracteres o más. GitHub no deja leer un secreto ya guardado: si no tiene el valor a mano, cree uno nuevo y cárguelo en los dos sitios.
 
+Los dos lados lo normalizan igual (`src/firma.ts` y `reporte/firma.py`): de los extremos se recortan solo espacios y saltos de línea. Si queda otro carácter que no se ve en un extremo (un tabulador, un espacio duro, la marca U+FEFF de un archivo de texto), ninguno de los dos lo acepta: el bot no llama a GitHub y Julio recibe el aviso. Un valor de `openssl rand -hex 32` nunca tiene ese problema.
+
 ```bash
 cd bot
 openssl rand -hex 32                                                       # solo si hace falta uno nuevo

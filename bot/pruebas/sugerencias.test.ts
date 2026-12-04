@@ -2,6 +2,7 @@
 import { reset } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { opcionesElegidas, type Opcion } from "../src/aclaracion";
+import * as consultasBase from "../src/consultas";
 import { procesar } from "../src/index";
 import type { Ejecucion } from "../src/modelo";
 import { hashChat } from "../src/registro";
@@ -10,7 +11,6 @@ import { masParecidos, sinEncontrar } from "../src/sugerencias";
 import { TEXTOS } from "../src/textos";
 import { aclaracionGuardada, DUENO, env, interceptarRed, periodo, SECRETO, type Paso } from "./utiles";
 
-const CON_BASE = (env as unknown as { PRUEBAS_CON_BASE: string }).PRUEBAS_CON_BASE === "1";
 const AHORA = new Date("2026-11-19T12:00:00-06:00");
 
 describe("los más parecidos", () => {
@@ -58,17 +58,81 @@ test("solo cuenta como no encontrado si nada se encontró ni se consultó", () =
   expect(sinEncontrar([nada, e("ventas", { error: { codigo: "fecha_futura" } })])).toEqual([]);
 });
 
-describe.skipIf(!CON_BASE)("de punta a punta, contra Postgres", () => {
+// ------------------------------------------------------------------ una base propia, en memoria
+
+/**
+ * Las filas que devuelve cada consulta con los casos de referencia (`db/fixtures/casos_referencia.sql`),
+ * tal como las da Postgres. Antes estas pruebas leían la base compartida de la suite: con todos
+ * los archivos corriendo a la vez, una conexión lenta dejaba vencer el plazo de la sugerencia y
+ * salía el texto de respaldo. Con sus propias filas no dependen de la base, del orden ni del reloj.
+ * Las consultas de verdad se prueban en `base.test.ts`.
+ */
+const producto = (id: number, nombre: string, categoria: string, base: [number, string], resto: Record<string, unknown>) => ({
+  producto_id: id, producto_base_id: base[0], producto: nombre, categoria, producto_base: base[1], activo: true,
+  es_derivado: id !== base[0], factor: 1, con_inventario: true, alcanza_para: null, ultimo_conteo_fecha: "2026-11-18",
+  ultimo_conteo_cantidad: 67, ultimo_conteo_ocurrido_en: "2026-11-19T05:30:00.000Z", total_existencias: 89, total_filas: 4, ...resto,
+});
+const EXISTENCIAS = [
+  producto(1, "Gallo", "Cervezas", [1, "Gallo"], { existencias: 70, existencias_base: 70 }),
+  producto(2, "Gallo lata", "Cervezas", [2, "Gallo lata"], { existencias: 19, existencias_base: 19, ultimo_conteo_cantidad: 18 }),
+  producto(3, "Cubetazo gallo", "Cubetazos", [1, "Gallo"], { factor: 6, existencias: null, existencias_base: 70, alcanza_para: 11 }),
+  producto(4, "Michelada", "Preparadas", [4, "Michelada"], {
+    con_inventario: false, existencias: 0, existencias_base: 0, ultimo_conteo_fecha: null, ultimo_conteo_cantidad: null, ultimo_conteo_ocurrido_en: null,
+  }),
+];
+const vendido = (id: number, nombre: string, base: [number, string], factor: number, cantidad: number, importe: string) => ({
+  producto_base_id: base[0], producto_base: base[1], producto_id: id, producto: nombre, es_derivado: id !== base[0], factor,
+  cantidad, unidades_base: cantidad * factor, importe,
+});
+const BASE: Record<string, (valores: Record<string, unknown>) => unknown[] | null> = {
+  corte: () => [{ ultimo_en_servidor: "2026-11-19T05:48:00.000Z", ultimo_ocurrido_en: "2026-11-19T05:35:00.000Z", zona: "America/Guatemala" }],
+  // Ninguna de las palabras de estas pruebas está en el catálogo.
+  buscar_productos: () => [],
+  existencias: (v) => (v.producto_ids === null && v.categoria_ids === null ? EXISTENCIAS : null),
+  categorias: () => ["Cervezas", "Cubetazos", "Preparadas"].map((categoria, i) => ({
+    categoria_id: i + 1, categoria, categoria_busqueda: categoria.toLowerCase(), productos: i === 0 ? 2 : 1, productos_activos: i === 0 ? 2 : 1,
+  })),
+  ventas_unidades_base: (v) => (JSON.stringify([v.desde, v.hasta, v.producto_base_ids]) !== '["2026-11-18","2026-11-18",[1]]' ? null : [
+    vendido(1, "Gallo", [1, "Gallo"], 1, 10, "200.00"), vendido(3, "Cubetazo gallo", [1, "Gallo"], 6, 2, "300.00"),
+  ].map((f) => ({ ...f, base_unidades: 22, base_importe: "500.00", total_filas: 2 }))),
+  ventas_por_categoria: (v) => (JSON.stringify([v.desde, v.hasta, v.categoria_ids]) !== '["2026-11-18","2026-11-18",[1,2]]' ? null : [
+    { ...vendido(3, "Cubetazo gallo", [1, "Gallo"], 6, 2, "300.00"), categoria_id: 2, categoria: "Cubetazos", categoria_cantidad: 2, categoria_unidades_base: 12, categoria_importe: "300.00" },
+    { ...vendido(1, "Gallo", [1, "Gallo"], 1, 10, "200.00"), categoria_id: 1, categoria: "Cervezas", categoria_cantidad: 15, categoria_unidades_base: 15, categoria_importe: "275.00" },
+    { ...vendido(2, "Gallo lata", [2, "Gallo lata"], 1, 5, "75.00"), categoria_id: 1, categoria: "Cervezas", categoria_cantidad: 15, categoria_unidades_base: 15, categoria_importe: "275.00" },
+  ].map((f) => ({ ...f, total_cantidad: 17, total_unidades_base: 27, total_productos: 3, total_importe: "575.00" }))),
+};
+
+/** Cambia la conexión a Postgres por las filas de arriba. Una consulta que no está prevista hace fallar la prueba. */
+function baseEnMemoria() {
+  const pedidas: string[] = [];
+  const consulta = async (nombre: string, valores: Record<string, unknown> = {}) => {
+    pedidas.push(nombre);
+    const filas = BASE[nombre]?.(valores) ?? null;
+    if (filas === null) throw new Error(`consulta sin filas de prueba: ${nombre} ${JSON.stringify(valores)}`);
+    return structuredClone(filas);
+  };
+  vi.spyOn(consultasBase, "abrirLector").mockImplementation(async () => ({
+    consulta, una: async (nombre: string, valores?: Record<string, unknown>) => (await consulta(nombre, valores))[0], cerrar: async () => undefined,
+  }) as never);
+  return pedidas;
+}
+
+describe("de punta a punta, con una base en memoria", () => {
   beforeEach(() => reset());
   afterEach(() => void vi.restoreAllMocks());
 
-  let siguiente = 900_000;
+  // Cada prueba empieza con el estado vacío y sus propios mensajes: no importa en qué orden corran.
   async function preguntar(texto: string, guion: readonly Paso[]) {
     vi.restoreAllMocks();
+    const pedidas = baseEnMemoria();
     const red = interceptarRed(guion);
-    for (const metodo of ["log", "info", "warn", "error"] as const) vi.spyOn(console, metodo).mockImplementation(() => undefined);
-    await procesar(env, siguiente++, { message_id: 1, chat: { id: DUENO, type: "private" }, text: texto }, AHORA);
-    return { ...red, textos: red.enviados.map((e) => e.text) };
+    const errores: unknown[][] = [];
+    for (const metodo of ["log", "info", "warn"] as const) vi.spyOn(console, metodo).mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation((...datos) => void errores.push(datos));
+    await procesar(env, crypto.getRandomValues(new Uint32Array(1))[0]!, { message_id: 1, chat: { id: DUENO, type: "private" }, text: texto }, AHORA);
+    // Ninguna consulta falló ni quedó fuera de plazo: si no, la respuesta sería otra por la razón equivocada.
+    expect(errores.map((e) => String(e[0])).filter((linea) => /base_|tiempo|inesperado|sin filas/.test(linea))).toEqual([]);
+    return { ...red, pedidas, textos: red.enviados.map((e) => e.text) };
   }
   const guardada = async () => JSON.parse((await aclaracionGuardada(await hashChat(DUENO, SECRETO))) ?? "null")?.opciones ?? null;
   const buscar = (texto: string): Paso => ({ llamadas: [{ nombre: "buscar_productos", argumentos: { texto } }] });
@@ -103,7 +167,16 @@ describe.skipIf(!CON_BASE)("de punta a punta, contra Postgres", () => {
   });
 
   test("nada parecido: como antes; un pedido de anotar sigue siendo «solo consulto»", async () => {
-    expect((await preguntar("¿hay whisky?", [buscar("whisky"), { texto: "No encontré whisky." }])).textos).toEqual(["No encontré whisky."]);
+    const sinParecido = await preguntar("¿hay whisky?", [buscar("whisky"), { texto: "No encontré whisky." }]);
+    expect(sinParecido.textos).toEqual(["No encontré whisky."]);
+    // Sí se miró el catálogo: no es que la sugerencia no haya llegado a tiempo.
+    expect(sinParecido.pedidas).toContain("existencias");
     expect((await preguntar("anotá 2 galos", [buscar("galos"), { texto: "SOLO_CONSULTA" }])).textos).toEqual([TEXTOS.soloConsulta]);
+  });
+
+  test("las pruebas de arriba no abren Postgres", async () => {
+    const { pedidas } = await preguntar("¿cuántos galos se vendieron ayer?", [buscar("galos"), { texto: "No encontré ese producto." }]);
+    expect(pedidas.length).toBeGreaterThan(0);
+    expect(vi.mocked(consultasBase.abrirLector)).toHaveBeenCalled();
   });
 });

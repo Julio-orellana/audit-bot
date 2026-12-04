@@ -21,7 +21,7 @@ const FECHA: Esquema = {
 
 export const TIPOS_PERIODO = [
   "hoy", "ayer", "hace_n_dias", "dia", "dia_semana", "fin_de_semana",
-  "esta_semana", "semana_pasada", "quincena", "este_mes", "mes_pasado",
+  "esta_semana", "semana_pasada", "semana_antepasada", "quincena", "este_mes", "mes_pasado",
   "mes", "ultimos_n_dias", "rango",
 ] as const;
 
@@ -41,8 +41,8 @@ export const ESQUEMA_PERIODO: Esquema = {
           description:
             "hoy; ayer (también «anoche»); hace_n_dias (antier = 2); dia = una fecha concreta, en `desde`; " +
             "dia_semana = el más reciente ya pasado; fin_de_semana = último sábado y domingo completos; " +
-            "esta_semana = de lunes a hoy; semana_pasada = lunes a domingo; quincena = la que va; este_mes; " +
-            "mes_pasado; mes = un mes por nombre; ultimos_n_dias = contando hoy; rango = de `desde` a `hasta`.",
+            "esta_semana = de lunes a hoy; semana_pasada = lunes a domingo; semana_antepasada = la anterior a esa; " +
+            "quincena = la que va; este_mes; mes_pasado; mes = un mes por nombre; ultimos_n_dias = contando hoy; rango = de `desde` a `hasta`.",
         },
         n: {
           anyOf: [{ type: "integer" }, { type: "null" }],
@@ -143,7 +143,7 @@ export function ajustesDePeriodo(periodo: PeriodoModelo): Ajuste[] {
  */
 export function aPeriodoFechas(periodo: NonNullable<PeriodoModelo>): Periodo {
   switch (periodo.tipo) {
-    case "hoy": case "ayer": case "esta_semana": case "semana_pasada": case "fin_de_semana":
+    case "hoy": case "ayer": case "esta_semana": case "semana_pasada": case "semana_antepasada": case "fin_de_semana":
     case "este_mes": case "mes_pasado":
       return { tipo: periodo.tipo };
     case "quincena":
@@ -176,7 +176,7 @@ export function aPeriodoFechas(periodo: NonNullable<PeriodoModelo>): Periodo {
 /** Con qué se compara cada tipo en `resumen` (`fechas.ts`, `periodoAnterior`). */
 const FORMA_ANTERIOR: Record<(typeof TIPOS_PERIODO)[number], FormaAnterior> = {
   hoy: "semana", ayer: "semana", hace_n_dias: "semana", dia: "semana", dia_semana: "semana",
-  fin_de_semana: "semana", esta_semana: "semana", semana_pasada: "semana",
+  fin_de_semana: "semana", esta_semana: "semana", semana_pasada: "semana", semana_antepasada: "semana",
   este_mes: "mes", mes_pasado: "mes", mes: "mes",
   quincena: "quincena",
   ultimos_n_dias: "contiguo", rango: "contiguo",

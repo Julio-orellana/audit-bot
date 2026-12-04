@@ -392,6 +392,11 @@ describe("palabras clave y formatos", () => {
     for (const p of palabras) expect(p).toMatch(/^[^<>\r\n]+$/);
   });
 
+  test("van los apodos y abreviaturas del diccionario y las palabras de los pedidos", () => {
+    const palabras = palabrasClave([]);
+    for (const p of ["quetza", "chelas", "cubetazos", "PDF", "ayer", "antier", "quincena"]) expect(palabras, p).toContain(p);
+  });
+
   test("las notas de Telegram (.oga) van como .ogg", () => {
     expect(["voice/file_1.oga", "a.OPUS", "a.m4a", "a.aiff", "sin_extension"].map(nombreDeAudio))
       .toEqual(["nota.ogg", "nota.ogg", "nota.m4a", null, null]);

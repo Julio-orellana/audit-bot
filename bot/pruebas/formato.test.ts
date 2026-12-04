@@ -41,7 +41,7 @@ describe("períodos cortos", () => {
 
   test("la guarda de cifras acepta todos los nombres cortos contra su período resuelto", () => {
     const ahora = new Date("2026-12-02T12:00:00-06:00");
-    const tipos = ["hoy", "ayer", "esta_semana", "semana_pasada", "fin_de_semana", "este_mes", "mes_pasado"] as const;
+    const tipos = ["hoy", "ayer", "esta_semana", "semana_pasada", "semana_antepasada", "fin_de_semana", "este_mes", "mes_pasado"] as const;
     for (const tipo of tipos) {
       const resuelto = resolverPeriodo({ tipo } as Periodo, ahora);
       expect(resuelto).not.toHaveProperty("error");

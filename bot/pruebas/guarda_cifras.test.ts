@@ -608,6 +608,14 @@ describe("plantilla de respaldo", () => {
     ].join("\n"));
   });
 
+  test("un faltante que no se pudo valorar dice (sin valorar), igual que el PDF; un sobrante no lleva monto (A14)", () => {
+    const sinMonto = (tipo: string) => con("pendientes_revision", {
+      ...PENDIENTES, total_filas: 1, elementos: [{ ...PENDIENTES.elementos[1], tipo, monto: null }],
+    });
+    expect(sinMonto("faltante_sin_revisar")).toContain("3 Gallo lata | (sin valorar) | Ana | ayer");
+    expect(sinMonto("sobrante_sin_revisar")).toContain("3 Gallo lata | Ana | ayer");
+  });
+
   test("un faltante confirmado solo en parte no se atribuye a nadie (auditoría A1, A09)", () => {
     const reducido = (cantidad_confirmada: number) => ({
       ...PENDIENTES, total_filas: 1,

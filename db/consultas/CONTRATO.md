@@ -793,10 +793,10 @@ Va copiado tal cual dentro de `ventas`, `perdidas` y `resumen`. El modelo elige 
           "type": "string",
           "enum": [
             "hoy", "ayer", "hace_n_dias", "dia", "dia_semana", "fin_de_semana",
-            "esta_semana", "semana_pasada", "quincena", "este_mes", "mes_pasado",
+            "esta_semana", "semana_pasada", "semana_antepasada", "quincena", "este_mes", "mes_pasado",
             "mes", "ultimos_n_dias", "rango"
           ],
-          "description": "hoy; ayer (también «anoche»); hace_n_dias (antier = 2); dia = una fecha concreta, en `desde`; dia_semana = el más reciente ya pasado; fin_de_semana = último sábado y domingo completos; esta_semana = de lunes a hoy; semana_pasada = lunes a domingo; quincena = la que va; este_mes; mes_pasado; mes = un mes por nombre; ultimos_n_dias = contando hoy; rango = de `desde` a `hasta`."
+          "description": "hoy; ayer (también «anoche»); hace_n_dias (antier = 2); dia = una fecha concreta, en `desde`; dia_semana = el más reciente ya pasado; fin_de_semana = último sábado y domingo completos; esta_semana = de lunes a hoy; semana_pasada = lunes a domingo; semana_antepasada = la anterior a esa; quincena = la que va; este_mes; mes_pasado; mes = un mes por nombre; ultimos_n_dias = contando hoy; rango = de `desde` a `hasta`."
         },
         "n": {
           "anyOf": [{ "type": "integer" }, { "type": "null" }],
@@ -1022,6 +1022,8 @@ En `ventas`, `perdidas` y `resumen`, `"periodo": { … §4.2 … }` significa el
 - `ventas` lleva cada id a su producto base y responde por esos bases, sin repetidos, en el orden pedido: `[gallo, cubetazo gallo]` es lo mismo que `[gallo]`, y `[cubetazo gallo]` da las ventas de Gallo con el cubetazo en el desglose. Primero pide `ventas_unidades_base.sql` con los ids tal como llegaron: cada base trae sus presentaciones (§3.7), y con eso se ubica casi siempre cada id. Solo si queda alguno sin ubicar (una presentación sin su base en la lista, o una inactiva sin ventas) se lee su `producto_base_id` en `existencias.sql` y se vuelve a pedir `ventas_unidades_base.sql` con los bases. Si algún id era de una presentación, `ajustes` lleva `presentacion_cambiada_por_su_base` (§4.5). `ids_no_encontrados` son los ids que no existen.
 - `existencias` acepta los dos sin cambiar nada (§3.11): el id de un base trae sus existencias; el de una presentación, `existencias_base` y el último conteo de su base, y `alcanza_para`.
 
+**Grupos de categorías (4/12/2026).** Si el dueño nombró un grupo del diccionario («cervezas», que en ventas son Cervezas y Cubetazos) y el modelo mandó solo una parte, el servidor agrega las que faltan, en `ventas`, `existencias` y `pedir_pdf` (005). En `existencias` el grupo de «cervezas» es solo Cervezas. Una categoría que el dueño nombró aparte («cervezas, sin los cubetazos») no se agrega, ni una que no esté en el catálogo.
+
 Para todo `periodo`: `n` de 1 a 366; rangos al revés, futuros o de más de 366 días se rechazan (003 §4).
 
 ### 4.5 `ajustes`: lo que se ignoró
@@ -1136,6 +1138,7 @@ Las funciones no crean dependencias, así que Postgres no rechaza ninguna migrac
 | 20 | Recortes del bot: `db/consultas/bot/` con cuatro archivos (§3.19; 3/12/2026, 003 T24) | Auditoría A2-10: el bot traía todas las filas y las descartaba en el Worker. Las consultas compartidas no cambian y el PDF recibe lo mismo. No hay migración ni cambia la versión de `reportes` |
 | 21 | Consulta nueva `inventario_bajo.sql` (§3.20; 3/12/2026, auditoría A4b) | 006: la carga vigente de cada producto, su referencia, el porcentaje y el nivel (agotado, bajo o normal) tienen que salir de la base (R4), con el orden de las cargas en microsegundos. Antes el Worker ordenaba los lotes con `Date`, sumaba las cargas atrasadas, comparaba con el 20 % y redondeaba. Es solo un archivo de consulta sobre `reportes.compras()` y `reportes.existencias()`: no hay migración ni cambia la versión de `reportes` |
 | 22 | Columnas nuevas al final de `resumen_por_dia.sql` (`mejor_dia`, `peor_dia`, `sin_ventas`, `dias_sin_ventas`), de `resumen_por_semana.sql` (`mejor_semana`) y de `ventas_por_dia.sql` (`mejor_dia`), y consulta nueva `asuntos_para_revisar.sql` (§3.5, §3.16, §3.18 y §3.21; 3/12/2026, auditoría A4b-16) | 001 R1: el PDF imprimía el mejor y el peor día, la mejor semana, cuántos días no tuvieron ventas y cuántos asuntos hay para revisar con cuentas hechas en Python sobre las filas. Ahora salen de las consultas y Python solo les da formato. Son solo archivos de consulta: no hay migración ni cambia la versión de `reportes`. Las columnas que había no cambian |
+| 23 | `periodo`: tipo `semana_antepasada` (§4.2; 4/12/2026, 003 T26) | La semana de hace dos no se podía pedir sola: solo salía en la comparación de `resumen(semana_pasada)`. Es de las herramientas del bot: no cambia ninguna consulta ni la versión de `reportes` |
 
 ## 7. Historial de versiones
 

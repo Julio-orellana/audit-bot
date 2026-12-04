@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import preguntas from "../banco/preguntas.json";
 import catalogoJson from "../banco/catalogo.json";
-import {
+import { completarPeriodo,
   buscarEnCatalogo, calcularMetricas, compararLlamada, construirCatalogo, cuentaEnElGlobal, ejecutarBanco, ejecutarCaso,
   FallaDelModelo, filtrarConjunto, informeMarkdown, modeloErrado, modeloEsperado, salidaDelModelo,
   type Banco, type CatalogoJson, type EntradaModelo, type LlamadaEsperada, type Modelo, type ResultadoCaso,
@@ -284,7 +284,7 @@ describe("el informe", () => {
     const nucleo = filtrarConjunto(banco, "nucleo");
     const informe = informeMarkdown(await ejecutarBanco(modeloEsperado(nucleo, catalogo), nucleo, catalogo), "nucleo");
     expect(informe).toContain("- Conjunto: `nucleo`.");
-    expect(informe).toContain("- Casos: 84 · correctos: 84");
+    expect(informe).toContain("- Casos: 85 · correctos: 85");
   });
 
   test("dice CUMPLE o NO CUMPLE, y lista los casos que fallaron", async () => {
@@ -408,6 +408,22 @@ describe("lo que el servidor hace antes y después del modelo, como en el Worker
     // Si nunca la corrige, se califica esa llamada y falla por categorias.
     const terco: Modelo = { nombre: "terco", responder: async () => llamada(["aguas"]) };
     expect(await ejecutarCaso(terco, caso("V20-a"), banco, catalogo)).toMatchObject({ ok: false, rondas: 3, diferencias: ["categorias"] });
+  });
+
+  test("V22-d: si el servidor ya hizo la búsqueda esperada, contestar con ella vale; aclarar o saludar, no", async () => {
+    const conTexto = (texto: string): Modelo => ({ nombre: "texto", responder: async () => ({ tipo: "texto", texto }) });
+    expect(await ejecutarCaso(conTexto("No encontré Old Parr litro."), caso("V22-d"), banco, catalogo)).toMatchObject({ ok: true, rondas: 1 });
+    expect((await ejecutarCaso(conTexto("ACLARAR"), caso("V22-d"), banco, catalogo)).ok).toBe(false);
+    // Bacardí no está en el diccionario: nadie lo ha buscado.
+    expect((await ejecutarCaso(conTexto("No encontré Bacardí."), caso("V22-e"), banco, catalogo)).ok).toBe(false);
+  });
+
+  test("C09-g pasa mande el modelo Cervezas, Cubetazos o las dos: el grupo lo completa el servidor", async () => {
+    for (const categorias of [["Cervezas"], ["Cubetazos"], ["Cervezas", "Cubetazos"]]) {
+      const argumentos = { producto_ids: null, categorias, periodo: completarPeriodo({ tipo: "esta_semana" }) };
+      const modelo: Modelo = { nombre: "a medias", responder: async () => ({ tipo: "herramienta", llamada: { nombre: "pedir_pdf", argumentos } }) };
+      expect(await ejecutarCaso(modelo, caso("C09-g"), banco, catalogo), categorias.join()).toMatchObject({ ok: true, rondas: 1 });
+    }
   });
 });
 

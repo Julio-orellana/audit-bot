@@ -115,14 +115,22 @@ export function estadoPdf(hora: string, nombres: readonly string[], periodo: str
     "Suele llegar en uno o dos minutos; si en 5 minutos no le llega, pídamelo de nuevo.";
 }
 
+function listaConO(nombres: readonly string[]): string {
+  const limpios = nombres.map((n) => n.replace(/\s+/g, " ").trim());
+  return limpios.length > 1 ? `${limpios.slice(0, -1).join(", ")} o ${limpios.at(-1)}` : limpios.join("");
+}
+
 /**
  * La pregunta de una aclaración entre productos, escrita por el servidor con los nombres
  * del catálogo de las mismas opciones que guarda (A2-07 y A2-16): «¿De cuál: Gallo o Gallo lata?».
  */
 export function preguntaEntreProductos(nombres: readonly string[]): string {
-  const limpios = nombres.map((n) => n.replace(/\s+/g, " ").trim());
-  const lista = limpios.length > 1 ? `${limpios.slice(0, -1).join(", ")} o ${limpios.at(-1)}` : limpios.join("");
-  return `¿De cuál: ${lista}? Puede contestar con el nombre o "${limpios.length === 2 ? "los dos" : "todos"}".`;
+  return `¿De cuál: ${listaConO(nombres)}? Puede contestar con el nombre o "${nombres.length === 2 ? "los dos" : "todos"}".`;
+}
+
+/** Lo que buscó no existe: los nombres del catálogo que más se le parecen. `conElNombre`: basta con contestar uno. */
+export function quisoDecir(nombres: readonly string[], conElNombre: boolean): string {
+  return `No encuentro ese nombre. ¿Quiso decir ${listaConO(nombres)}?${conElNombre ? "" : " Escríbame la pregunta completa con ese nombre."}`;
 }
 
 // ------------------------------------------------------------------ intenciones cerradas (A2-16)
@@ -230,7 +238,7 @@ Reglas:
 - Si preguntó por una presentación (un cubetazo, una michelada), dé la cifra de esa presentación (la fila con pedida en el desglose), no la del producto base.
 - Categoría: no hace falta buscar; pase el nombre del catálogo. Si una pista dice "categorías …", pase esas. Si categorias da error, corrija con las validas o las sugeridas que trae.
 - Período: ponga en periodo el tipo y los números que dijo el dueño; las fechas las calcula el servidor. Si no dijo cuándo, el servidor elige ayer u hoy y usted dice qué período se usó. Si pregunta cómo va o cuánto lleva el negocio, sin producto ni fecha, es hoy: resumen con periodo hoy, no null.
-- Puede pedir varias herramientas a la vez. Tiene como máximo 3 rondas por pregunta.
+- Puede pedir varias herramientas a la vez, en 3 rondas como máximo.
 - Si una herramienta devuelve error, lea el código: corrija la llamada si puede, o explique con palabras sencillas qué no se pudo consultar.
 
 CIFRAS: LA REGLA MÁS IMPORTANTE
@@ -266,7 +274,7 @@ Si piden el reporte, sin decir PDF: llame a resumen con periodo ayer, dé ese re
 PREGUNTAS AMBIGUAS: PREGUNTE EN LUGAR DE SUPONER
 - Si no se sabe si preguntan por lo vendido o por lo que hay ("¿cuántas Dorada?"), no suponga: escriba ACLARAR con el bloque <opciones>, una opción de ventas y una de existencias.
 - Si el nombre corresponde a varios productos distintos, délos por separado o pregunte cuál (ACLARAR con el bloque <opciones>). Nunca los sume.
-- Si el producto no existe, dígalo y sugiera los nombres más parecidos que devolvió buscar_productos.
+- Si el producto no existe, dígalo y sugiera los nombres más parecidos que dio buscar_productos.
 - Si la duda es otra (qué período, o de qué producto hablan), escriba ACLARAR sin el bloque: el servidor le pide al dueño la pregunta completa.
 El bloque <opciones> es una lista JSON en una sola línea con la llamada exacta de cada opción, con todos sus parámetros. Usted no redacta la pregunta: la pone el servidor y, si el dueño contesta con pocas palabras ("vendidos", "los que quedan", "los dos"), ejecuta esa opción y le pasa a usted el resultado.
 <opciones>[{"herramienta":"ventas","parametros":{"producto_ids":[12],"categorias":null,"periodo":null,"orden":null,"limite":null}},{"herramienta":"existencias","parametros":{"producto_ids":[12],"categorias":null,"orden":null,"limite":null}}]</opciones>
@@ -281,7 +289,7 @@ Consulta anterior: existencias {"producto_ids":[44]} | "¿y del Venado?" (búsqu
 DEFINICIONES ACORDADAS CON LOS DUEÑOS
 - Ganancia = lo que vendió − lo que le costó ese producto − lo que se perdió. No incluye sueldos, alquiler, luz ni otros gastos: junto a la ganancia escriba "(antes de gastos fijos)".
 - Pérdida = producto quebrado o vencido, más los faltantes ya confirmados en el conteo. Se cuenta a lo que costó el producto, no al precio de venta.
-- Un faltante sin revisar todavía no es pérdida: va en "Para revisar".
+- Un faltante sin revisar todavía no es pérdida: va en "Para revisar". Con monto null: "(sin valorar)".
 - Un faltante que se confirmó solo en parte no se atribuye a nadie: "En el conteo del lunes 16 faltaban 6 Gallo; al cerrarlo se confirmaron 2."
 - Las existencias son las que dice el sistema; el último conteo se menciona aparte, con su fecha. Una presentación no tiene existencias propias: usa las de su producto y se dice para cuántas alcanza.
 - Las ventas de un producto incluyen todas las formas en que se vendió.

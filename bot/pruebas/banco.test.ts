@@ -249,10 +249,10 @@ describe("banco completo: las tablas de §4 a §7", () => {
     }
   });
 
-  test("hay 84 casos de núcleo y 212 en el completo, que incluye al núcleo", () => {
-    expect(nucleo.casos).toHaveLength(84);
-    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(212);
-    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(128);
+  test("hay 85 casos de núcleo y 214 en el completo, que incluye al núcleo", () => {
+    expect(nucleo.casos).toHaveLength(85);
+    expect(filtrarConjunto(banco, "completo").casos).toHaveLength(214);
+    expect(banco.casos.filter(c => c.conjunto === "completo")).toHaveLength(129);
     expect(filtrarConjunto(banco, "completo").referencia).toBe(nucleo.referencia);
   });
 
@@ -291,7 +291,7 @@ describe.each([["nucleo", nucleo], ["completo", banco]] as const)("cobertura del
     for (const herramienta of HERRAMIENTAS) expect(usadas.has(herramienta), herramienta).toBe(true);
   });
 
-  test("cubre los 14 tipos de período y el período nulo", () => {
+  test("cubre los 15 tipos de período y el período nulo", () => {
     const periodos = banco.casos.flatMap(llamadas).map(l => l.periodo);
     const tipos = new Set(periodos.filter(Boolean).map(p => p!.tipo));
     for (const tipo of TIPOS_PERIODO) expect(tipos.has(tipo), tipo).toBe(true);

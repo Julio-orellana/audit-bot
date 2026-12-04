@@ -96,6 +96,7 @@
             "fin_de_semana",
             "esta_semana",
             "semana_pasada",
+            "semana_antepasada",
             "quincena",
             "este_mes",
             "mes_pasado",

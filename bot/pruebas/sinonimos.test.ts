@@ -168,16 +168,33 @@ const pistasDe = (texto: string) => {
   };
 };
 
+// Los casos del banco que Luna fallaba siempre (4/12/2026).
+describe("pistas de V03-c, V16-c, P03-e y P05-c", () => {
+  test.each([
+    ["¿cuánto nos quedó?", ["resumen"]],
+    ["¿cuánto nos quedó de Corona?", ["existencias"]],
+    ["¿qué se está quedando?", ["ventas"]],
+    ["¿todo bien?", ["pendientes_revision"]],
+    ["hola, ¿todo bien?", []],
+    ["todo bien, gracias", []],
+    ["¿faltan cervezas?", ["pendientes_revision"]],
+  ])("%s", (texto, funciones) => expect(pistasDe(texto).funciones).toEqual(funciones));
+
+  test("lo que hay para revisar no lleva la pista del producto; con otra intención, sí", () => {
+    expect(pistasDe("¿faltan cervezas?").productos).toEqual([]);
+    expect(pistasDe("¿faltó Gallo?").productos).toEqual([]);
+    expect(pistasDe("¿faltan cervezas o cuántas hay?").productos).toEqual([["Cervezas"]]);
+  });
+});
+
 // Una prueba por cada pista que contradecía una fila de banco-preguntas.md §4 a §7.
 describe("pistas corregidas (29/11/2026)", () => {
-  test("V05-b: «la otra semana pasada» es la antepasada, nunca el futuro", () => {
-    for (const texto of ["¿vendimos más o menos que la otra semana pasada?", "¿y la semana antepasada?"]) {
-      const periodos = buscarSinonimos(texto, ["periodo"]);
-      expect(periodos, texto).toHaveLength(1);
-      const [p] = periodos;
-      expect(p?.clase === "periodo" && p.entrada.periodo, texto).toEqual({ tipo: "semana_pasada" });
-      expect(p?.clase === "periodo" && p.entrada.nota, texto).toContain("antepasada (hace 2 semanas), nunca el futuro");
+  test("«la otra semana pasada» es la antepasada, nunca el futuro (T26)", () => {
+    for (const texto of ["¿y la semana antepasada?", "¿cuántos gallos salieron la otra semana pasada?"]) {
+      expect(pistasDe(texto).periodos, texto).toEqual(["semana_antepasada"]);
     }
+    // V05-b: comparar contra ella es preguntar por la semana pasada.
+    expect(pistasDe("¿vendimos más o menos que la otra semana pasada?").periodos).toEqual(["semana_pasada"]);
     // Sin «pasada» sigue siendo la próxima.
     expect(pistasDe("¿cuánto se va a vender la otra semana?").periodos).toEqual(["futuro"]);
   });

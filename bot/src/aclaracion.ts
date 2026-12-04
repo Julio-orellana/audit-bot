@@ -105,6 +105,8 @@ export interface Opcion {
   parametros: Record<string, unknown>;
   /** Solo entre productos: el id que devolvió buscar_productos en esa conversación. */
   producto_id?: number;
+  /** En lugar de `producto_id`, si la opción es una categoría entera: su nombre en el catálogo. */
+  categoria?: string;
   /** Solo entre productos, y solo en lo guardado: su nombre normalizado, del catálogo. */
   nombre?: string;
 }
@@ -113,7 +115,9 @@ export interface Opcion {
 const NOMBRE_GUARDADO = /^[a-z0-9]+(?: [a-z0-9]+)*$/;
 const MAX_NOMBRE = 80;
 
-export const esEntreProductos = (opciones: readonly Opcion[]) => opciones.length > 0 && opciones[0]!.producto_id !== undefined;
+/** ¿El dueño elige por el nombre? Cada opción es un producto o una categoría. */
+export const esEntreProductos = (opciones: readonly Opcion[]) =>
+  opciones.length > 0 && (opciones[0]!.producto_id ?? opciones[0]!.categoria) !== undefined;
 
 interface Guardado {
   /** Cuándo se guardó, en milisegundos: la edad se comprueba al leer. */
@@ -157,13 +161,16 @@ export function separarOpciones(textoDelModelo: string): TextoConOpciones {
  *     herramientas distintas que tengan palabras clave;
  *   - entre productos: de 2 a 4 opciones `{ herramienta, parametros, producto_id }`, todas
  *     de la misma herramienta y de productos distintos, y cada una pide solo su producto
- *     (`producto_ids` = `[producto_id]`, sin categorías). Que el id haya salido en esa
+ *     (`producto_ids` = `[producto_id]`, sin categorías). En lugar de `producto_id` puede llevar
+ *     `categoria`, con sus `categorias` y sin productos. Que el id haya salido en esa
  *     conversación lo comprueba `opcionesParaGuardar`.
+ *
+ * Lo guardado puede tener una sola opción entre productos (`minimo` = 1): «¿Quiso decir Gallo?».
  *
  * En las dos, `parametros` debe cumplir el esquema estricto de su herramienta (todas las
  * propiedades, ninguna de más), y no se mezclan las dos clases.
  */
-export function leerOpciones(bloque: string): Opcion[] | null {
+export function leerOpciones(bloque: string, minimo = 2): Opcion[] | null {
   let json: unknown;
   try {
     json = JSON.parse(bloque);
@@ -171,17 +178,24 @@ export function leerOpciones(bloque: string): Opcion[] | null {
     return null;
   }
   if (!Array.isArray(json) || json.length === 0) return null;
-  const entreProductos = esObjeto(json[0]) && Object.hasOwn(json[0], "producto_id");
-  if (entreProductos ? json.length < 2 || json.length > MAX_OPCIONES_PRODUCTO : json.length !== MAX_OPCIONES) return null;
+  const entreProductos = esObjeto(json[0]) && (Object.hasOwn(json[0], "producto_id") || Object.hasOwn(json[0], "categoria"));
+  if (entreProductos ? json.length < minimo || json.length > MAX_OPCIONES_PRODUCTO : json.length !== MAX_OPCIONES) return null;
   const opciones: Opcion[] = [];
   for (const elemento of json) {
     if (!esObjeto(elemento) || Object.keys(elemento).length !== (entreProductos ? 3 : 2)) return null;
-    const { herramienta, parametros, producto_id } = elemento;
+    const { herramienta, parametros, producto_id, categoria } = elemento;
     if (!esOpcion(herramienta) || !esObjeto(parametros)) return null;
     if (errorDeEsquema(definicionDe(herramienta).parameters, parametros) !== null) return null;
     if (!entreProductos) {
       if (opciones.some((o) => o.herramienta === herramienta)) return null;
       opciones.push({ herramienta, parametros });
+      continue;
+    }
+    if (typeof categoria === "string") {
+      const pedidas = parametros.categorias;
+      if (opciones.some((o) => o.herramienta !== herramienta || o.categoria === categoria)) return null;
+      if (!Array.isArray(pedidas) || !pedidas.includes(categoria) || parametros.producto_ids !== null) return null;
+      opciones.push({ herramienta, parametros, categoria });
       continue;
     }
     if (!Number.isSafeInteger(producto_id) || (producto_id as number) < 1) return null;
@@ -200,12 +214,14 @@ export function leerOpciones(bloque: string): Opcion[] | null {
  * (`categorias.sql`). Así nunca queda guardada una llamada que vaya a fallar ni un texto que
  * no sea del catálogo.
  */
-async function opcionEjecutable(opcion: Opcion, contexto: Contexto): Promise<Opcion | null> {
+async function opcionEjecutable(opcion: Opcion, general: Contexto): Promise<Opcion | null> {
+  // Una categoría lleva ya su grupo: el dueño puede elegirla con un «sí», que no lo nombra.
+  const contexto = opcion.categoria === undefined ? general : { ...general, pregunta: opcion.categoria };
   try {
     if (opcion.herramienta === "ventas") {
       const argumentos = opcion.parametros as unknown as ventas.Argumentos;
       const { producto_ids, categorias, orden, limite } = ventas.preparar(argumentos, contexto.ahora);
-      const delCatalogo = await idsDeCategorias(categorias, contexto);
+      const delCatalogo = await idsDeCategorias(categorias, contexto, { ventas: true });
       return {
         ...opcion,
         parametros: { producto_ids, categorias: delCatalogo?.nombres ?? null, periodo: argumentos.periodo, orden, limite },
@@ -260,10 +276,13 @@ export async function opcionesParaGuardar(
     if ((a.parametros.categorias === null) !== (b.parametros.categorias === null)) return null;
     return limpias;
   }
-  const sinProducto = ({ producto_ids: _ids, ...resto }: Record<string, unknown>) => JSON.stringify(resto);
+  const sinProducto = ({ producto_ids: _ids, categorias: _categorias, ...resto }: Record<string, unknown>) => JSON.stringify(resto);
   if (limpias.some((o) => sinProducto(o.parametros) !== sinProducto(limpias[0]!.parametros))) return null;
   for (const opcion of limpias) {
-    const nombre = encontrados.get(opcion.producto_id!);
+    const { categoria } = opcion;
+    // La categoría, con el nombre exacto del catálogo: nada de lo que escribió el modelo.
+    if (categoria !== undefined && !(opcion.parametros.categorias as string[]).includes(categoria)) return null;
+    const nombre = categoria ?? encontrados.get(opcion.producto_id!);
     if (nombre === undefined) return null;
     const guardado = palabrasDe(nombre).join(" ");
     if (!NOMBRE_GUARDADO.test(guardado) || guardado.length > MAX_NOMBRE) return null;
@@ -303,7 +322,7 @@ export async function tomarAclaracion(env: Env, chat: string, ahora: Date, plazo
       const { nombre: _nombre, ...resto } = o;
       return resto;
     });
-    const opciones = leerOpciones(JSON.stringify(sinNombre));
+    const opciones = leerOpciones(JSON.stringify(sinNombre), 1);
     if (opciones === null) return null;
     if (!esEntreProductos(opciones)) return nombres.every((n) => n === undefined) ? opciones : null;
     if (!nombres.every((n) => typeof n === "string" && NOMBRE_GUARDADO.test(n) && n.length <= MAX_NOMBRE)) return null;
@@ -368,6 +387,9 @@ export function opcionesElegidas(mensaje: string, opciones: readonly Opcion[]): 
   return elegida ? [elegida] : null;
 }
 
+/** Contestan una sugerencia de un solo nombre. */
+const AFIRMA: ReadonlySet<string> = new Set(["si", "ese", "esa", "eso", "correcto", "exacto", "claro"]);
+
 /**
  * Entre productos. Las palabras se comparan enteras y sin la «s» final («latas» → lata).
  * «normal», «sola»… eligen la opción cuyo nombre está contenido en el de todas las demás
@@ -379,6 +401,9 @@ function opcionesDeProducto(palabras: readonly string[], opciones: readonly Opci
   const herramienta = opciones[0]!.herramienta;
   const ignorar = (p: string) => RELLENO_PRODUCTO.has(p) || esClaveDe(herramienta, p);
   const nombres = opciones.map((o) => new Set(sinPlural(o.nombre ?? "").split(" ").filter(Boolean)));
+
+  // «¿Quiso decir Gallo?»: «sí», «sí, esa».
+  if (opciones.length === 1 && palabras.some((p) => AFIRMA.has(p)) && palabras.every((p) => AFIRMA.has(p) || ignorar(p))) return [...opciones];
 
   const todas = fraseDeTodas(palabras);
   if (todas) return todas.resto.every(ignorar) && valeParaTodas(todas.frase, opciones) ? [...opciones] : null;

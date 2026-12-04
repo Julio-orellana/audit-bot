@@ -183,7 +183,7 @@
       "tipo": "normal",
       "origen": "banco",
       "conjunto": "completo",
-      "nota": "El diccionario reconoce «la otra semana» (futuro) dentro de la frase y le da al modelo una pista equivocada.",
+      "nota": "Compara contra la antepasada: se pide la semana pasada, que ya trae la comparación.",
       "esperado": {"herramienta":"resumen","periodo":{"tipo":"semana_pasada"},"periodo_resuelto":{"desde":"2026-11-16","hasta":"2026-11-22"}}
     },
     {
@@ -194,6 +194,15 @@
       "conjunto": "completo",
       "nota": "El dueño no dijo cuándo: periodo null (contrato §4.2, como V16-a), aunque la fila dice semana_pasada.",
       "esperado": {"herramienta":"resumen","periodo":null}
+    },
+    {
+      "id": "V05-d",
+      "texto": "¿cuánto se vendió la semana antepasada?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "nucleo",
+      "nota": "T26: la semana antepasada es un período propio.",
+      "esperado": {"herramienta":"resumen","periodo":{"tipo":"semana_antepasada"},"periodo_resuelto":{"desde":"2026-11-09","hasta":"2026-11-15"}}
     },
     {
       "id": "V06-a",
@@ -503,6 +512,15 @@
       "conjunto": "nucleo",
       "nota": "«los últimos 7 días» sale de §3; es el caso de un derivado (gallo) con otro tipo de período.",
       "esperado": {"herramienta":"ventas","productos":["gallo"],"busqueda":"gallo","periodo":{"tipo":"ultimos_n_dias","n":7},"periodo_resuelto":{"desde":"2026-11-19","hasta":"2026-11-25"}}
+    },
+    {
+      "id": "V12-e",
+      "texto": "¿cuántos gallos salieron la otra semana pasada?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "T26: «la otra semana pasada» es la antepasada, también en ventas.",
+      "esperado": {"herramienta":"ventas","productos":["gallo"],"busqueda":"gallo","periodo":{"tipo":"semana_antepasada"},"periodo_resuelto":{"desde":"2026-11-09","hasta":"2026-11-15"}}
     },
     {
       "id": "V13-a",

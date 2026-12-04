@@ -67,16 +67,16 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | --- | --- | --- |
 | pisto, cuánto se hizo, cuánto entró, cuánto cayó, la venta, la caja, cuánto se vendió | Lo que vendió, **y también** la ganancia (la palabra es ambigua; se dan las dos). Si la frase habla de pérdida («pisto en pérdidas»), vale solo `perdidas` | `resumen` |
 | esas frases, y las dos filas siguientes, **con un producto o categoría** («¿cuánto se vendió de Corona?», «pisto de chelas») | Lo vendido de ese producto o categoría: `resumen` es de todo el negocio y no filtra. `ventas` da unidades e importe, no la ganancia | `ventas` con ese filtro |
-| cuánto se ganó, cuánto quedó, lo que queda limpio, utilidad, ganancia | Ganancia. El período es el que dijo el dueño; si no dijo cuándo, nulo | `resumen` |
+| cuánto se ganó, cuánto quedó, cuánto nos quedó, lo que queda limpio, utilidad, ganancia | Ganancia. El período es el que dijo el dueño; si no dijo cuándo, nulo | `resumen` |
 | cómo nos fue, cómo estuvo, cómo amaneció, qué tal la noche | Resumen completo | `resumen` |
 | se quebró, se rompió, se perdió, se pierde, se ha perdido, se botó, en quebrados, mermas, pérdida | Lo que se perdió | `perdidas` |
-| clavo, clavos, algo raro, algo chueco, movidas, qué hay que revisar, algo que revisar, borraron | Para revisar | `pendientes_revision` |
+| clavo, clavos, ¿todo bien? (sin un saludo ni un «gracias»), algo raro, algo chueco, movidas, qué hay que revisar, algo que revisar, borraron | Para revisar | `pendientes_revision` |
 | faltó, faltaron, faltan, falta producto, faltante, faltantes, cuadró, no cuadra, cuadra el conteo | Faltantes del conteo: van en «Para revisar» (P05) | `pendientes_revision` |
 | hay, quedan, tenemos, en bodega, cuánto queda | Existencias | `existencias`. Con un producto, primero `buscar_productos`; si no lo encuentra, se dice y no se consultan existencias (C07) |
 | ¿cómo vamos de…?, ¿qué tal vamos de…? **seguidos de un producto o categoría** («¿cómo vamos de gaseosas?»), sin otra fecha que «hoy» | Cuánto queda; no es una venta ni lleva período | `existencias` |
 | se está acabando, qué hay que pedir, qué hay que comprar, qué falta comprar | Existencias más bajas | `existencias` con `orden = menos` |
 | lo más vendido, lo que más sale, qué jala más | Ranking | `ventas` sin producto, `orden = mas` |
-| lo que menos sale, lo que no se vende | Ranking inverso | `ventas` sin producto, `orden = menos` |
+| lo que menos sale, lo que no se vende, qué se está quedando | Ranking inverso | `ventas` sin producto, `orden = menos` |
 | a cuánto lo vendemos, qué precio tiene | Precio actual | `buscar_productos` (devuelve el precio) |
 
 | Lo que dicen | Período que resuelve el servidor |
@@ -90,7 +90,7 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | el finde, el fin de semana, el sábado y domingo | `fin_de_semana`: último sábado y domingo completos |
 | esta semana, en lo que va de la semana | `esta_semana` (lunes a hoy) |
 | la semana pasada | `semana_pasada` (lunes a domingo) |
-| la otra semana pasada, la semana antepasada | La de hace 2 semanas; **nunca** el futuro. No hay un período para ella sola: `resumen(semana_pasada)` la trae en `periodo_anterior` |
+| la otra semana pasada, la semana antepasada | `semana_antepasada` (lunes a domingo de hace 2 semanas); **nunca** el futuro. «¿vendimos más que la semana antepasada?» es `semana_pasada`, que ya trae la comparación |
 | este mes, en lo que va del mes | `este_mes` |
 | el mes pasado, en octubre | `mes_pasado` o `mes` con nombre |
 | la quincena | `quincena`: del 1 al 15 o del 16 a fin de mes, la que va o la última cerrada |
@@ -177,28 +177,28 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 
 ### Casos y conjuntos
 
-`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 52 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11, 5 para las decisiones sobre el PR #23 y las reglas para Luna, 3 para los pedidos de archivos y 28 para el PDF a pedido (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
+`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 54 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11, 5 para las decisiones sobre el PR #23 y las reglas para Luna, 3 para los pedidos de archivos, 28 para el PDF a pedido y 2 para la semana antepasada (`V05-d` y `V12-e`, T26) (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
 
 | Conjunto | Casos | Qué es | Cómo se corre |
 | --- | ---: | --- | --- |
-| `nucleo` | 84 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
-| `completo` | 212 | El banco entero: el núcleo y 128 casos más | `npm run banco -- --conjunto=completo` |
+| `nucleo` | 85 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
+| `completo` | 214 | El banco entero: el núcleo y 129 casos más | `npm run banco -- --conjunto=completo` |
 
-Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (128). Correr `completo` corre los 212.
+Cada caso lleva en `conjunto` dónde entró: `nucleo` (85) o `completo` (129). Correr `completo` corre los 214.
 
 | Tipo de caso | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| normal | 55 | 150 |
+| normal | 56 | 152 |
 | ambigua | 8 | 15 |
 | escritura | 7 | 7 |
 | fuera de alcance | 8 | 26 |
 | seguimiento | 6 | 14 |
-| **Total** | **84** | **212** |
+| **Total** | **85** | **214** |
 
 | Herramienta esperada | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| `resumen` | 20 | 40 |
-| `ventas` | 17 | 36 |
+| `resumen` | 21 | 41 |
+| `ventas` | 17 | 37 |
 | `existencias` | 13 | 39 |
 | `perdidas` | 4 | 9 |
 | `pendientes_revision` | 4 | 13 |
@@ -257,6 +257,18 @@ El PDF también la recibía, hasta que entró el PDF a pedido (005, 3/12). Ahora
 
 Los casos de estado llevan `pdf_en_curso` y son los únicos textos repetidos del banco. Los contesta el servidor: si la pregunta llega al modelo, el caso falla. «Todo» y «todos los productos» (`C03-f` y `C03-g`) y los de «en pdf» (`C03-i` a `C03-l` y `C09-y`) también los resuelve el servidor. Por eso estos 15 casos no miden a Luna.
 
+### Casos que Luna fallaba siempre (4/12/2026)
+
+Diagnóstico con el informe del conjunto `completo` de `gpt-6-luna` (207 de 212). Ninguno se dejó como límite del modelo; falta medirlos otra vez con el modelo real.
+
+| Caso | Qué contestó Luna | Causa | Qué se hizo |
+| --- | --- | --- | --- |
+| `V03-c` «¿cuánto nos quedó?» | `ACLARAR` | El diccionario solo tenía «cuánto quedó» | Frase agregada. Seguida de «de» y un producto es lo que sobra, como «cuánto quedó de…» |
+| `V16-c` «¿qué se está quedando?» | `existencias`, de menos a más | No estaba en el diccionario y se parece a «qué se está acabando» | Frase agregada al ranking inverso |
+| `V22-d` «¿a cuánto vendemos el Old Parr litro?» | Que no lo encontró | **La calificación estaba mal:** el servidor ya había hecho esa búsqueda y el banco exigía repetirla | El ejecutor da por buena la búsqueda del servidor si el modelo contesta con ella |
+| `P03-e` «¿todo bien?» | `SALUDO` | No estaba en el diccionario | Frase agregada a «Para revisar». Con un saludo o un «gracias» no cuenta |
+| `P05-c` «¿faltan cervezas?» | `existencias` de Cervezas | La pista de la categoría competía con la de «faltan» | Si solo preguntan por lo que hay para revisar, no va la pista del producto |
+
 **Antes de la primera ronda** el ejecutor hace lo mismo que el Worker: si las pistas dicen «busque «X»» y no son ambiguas, la búsqueda previa del servidor va en el contexto del modelo. Y una llamada con una categoría que no es del catálogo recibe el error del servidor (válidas y sugeridas), para que el modelo la corrija en la ronda siguiente.
 
 ### Cómo se escribe lo esperado
@@ -292,7 +304,7 @@ Los casos de estado llevan `pdf_en_curso` y son los únicos textos repetidos del
 
 | Casos en el global | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| Cuentan para el 95 % | 61 | 174 |
+| Cuentan para el 95 % | 62 | 176 |
 
 - **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)` si pide «el reporte», `pedir_pdf` si pide un PDF y ninguna si pide otro archivo.
 - El banco mide qué herramienta y qué parámetros elige el modelo, o que no llame a ninguna. **No revisa el texto de la respuesta:** ni la respuesta fija de escritura, ni la aclaración, ni las **cifras inventadas**. El objetivo sigue siendo 0: en el Worker lo impide la guarda de cifras, probada en `bot/pruebas/guarda_cifras.test.ts`.
@@ -331,7 +343,7 @@ Esto no es del bot sino de cómo están cargados los productos. Conviene corregi
 
 ## 11. Notas de voz (007)
 
-Mide la transcripción, no la respuesta: si lo transcrito trae las palabras que importan, la pregunta sigue el camino de una escrita y la miden §4 a §8. Los casos están en `bot/banco/voz.json` y se corren con `npm run banco:voz` (`bot/README.md`).
+Mide la transcripción, no la respuesta: si lo transcrito trae las palabras que importan, la pregunta sigue el camino de una escrita y la miden §4 a §8. También vale otra palabra si la búsqueda del bot llega al mismo producto o categoría: "quetzal" encuentra Quetzalteca. Los casos están en `bot/banco/voz.json` y se corren con `npm run banco:voz` (`bot/README.md`).
 
 - Cada frase se prueba dos veces: limpia y con ruido de fondo.
 - Los audios se generan con una voz sintética al correr el banco real. No hay grabaciones en el repositorio.

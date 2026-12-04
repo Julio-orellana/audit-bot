@@ -81,8 +81,9 @@ const consultor: Consultor = {
     return PRODUCTOS.filter((p) => (valores!.producto_ids as number[]).includes(p.producto_id as number)) as never;
   },
 };
-const resolver = (argumentos: Record<string, unknown>) =>
-  ejecutarHerramienta("pedir_pdf", { producto_ids: null, categorias: null, periodo: null, ...argumentos }, crearContexto(consultor, AHORA));
+const resolver = (argumentos: Record<string, unknown>, pregunta = "") => ejecutarHerramienta(
+  "pedir_pdf", { producto_ids: null, categorias: null, periodo: null, ...argumentos }, crearContexto(consultor, AHORA, pregunta),
+);
 
 describe("pedir_pdf", () => {
   test("productos: van los base, sin repetidos", async () => {
@@ -97,6 +98,11 @@ describe("pedir_pdf", () => {
     expect(await resolver({ categorias: ["cerveza", "Cubetazos"], periodo: periodo("semana_pasada") })).toMatchObject({
       categoria_ids: [1, 2], categorias: ["Cervezas", "Cubetazos"], productos: [],
     });
+  });
+
+  test("«PDF de cervezas» lleva los Cubetazos aunque el modelo los deje fuera (C09-g)", async () => {
+    expect(await resolver({ categorias: ["Cervezas"] }, "mandame un PDF de cervezas de esta semana"))
+      .toMatchObject({ categoria_ids: [1, 2], categorias: ["Cervezas", "Cubetazos"] });
   });
 
   test("sin producto: un día es el reporte diario; varios días, el general. No falta nada", async () => {
@@ -226,7 +232,8 @@ describe("«en pdf», después de una respuesta (R10)", () => {
     expect(respondeFecha("de ayer, por favor")).toEqual(periodo("ayer"));
     expect(respondeFecha("la semana pasada")).toEqual(periodo("semana_pasada"));
     expect(respondeFecha("en octubre")).toEqual(periodo("mes", { mes: 10 }));
-    for (const t of ["la semana antepasada", "la otra semana", "¿cómo vamos?", "gallos de ayer", "del 3 al 9", "ayer no", "todo"]) expect(respondeFecha(t), t).toBeNull();
+    expect(respondeFecha("la semana antepasada")).toEqual(periodo("semana_antepasada"));
+    for (const t of ["la otra semana", "¿cómo vamos?", "gallos de ayer", "del 3 al 9", "ayer no", "todo"]) expect(respondeFecha(t), t).toBeNull();
   });
 });
 
@@ -692,7 +699,7 @@ describe.skipIf(!CON_BASE)("de punta a punta, contra Postgres", () => {
 
   test("«PDF de cervezas de la semana pasada»: los ids de la categoría", async () => {
     const r = await preguntar("PDF de cervezas de la semana pasada", [llamada({ categorias: ["Cervezas"], periodo: periodo("semana_pasada") })]);
-    expect(r.respuesta).toEqual(["Listo, le preparo el PDF de Cervezas de la semana pasada. Le llega en uno o dos minutos."]);
-    expect(r.disparos[0]!.inputs.categorias).toMatch(/^[1-9]\d*$/);
+    expect(r.respuesta).toEqual(["Listo, le preparo el PDF de Cervezas y Cubetazos de la semana pasada. Le llega en uno o dos minutos."]);
+    expect(r.disparos[0]!.inputs.categorias).toMatch(/^[1-9]\d*,[1-9]\d*$/);
   });
 });

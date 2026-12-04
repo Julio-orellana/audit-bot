@@ -514,7 +514,7 @@ describe("un parámetro que no aplica se ignora y se informa en `ajustes`", () =
   } as const;
 
   test.each([
-    ["hoy", []], ["ayer", []], ["esta_semana", []], ["semana_pasada", []], ["fin_de_semana", []],
+    ["hoy", []], ["ayer", []], ["esta_semana", []], ["semana_pasada", []], ["semana_antepasada", []], ["fin_de_semana", []],
     ["quincena", []], ["este_mes", []], ["mes_pasado", []],
     ["hace_n_dias", ["n"]], ["ultimos_n_dias", ["n"]], ["dia_semana", ["dia_semana"]],
     ["mes", ["mes", "anio"]], ["dia", ["desde"]], ["rango", ["desde", "hasta"]],
@@ -906,6 +906,33 @@ describe("categorías: se normalizan contra el catálogo y, si no existen, el er
     // Lo que el diccionario no conoce, o que no está en este catálogo, no se sugiere.
     expect(error(["Licores"])).not.toHaveProperty("sugeridas");
     expect(error(["tragos"])).not.toHaveProperty("sugeridas");
+  });
+
+  test.each<[string, boolean, string[], string[]]>([
+    ["¿cuántas cervezas se vendieron?", true, ["Cervezas"], ["Cervezas", "Cubetazos"]],
+    ["¿cuántas chelas se vendieron?", true, ["Cubetazos"], ["Cubetazos", "Cervezas"]],
+    // En existencias, el grupo de «cerveza» es solo Cervezas.
+    ["¿cuántas cervezas hay?", false, ["Cervezas"], ["Cervezas"]],
+    // Lo que el dueño nombró aparte lo decide el modelo.
+    ["cervezas vendidas, sin los cubetazos", true, ["Cervezas"], ["Cervezas"]],
+    ["¿cuántos cubetazos se vendieron?", true, ["Cubetazos"], ["Cubetazos"]],
+    ["¿cuántas gaseosas se vendieron?", true, ["Cervezas"], ["Cervezas"]],
+    ["", true, ["Cervezas"], ["Cervezas"]],
+    // Los Tragos del grupo no están en este catálogo: no se agregan ni dan error.
+    ["¿cuánta bebida hay?", false, ["Gaseosas"], ["Gaseosas", "Cervezas", "Cubetazos"]],
+  ])("el grupo que nombró el dueño se completa: %s", (pregunta, ventas, pedidas, nombres) => {
+    expect(resolverCategorias(pedidas, CATALOGO, { ventas, pregunta })!.nombres).toEqual(nombres);
+  });
+
+  test("ventas y existencias consultan el grupo completo", async () => {
+    const pedidas = async (nombre: string, argumentos: object, pregunta: string, consulta: NombreConsulta) => {
+      const { llamadas, contexto } = baseFalsa();
+      await ejecutarHerramienta(nombre, { ...argumentos, categorias: ["Cervezas"] }, { ...contexto, pregunta });
+      return llamadas.find((l) => l.nombre === consulta)!.valores!.categoria_ids;
+    };
+    expect(await pedidas("ventas", VENTAS, "¿cuántas chelas salieron?", "ventas_por_categoria")).toEqual([1, 2]);
+    expect(await pedidas("existencias", EXISTENCIAS, "¿cuánta bebida hay?", "existencias")).toEqual([1, 2]);
+    expect(await pedidas("existencias", EXISTENCIAS, "¿cuántas chelas hay?", "existencias")).toEqual([1]);
   });
 
   test("la lista de válidas no está escrita en el código: sale de categorias.sql", async () => {

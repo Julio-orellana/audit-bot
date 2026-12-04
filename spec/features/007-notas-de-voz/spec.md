@@ -16,7 +16,7 @@ El bot no responde con voz.
 
 - **R1. Qué recibe.** Mensajes `voice` y `audio` de un chat de `TELEGRAM_CHAT_IDS`, de hasta 60 segundos. Más largo: texto fijo, sin descargar el audio.
 - **R2. Topes.** La nota cuenta como un mensaje del chat (por día y por minuto). Tocar un botón no cuenta otra vez. El audio se cobra del presupuesto diario, con su precio por minuto en `PRECIO_AUDIO_USD_MIN`, y se reserva antes de enviarlo. La pregunta confirmada reserva su gasto aparte, como cualquiera.
-- **R3. Transcripción.** OpenAI `gpt-transcribe`, en español, con palabras clave: los nombres de productos y categorías del catálogo y los apodos del diccionario de sinónimos.
+- **R3. Transcripción.** OpenAI `gpt-transcribe`, en español, con palabras clave: los nombres de productos y categorías del catálogo, los apodos y abreviaturas del diccionario de sinónimos ("Quetza", "chelas", "cubetazos") y las palabras de los pedidos ("PDF", "ayer", "antier", "quincena").
 - **R4. Texto pendiente.** Se guarda en el Durable Object del chat, con un id al azar. Vence a los 10 minutos y se usa una sola vez: dos toques casi simultáneos ejecutan la pregunta una vez.
 - **R5. Botones ajenos.** Un botón tocado en un chat no autorizado, o que es de una nota de otro chat, no hace nada: ni respuesta, ni consulta.
 - **R6. Privacidad.** Ni el audio ni el texto salen en los registros. El audio no se guarda. El texto vive solo en el objeto del chat y se borra al usarlo o al vencer.

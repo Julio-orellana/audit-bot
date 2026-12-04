@@ -14,6 +14,7 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 | `src/respuesta_directa.ts` | Cuándo contesta el servidor con la plantilla, sin la segunda petición al modelo: una sola consulta clara y una pregunta que el diccionario entiende entera |
 | `src/campos.ts` | El tipo de cada campo de los resultados (dinero, cantidad, fecha…). Una columna nueva se clasifica aquí: sin tipo no respalda nada y `pruebas/campos.test.ts` falla |
 | `src/aclaracion.ts` | Las opciones de una aclaración («¿vendidos o los que quedan?»), validadas como se van a ejecutar, y las palabras clave con que el dueño elige una |
+| `src/sugerencias.ts` | Un producto o una categoría que no existe: hasta 3 nombres parecidos, como aclaración |
 | `src/textos.ts` | Respuestas fijas, intenciones cerradas (lo único que el modelo puede elegir sin consultar) e instrucciones del modelo |
 | `src/seguimiento.ts` | La última consulta del chat en KV: solo parámetros efectivos, sin texto |
 | `src/estado.ts` | Los dos Durable Objects: mensajes admitidos, aclaraciones, gasto y PDF pedidos, con operaciones atómicas (003 plan §6) |
@@ -341,7 +342,7 @@ Al cambiar de modelo: los dos precios del entorno tienen que ser los de ese mode
 ## Banco de preguntas
 
 ```bash
-npm run banco                          # modelo falso que contesta lo esperado, conjunto núcleo: 84/84
+npm run banco                          # modelo falso que contesta lo esperado, conjunto núcleo: 85/85
 npm run banco -- --conjunto=completo   # el banco entero: 191/191
 npm run banco -- --modelo=errado       # modelo falso que se equivoca: termina con código 1
 ```

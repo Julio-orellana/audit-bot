@@ -27,14 +27,18 @@ export function nombreDeAudio(ruta: string): string | null {
   return FORMATOS.has(formato) ? `nota.${formato}` : null;
 }
 
+/** Palabras de los pedidos que con ruido se oían como otra cosa («PDF» salió «Desde»). */
+const PALABRAS_DE_COMANDO = ["PDF", "ayer", "antier", "quincena"];
+
 /**
- * Las palabras que el dueño puede decir: los nombres del catálogo y los apodos del diccionario.
- * Sin repetidas y sin lo que hace que la API rechace la petición (`<`, `>` y saltos de línea).
+ * Las palabras que el dueño puede decir: las de los pedidos, los nombres del catálogo y los
+ * apodos y abreviaturas del diccionario («la Quetza» va también sin el artículo). Sin repetidas y sin lo que hace que la API rechace la petición (`<`, `>` y saltos de línea).
  */
 export function palabrasClave(catalogo: readonly string[]): string[] {
   const todas = [
+    ...PALABRAS_DE_COMANDO,
     ...catalogo,
-    ...SINONIMOS_PRODUCTOS.flatMap((e) => [...e.frases, ...(e.productos ?? []), ...(e.categorias ?? [])]),
+    ...SINONIMOS_PRODUCTOS.flatMap((e) => [...e.frases.map((f) => f.replace(/^(?:la|el|las|los) /, "")), ...(e.productos ?? []), ...(e.categorias ?? [])]),
   ];
   const unicas = new Map<string, string>();
   for (const palabra of todas) {

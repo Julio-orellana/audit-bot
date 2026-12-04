@@ -31,7 +31,8 @@ El bot no responde con voz.
 | Corregir | `<texto>` y, en otro renglón, `Cópielo, corríjalo y envíemelo.`, con el botón `📋 Copiar` |
 | Más de 60 segundos | `La nota de voz es muy larga. Mándeme una de menos de un minuto.` |
 | La transcripción falla o sale vacía | `No le entendí la nota de voz. ¿Me la manda otra vez o me lo escribe?` |
-| Botón ya usado (notificación breve) | `Ya la estoy respondiendo.` |
+| Ya se usó Correcto (notificación breve) | `Ya la estoy respondiendo.` |
+| Ya se usó Corregir (notificación breve) | `Cópielo, corríjalo y envíemelo.` |
 | Botón de hace 10 minutos o más (notificación breve) | `Esa nota ya venció. Mándemela otra vez.` |
 | Otro mensaje que no es texto ni voz (cambia el de 003) | `Por ahora solo entiendo mensajes de texto y notas de voz` |
 
@@ -46,7 +47,7 @@ Si lo transcrito pasa de 1000 caracteres, sale el texto de 003 para una pregunta
 | CA-3 | Transcripción vacía, error HTTP, sin red o sin descarga: texto fijo | `vitest` |
 | CA-4 | Correcto quita los botones y contesta lo mismo que la pregunta escrita | `vitest` |
 | CA-5 | Corregir quita los botones y manda el texto copiable; no se consulta nada | `vitest` |
-| CA-6 | A los 10 minutos, aviso de que venció; ya usado, aviso de que se está respondiendo. Ninguna consulta | `vitest` |
+| CA-6 | A los 10 minutos, aviso de que venció; ya usado, el aviso del botón que se usó. Ninguna consulta | `vitest` |
 | CA-7 | Dos toques simultáneos: una sola ejecución | `vitest` |
 | CA-8 | Chat no autorizado, o botón de otro chat: cero peticiones | `vitest` |
 | CA-9 | La nota gasta un mensaje del cupo y su costo queda en el gasto del día. Sin presupuesto, no se transcribe | `vitest` |

@@ -70,11 +70,14 @@ export type Admision =
 /** Cuánto espera el texto de una nota de voz a que el dueño lo confirme (007 R4). */
 export const VIGENCIA_VOZ_MS = 10 * 60_000;
 
+/** Los botones de una nota de voz: «Correcto» y «Corregir». */
+export type AccionVoz = "ok" | "no";
+
 /** Qué pasó al tocar un botón de una nota de voz. */
 export type NotaTomada =
   | { tipo: "texto"; texto: string }
-  /** Ya se tocó un botón de esta nota. */
-  | { tipo: "usada" }
+  /** Ya se tocó un botón de esta nota: `con` dice cuál. */
+  | { tipo: "usada"; con: AccionVoz }
   | { tipo: "vencida" }
   /** Telegram volvió a entregar el mismo toque. */
   | { tipo: "duplicado" };
@@ -88,7 +91,7 @@ export class EstadoChat extends DurableObject<Env> {
         dia TEXT NOT NULL, minuto TEXT NOT NULL, intento INTEGER NOT NULL, terminado INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS aclaracion (unica INTEGER PRIMARY KEY CHECK (unica = 1), valor TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS voz (id TEXT PRIMARY KEY, texto TEXT NOT NULL, en INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS voz (id TEXT PRIMARY KEY, texto TEXT NOT NULL, en INTEGER NOT NULL, usada TEXT) WITHOUT ROWID;
     `);
   }
 
@@ -159,21 +162,21 @@ export class EstadoChat extends DurableObject<Env> {
 
   /**
    * Lee y borra el texto de una nota: de dos toques simultáneos, lo recibe uno. Su id queda, sin
-   * texto, hasta que vence: así el otro toque sabe que ya se usó. El toque queda
+   * texto, hasta que vence: así el otro toque sabe con qué botón se usó. El toque queda
    * anotado como mensaje del chat, sin día ni minuto: no gasta cupo, y sirve para reconocer un
    * toque repetido y para saber cuál fue el último mensaje (`guardarAclaracion`).
    */
-  tomarVoz(id: string, updateId: number, en: number): NotaTomada {
+  tomarVoz(id: string, accion: AccionVoz, updateId: number, en: number): NotaTomada {
     const { sql } = this.ctx.storage;
     if (sql.exec("SELECT 1 FROM mensajes WHERE update_id = ?", updateId).toArray().length > 0) return { tipo: "duplicado" };
     sql.exec(
       `INSERT INTO mensajes (update_id, orden, en, dia, minuto, intento, terminado)
        SELECT ?, COALESCE(MAX(orden), 0) + 1, ?, '', '', 1, 1 FROM mensajes`, updateId, en,
     );
-    const nota = sql.exec<{ texto: string; en: number }>("SELECT texto, en FROM voz WHERE id = ?", id).toArray()[0];
-    sql.exec("UPDATE voz SET texto = '' WHERE id = ?", id);
+    const nota = sql.exec<{ texto: string; en: number; usada: AccionVoz | null }>("SELECT texto, en, usada FROM voz WHERE id = ?", id).toArray()[0];
+    sql.exec("UPDATE voz SET texto = '', usada = COALESCE(usada, ?) WHERE id = ?", accion, id);
     if (nota === undefined || en - nota.en >= VIGENCIA_VOZ_MS) return { tipo: "vencida" };
-    return nota.texto === "" ? { tipo: "usada" } : { tipo: "texto", texto: nota.texto };
+    return nota.usada === null ? { tipo: "texto", texto: nota.texto } : { tipo: "usada", con: nota.usada };
   }
 
   /** Borra las notas vencidas y, si queda alguna vigente, se vuelve a programar para ella. */

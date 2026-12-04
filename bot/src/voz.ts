@@ -8,7 +8,7 @@
  */
 import { abrirLector } from "./consultas";
 import type { Env } from "./env";
-import { aTiempo, estadoDelChat, type NotaTomada } from "./estado";
+import { aTiempo, estadoDelChat, type AccionVoz, type NotaTomada } from "./estado";
 import type { Turno } from "./index";
 import { ErrorModelo } from "./modelo";
 import { registrar } from "./registro";
@@ -123,15 +123,15 @@ export async function atenderBoton(turno: Turno, boton: Boton): Promise<string |
   const [, accion, id, dueno] = DATOS.exec(boton.data) ?? [];
   if (id === undefined || dueno !== chat) return null;
 
-  const nota = await aTiempo<NotaTomada>(estadoDelChat(env, chat).tomarVoz(id, updateId, ahora.getTime()), trabajo);
+  const nota = await aTiempo<NotaTomada>(estadoDelChat(env, chat).tomarVoz(id, accion as AccionVoz, updateId, ahora.getTime()), trabajo);
   if (nota.tipo === "duplicado") {
     registrar({ evento: "duplicado", chat });
     return null;
   }
   if (nota.tipo !== "texto") {
-    const usada = nota.tipo === "usada";
-    await cerrarBotones(env, boton, plazo, usada ? TEXTOS.vozUsada : TEXTOS.vozVencida);
-    registrar({ evento: "mensaje", chat, funcion: usada ? "voz_usada" : "voz_vencida" });
+    const aviso = nota.tipo === "vencida" ? TEXTOS.vozVencida : nota.con === "ok" ? TEXTOS.vozUsada : TEXTOS.vozCorregir;
+    await cerrarBotones(env, boton, plazo, aviso);
+    registrar({ evento: "mensaje", chat, funcion: nota.tipo === "usada" ? "voz_usada" : "voz_vencida" });
     return null;
   }
   // Los botones se quitan sin hacer esperar a la respuesta.

@@ -41,7 +41,7 @@ Los plazos son los de 003: 25 s para el trabajo y 29 s para enviar, desde que ll
 ## 4. Decisiones
 
 - **Copiar un texto largo.** `copy_text` acepta 256 caracteres, unos 20 segundos hablando. Si el texto es más largo no lleva botón: va en letra de código, que en el teléfono se copia al tocarlo.
-- **Los avisos de usado y de vencido** salen como notificación breve de Telegram (`answerCallbackQuery`), no como otro mensaje del chat. Para distinguirlos, el id de una nota usada queda, sin su texto, hasta que vence.
+- **Los avisos de usado y de vencido** salen como notificación breve de Telegram (`answerCallbackQuery`), no como otro mensaje del chat. Para distinguirlos, el id de una nota usada queda, con el botón que se tocó y sin su texto, hasta que vence.
 - **Texto en el Durable Object.** 003 no guarda texto de la conversación. Esta es la única excepción, y dura 10 minutos: una alarma del objeto lo borra aunque nadie vuelva a escribir.
 - **Sin migración.** La tabla se crea en el constructor de una clase que ya existe.
 
@@ -51,5 +51,5 @@ Los plazos son los de 003: 25 s para el trabajo y 29 s para enviar, desde que ll
 | --- | --- |
 | Las palabras clave hacen aparecer productos que nadie dijo | El dueño confirma antes de consultar. El banco se puede correr con y sin ellas (`--sin-pistas`) |
 | El webhook no pide `callback_query` | Los botones no hacen nada. El comando está en `bot/README.md` |
-| Un dueño toca dos veces seguidas | Una sola ejecución; el segundo toque ve «Ya la estoy respondiendo.» |
+| Un dueño toca dos veces seguidas | Una sola ejecución; el segundo toque ve el aviso del botón que se usó |
 | `MODELO_PROVEEDOR = anthropic` sin `OPENAI_API_KEY` | Las notas reciben el texto de que no se entendió, y queda `modelo_config` en los registros |

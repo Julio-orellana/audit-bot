@@ -257,7 +257,7 @@ describe("los botones", () => {
     expect(modelo).toHaveLength(1);
   });
 
-  test.each([["ok", "ok"], ["ok", "no"]] as const)("dos toques casi simultáneos (%s y %s): una sola acción", async (a, b) => {
+  test.each([["ok", "ok"], ["ok", "no"], ["no", "no"]] as const)("dos toques casi simultáneos (%s y %s): una sola acción", async (a, b) => {
     const { enviados, modelo, telegram } = red();
     await enviarNota();
     const datos = botones(enviados);
@@ -265,7 +265,22 @@ describe("los botones", () => {
     expect(enviados).toHaveLength(2);
     expect(modelo.length).toBeLessThanOrEqual(1);
     const avisos = telegram.flatMap((t) => (t.cuerpo.text === undefined ? [] : [t.cuerpo.text]));
-    expect(avisos).toEqual(["Ya la estoy respondiendo."]);
+    // El aviso es el del botón que ganó.
+    expect(avisos).toEqual([modelo.length === 1 ? "Ya la estoy respondiendo." : "Cópielo, corríjalo y envíemelo."]);
+  });
+
+  test.each(["ok", "no"] as const)("ya usada con Corregir, el segundo toque (%s) repite la indicación y no hace nada más", async (segundo) => {
+    const { enviados, modelo, telegram } = red();
+    await enviarNota();
+    const datos = botones(enviados);
+    await tocar(datos.no);
+    telegram.length = 0;
+    // También al tercero: cuenta el botón que se usó, no el último que se tocó.
+    for (let i = 0; i < 2; i++) await tocar(datos[segundo]);
+    expect(telegram.filter((t) => t.metodo === "answerCallbackQuery").map((t) => t.cuerpo.text))
+      .toEqual(Array(2).fill("Cópielo, corríjalo y envíemelo."));
+    expect(enviados).toHaveLength(2);
+    expect(modelo).toHaveLength(0);
   });
 
   test("una nota ya usada lo dice hasta los 10 minutos; después, que venció", async () => {

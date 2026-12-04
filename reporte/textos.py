@@ -4,9 +4,14 @@ Reglas (002 `spec.md` §5 y R1):
 
 * **Ninguna cifra de negocio se calcula aquí.** Todas llegan hechas desde
   `db/consultas/*.sql` (sumas, diferencias, porcentajes y totales). Este
-  módulo solo les da formato y elige la frase. Lo único que cuenta son
-  elementos de una lista para mostrarlos («y 3 más», «2 ventas con el
-  reloj mal puesto»).
+  módulo solo les da formato y elige la frase. También llegan hechos los
+  conteos y los destacados que se imprimen (auditoría A4b-16): cuántos
+  asuntos hay para revisar (`asuntos_para_revisar.sql`), cuántos días no
+  tuvieron ventas y cuál fue el mejor y el peor día (`resumen_por_dia.sql`)
+  y cuál fue la mejor semana (`resumen_por_semana.sql`). Lo único que se
+  cuenta aquí son elementos de una lista para acomodarlos en la página
+  («y 3 más») y los registros de una misma frase («2 ventas con el reloj
+  mal puesto»).
 * **Sin depender del *locale*.** Los nombres de días y meses, el separador
   de miles y «a. m.» / «p. m.» están escritos aquí; nada usa `locale` ni
   `strftime`.
@@ -568,6 +573,7 @@ class Contenido:
     grafico: tuple[Punto, ...]
     destacados: tuple[str, ...]  # mejor y peor día (semanal y mensual)
     revisar: tuple[str, ...]
+    asuntos: int  # cuántos asuntos hay para revisar, según `asuntos_para_revisar.sql`: el número que se imprime
     mas_vendido: tuple[Fila, ...]
     mas_vendido_vacio: str
     menos_vendido: tuple[Fila, ...]
@@ -601,8 +607,8 @@ class Contenido:
         return list(self.revisar[:MAX_IMPORTANTE])
 
     def remite_a_pagina_4(self) -> str:
-        n = len(self.revisar)
-        return f"Vea los {n} en la página 4." if n > MAX_IMPORTANTE else ""
+        """La remisión cuando en la página 1 no cupieron todos. El número es el de la consulta."""
+        return f"Vea los {self.asuntos} en la página 4." if len(self.revisar) > MAX_IMPORTANTE else ""
 
 
 def resto(total: int, mostrados: int) -> str:
@@ -701,17 +707,13 @@ def _sin_ventas(p: Periodo) -> str:
 DIAS_GUIA_MES = (1, 8, 15, 22, 29)  # los únicos números de día bajo las columnas del mensual
 
 
-def _mejor_y_peor(por_dia: Sequence[Mapping]) -> tuple[Mapping | None, Mapping | None]:
-    """El día que más vendió y el que menos, entre los que tuvieron ventas (con empate, el primero).
+def _marcada(filas: Sequence[Mapping], columna: str) -> Mapping | None:
+    """La fila que la consulta marcó en `columna` (`mejor_dia`, `peor_dia`), o nada si no marcó ninguna.
 
-    Solo elige filas de la consulta. Sin peor si hubo un solo día con ventas.
+    Cuál es el mejor día, cuál el peor y cómo se desempata lo decide `resumen_por_dia.sql`
+    (auditoría A4b-16): aquí no se comparan importes.
     """
-    con_ventas = [f for f in por_dia if f["lineas_venta"] > 0]
-    if not con_ventas:
-        return None, None
-    mejor = max(con_ventas, key=lambda f: f["vendio"])
-    peor = min(con_ventas, key=lambda f: f["vendio"]) if len(con_ventas) > 1 else None
-    return mejor, peor
+    return next((f for f in filas if f[columna]), None)
 
 
 def _dia_abreviado(dia: date) -> str:
@@ -727,11 +729,10 @@ def _semana_abreviada(desde: date, hasta: date) -> str:
 
 
 def _grafico_semanas(por_semana: Sequence[Mapping]) -> tuple[Punto, ...]:
-    """Una barra por semana de `resumen_por_semana.sql`; la mejor, resaltada."""
+    """Una barra por semana de `resumen_por_semana.sql`; resaltada, la que la consulta marca como la mejor."""
     centavos = con_centavos(*(f["vendio"] for f in por_semana))
-    mejor, _ = _mejor_y_peor(por_semana)
     return tuple(Punto(_semana_abreviada(f["desde"], f["hasta"]), _decimal(f["vendio"]),
-                       dinero(f["vendio"], centavos), f is mejor) for f in por_semana)
+                       dinero(f["vendio"], centavos), bool(f["mejor_semana"])) for f in por_semana)
 
 
 def _en_columnas(p: Periodo) -> bool:
@@ -740,39 +741,45 @@ def _en_columnas(p: Periodo) -> bool:
 
 def _grafico(por_dia: Sequence[Mapping], p: Periodo) -> tuple[Punto, ...]:
     centavos = con_centavos(*(f["vendio"] for f in por_dia))
-    mejor, peor = _mejor_y_peor(por_dia) if p.tipo != "diario" else (None, None)
+    # El diario muestra los últimos 7 días y resalta el del reporte: ahí no hay mejor ni peor día.
+    con_destacados = p.tipo != "diario"
     puntos = []
     for fila in por_dia:
         dia = fila["fecha"]
+        mejor, peor = (fila["mejor_dia"], fila["peor_dia"]) if con_destacados else (False, False)
         if _en_columnas(p):
             # El general puede empezar cualquier día: su guía es uno de cada siete, desde el primero.
             guia = dia.day in DIAS_GUIA_MES if p.tipo == "mensual" else (dia - p.desde).days % 7 == 0
             etiqueta = str(dia.day) if guia else ""
-            nota = _dia_abreviado(dia) if fila is mejor or fila is peor else ""
+            nota = _dia_abreviado(dia) if mejor or peor else ""
         else:
             etiqueta, nota = _dia_abreviado(dia), ""
-        resaltado = dia == p.hasta if p.tipo == "diario" else fila is mejor
+        resaltado = dia == p.hasta if p.tipo == "diario" else bool(mejor)
         puntos.append(Punto(etiqueta, _decimal(fila["vendio"]), dinero(fila["vendio"], centavos), resaltado, nota))
     return tuple(puntos)
 
 
 def _destacados(por_dia: Sequence[Mapping], p: Periodo) -> tuple[str, ...]:
-    """El mejor y el peor día, y los días sin ventas (spec §3 y §4). Solo elige filas."""
-    if p.tipo == "diario":
+    """El mejor y el peor día, y los días sin ventas (spec §3 y §4).
+
+    Todo llega de `resumen_por_dia.sql` (auditoría A4b-16): qué día es el mejor (`mejor_dia`), cuál
+    el peor (`peor_dia`), cuáles no tuvieron ventas (`sin_ventas`) y cuántos son (`dias_sin_ventas`).
+    Aquí solo se escriben.
+    """
+    if p.tipo == "diario" or not por_dia:
         return ()
-    sin_ventas = [f for f in por_dia if f["lineas_venta"] == 0]
-    mejor, peor = _mejor_y_peor(por_dia)
+    mejor, peor = _marcada(por_dia, "mejor_dia"), _marcada(por_dia, "peor_dia")
     frases = []
     if mejor is not None:
         frases.append(f"Mejor día: {dia_corto(mejor['fecha'], p.hasta)}, vendió {dinero(mejor['vendio'])}.")
     if peor is not None:
         frases.append(f"Peor día: {dia_corto(peor['fecha'], p.hasta)}, vendió {dinero(peor['vendio'])}.")
-    if sin_ventas and mejor is not None:
-        n = len(sin_ventas)
-        texto = f"{n} {plural(n, 'día', 'días')} sin ventas registradas"
-        if n <= 3:
-            dias = [dia_corto(f["fecha"], p.hasta) for f in sin_ventas]
-            texto += ": " + (dias[0] if n == 1 else ", ".join(dias[:-1]) + " y " + dias[-1])
+    n = por_dia[0]["dias_sin_ventas"]
+    if n > 0 and mejor is not None:
+        texto = f"{entero(n)} {plural(n, 'día', 'días')} sin ventas registradas"
+        if n <= 3:  # cuántos nombres caben en la frase: es del diseño
+            dias = [dia_corto(f["fecha"], p.hasta) for f in por_dia if f["sin_ventas"]]
+            texto += ": " + (dias[0] if len(dias) == 1 else ", ".join(dias[:-1]) + " y " + dias[-1])
         frases.append(texto + ".")
     return tuple(frases)
 
@@ -899,6 +906,7 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
     centavos_p = con_centavos(perdida, *(f["costo"] for f in perdidas), *(f["costo"] for f in confirmadas))
 
     revisar = tuple(ordenar_revisar(leido["revisar"], leido["tardios"], p.hasta))
+    asuntos = leido["asuntos"]  # el número que se imprime: lo cuenta `asuntos_para_revisar.sql`
     categorias = _categorias(leido["categorias"])
     if not hubo_ventas:
         categorias_vacio = no_hubo_ventas
@@ -934,6 +942,7 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
         grafico=_grafico_semanas(leido["por_semana"]) if p.por_semana else _grafico(leido["por_dia"], p),
         destacados=_destacados(leido["por_dia"], p),
         revisar=revisar,
+        asuntos=asuntos,
         mas_vendido=_filas_ventas(leido["mas_vendido"]),
         mas_vendido_vacio=no_hubo_ventas,
         menos_vendido=menos_vendido,
@@ -949,7 +958,7 @@ def armar(leido: Mapping, p: Periodo, *, muestra: bool = False) -> Contenido:
         perdidas_nota=AL_COSTO,
         pie=_pie(leido["corte"], p),
         pie_muestra=PIE_MUESTRA if muestra else None,
-        leyenda=_leyenda(p, dinero(ganancia, centavos), dinero(perdida, centavos), len(revisar)),
+        leyenda=_leyenda(p, dinero(ganancia, centavos), dinero(perdida, centavos), asuntos),
         nombre_archivo=nombre_archivo_periodo(p),
         en_columnas=_en_columnas(p),
         anterior=anterior,

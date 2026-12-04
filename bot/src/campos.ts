@@ -60,6 +60,8 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   cantidad_base: "cantidad", existencias_despues: "cantidad",
   // `inventario_bajo.sql` (§3.20): la cantidad de la carga vigente. Tampoco la usan las herramientas.
   cargado: "cantidad",
+  // Conteos que escribe el PDF (§3.5 y §3.21): días sin ventas y asuntos para revisar.
+  dias_sin_ventas: "cantidad", asuntos: "cantidad",
   // Cuántos puestos se pidieron en «lo más vendido»: respalda «los 5 más vendidos».
   limite: "cantidad",
 
@@ -114,6 +116,8 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   con_datos: "otro", reloj_sospechoso: "otro",
   // `inventario_bajo.sql` (§3.20): agotado, bajo o normal, y si los avisos de la carga se vuelven a armar.
   nivel: "otro", rearmar: "otro",
+  // Los destacados del PDF (§3.5, §3.16 y §3.18): los marca la consulta.
+  mejor_dia: "otro", peor_dia: "otro", sin_ventas: "otro", mejor_semana: "otro",
   modo: "otro", origen: "otro", tipo: "otro", coincidencia: "otro", registro: "otro", cambios: "otro",
   ajustes: "otro", codigo: "otro", campo: "otro", version: "otro", zona: "otro",
   // Un error no respalda nada (A2-01): la guarda no lo abre. Sus límites («de 1 a 20») y

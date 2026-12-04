@@ -89,7 +89,7 @@ class DatosPedido(DatosFalsos):
             return []
         dias = [date.fromordinal(n) for n in range(valores["desde"].toordinal(), valores["hasta"].toordinal() + 1)]
         return [{"fecha": d, "importe": Q("500.50") if d == D else Q("0.00"), "total_cantidad": 12,
-                 "total_unidades_base": 22, "total_importe": Q("500.50")} for d in dias]
+                 "total_unidades_base": 22, "total_importe": Q("500.50"), "mejor_dia": d == D} for d in dias]
 
 
 class Corrida:
@@ -384,7 +384,7 @@ def test_r8_por_dia_hasta_31_dias_y_por_semana_si_es_mas_largo(desde, puntos, en
         leido["por_semana"].append({"desde": max(lunes, desde), "hasta": min(lunes + timedelta(6), D),
                                     "vendio": Q("12345.50"), "lineas_venta": 3})
         lunes += timedelta(7)
-    contenido, documento = generar.armar_pdf(leido, p)
+    contenido, documento = generar.armar_pdf(dp.completar(leido), p)
     afirmar_igual((len(contenido.grafico), contenido.en_columnas), (puntos, en_columnas), "el gráfico")
     afirmar_dentro_de_margenes(documento, f"{p.dias} días")
     texto = texto_pdf(documento)
@@ -393,6 +393,15 @@ def test_r8_por_dia_hasta_31_dias_y_por_semana_si_es_mas_largo(desde, puntos, en
     afirmar("Reporte general · del " in texto and f"{D.day}/{D.month}/{D.year}" in texto, "el encabezado, completo")
     if p.por_semana:
         afirmar_igual(texto.count("Q12,345.50"), puntos, "cada semana con su monto")
+
+
+def test_a4b_16_el_dia_resaltado_es_el_que_marca_la_consulta():
+    """`ventas_por_dia.sql` dice cuál es el mejor día: aquí no se comparan importes."""
+    filas = [{"fecha": D - timedelta(2 - i), "importe": Q(f"{100 * (i + 1)}.00"), "mejor_dia": i == 0} for i in range(3)]
+    afirmar_igual([p.resaltado for p in textos_pedido._por_dia(filas, False)], [True, False, False],
+                  "el que marcó la consulta, aunque otro tenga más")
+    sin_marcar = [{**f, "mejor_dia": False} for f in filas]
+    afirmar_igual([p.resaltado for p in textos_pedido._por_dia(sin_marcar, False)], [False, False, False], "ninguno")
 
 
 def test_varios_productos_no_suman_sus_unidades(corrida):

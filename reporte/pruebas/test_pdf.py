@@ -230,7 +230,7 @@ def test_lo_mas_importante_muestra_3_y_remite_a_la_pagina_4():
     afirmar("Vea los 4 en la página 4." in texto_pagina(_pdf(dp.referencia()), 1), "con 4, también remite")
     tres = dp.referencia()
     tres["revisar"] = tres["revisar"][:3]
-    afirmar("Vea los" not in texto_pagina(_pdf(tres), 1), "con 3 o menos se ven todas: no remite")
+    afirmar("Vea los" not in texto_pagina(_pdf(dp.completar(tres)), 1), "con 3 o menos se ven todas: no remite")
 
 
 def test_para_revisar_hasta_25_y_dice_cuantos_faltan():
@@ -337,8 +337,8 @@ def _en_rojo(leido) -> list[str]:
 
 def _sin_nada_rojo() -> dict:
     """Un día sin pérdidas, sin nada para revisar y sin bajas."""
-    return {**dp.referencia(), "comparado": dp.comparado("575.00", "309.00", "0.00", "266.00"),
-            "perdidas": [], "confirmadas": [], "revisar": [], "tardios": []}
+    return dp.completar({**dp.referencia(), "comparado": dp.comparado("575.00", "309.00", "0.00", "266.00"),
+                         "perdidas": [], "confirmadas": [], "revisar": [], "tardios": []})
 
 
 def test_el_rojo_es_el_de_la_decision_de_julio():

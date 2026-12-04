@@ -130,18 +130,20 @@ def _filas_ventas(filas: Sequence[tuple], con_unidades: bool, centavos: bool) ->
 
 
 def _por_dia(filas: Sequence[Mapping], centavos: bool) -> tuple[Punto, ...]:
-    """Una barra por día, también los que no vendieron. En menta, el de más ventas."""
+    """Una barra por día, también los que no vendieron. En menta, el de más ventas.
+
+    Cuál es ese día lo marca `ventas_por_dia.sql` en `mejor_dia` (auditoría A4b-16).
+    """
     if len(filas) < 2:
         return ()
     varios_meses = filas[0]["fecha"].month != filas[-1]["fecha"].month
-    mejor = max(filas, key=lambda f: f["importe"])
     puntos = []
     for f in filas:
         dia = f["fecha"]
         etiqueta = f"{DIAS[dia.weekday()][:3].capitalize()} {dia.day}"
         if varios_meses:
             etiqueta += f" {MESES[dia.month - 1][:3]}"
-        puntos.append(Punto(etiqueta, f["importe"], dinero(f["importe"], centavos), f is mejor and f["importe"] > 0))
+        puntos.append(Punto(etiqueta, f["importe"], dinero(f["importe"], centavos), bool(f["mejor_dia"])))
     return tuple(puntos)
 
 

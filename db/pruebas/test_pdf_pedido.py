@@ -291,3 +291,19 @@ def test_guardar_muestras(dueno, armar):
             subprocess.run([pdftoppm, "-png", "-r", "80", "-f", "1", "-l", "1", "-singlefile",
                             str(MUESTRAS / f"{nombre}.pdf"), str(MUESTRAS / "vista" / nombre)], check=True)
             afirmar((MUESTRAS / "vista" / f"{nombre}.png").stat().st_size < LIMITE_VISTA, f"{nombre}.png")
+
+
+@pytest.mark.parametrize("dias", [2, 7, 31, 32, 92])
+def test_a4b_desglose_general_con_centavos(dueno, dias):
+    """De la auditoría A4b: los días y las semanas del general suman el total, al centavo."""
+    fin = date(2026, 11, 30)
+    inicio = fin - timedelta(days=dias - 1)
+    producto = ay.producto(dueno, "Fixture A4b", ay.categoria(dueno, "Fixture A4b"))
+    for dia in (inicio, fin):
+        ay.salida(dueno, producto, dia, "venta", 1, precio="13.41", costo="1.00", por=CARLOS)
+    datos = Datos(dueno, {})
+    rango = dict(desde=inicio, hasta=fin)
+    total = datos.una("resumen", **rango)["vendio"]
+    assert total >= Decimal("26.82")
+    for consulta in ("resumen_por_dia", "resumen_por_semana"):
+        assert sum(f["vendio"] for f in datos.consulta(consulta, **rango)) == total

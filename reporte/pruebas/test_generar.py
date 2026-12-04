@@ -61,6 +61,8 @@ class DatosFalsos:
             filas = self.leido["mas_vendido" if valores["orden"] == "mas" else "menos_vendido"]
         elif nombre == "categorias":
             filas = [{"categoria_id": i} for i in sorted({c["categoria_id"] for c in self.leido["categorias"]})]
+        elif nombre == "asuntos_para_revisar":
+            filas = {"asuntos": self.leido["asuntos"]}
         else:
             filas = self.leido[self.CONSULTAS[nombre]]
         return filas if isinstance(filas, list) else [filas]
@@ -226,7 +228,8 @@ def test_lee_las_consultas_con_sus_parametros(tmp_path):
     corrida("--fecha", "2026-11-18")
     pedidas = corrida.datos.pedidas
     nombres = sorted({n for n, _ in pedidas})
-    afirmar_igual(nombres, sorted([*DatosFalsos.CONSULTAS, "ventas_por_producto", "categorias"]), "las consultas")
+    afirmar_igual(nombres, sorted([*DatosFalsos.CONSULTAS, "ventas_por_producto", "categorias", "asuntos_para_revisar"]),
+                  "las consultas")
     por_nombre = {n: v for n, v in pedidas}
     afirmar_igual(por_nombre["resumen_comparado"]["desde_ant"], date(2026, 11, 11), "contra el miércoles pasado")
     afirmar_igual((por_nombre["resumen_por_dia"]["desde"], por_nombre["resumen_por_dia"]["hasta"]),
@@ -237,6 +240,9 @@ def test_lee_las_consultas_con_sus_parametros(tmp_path):
     afirmar_igual((por_nombre["existencias"]["orden"], por_nombre["existencias"]["limite"]), ("menos", 10),
                   "lo que se está acabando")
     afirmar_igual(por_nombre["registros_tardios"]["antes_de"], date(2026, 11, 18), "ventana de registros tardíos")
+    # A4b-16: los asuntos se cuentan en la base, con el mismo rango y la misma ventana de las dos listas.
+    afirmar_igual(por_nombre["asuntos_para_revisar"], {**por_nombre["para_revisar"], **por_nombre["registros_tardios"]},
+                  "los parámetros de los asuntos")
 
 
 def test_el_semanal_lee_su_semana(tmp_path):

@@ -121,6 +121,9 @@ def leer(datos: modulo_datos.Datos, p: Periodo) -> dict:
         "confirmadas": datos.consulta("confirmadas_despues", desde_evento=p.desde, hasta_evento=p.hasta),  # D3 = A
         "revisar": datos.consulta("para_revisar", **rango),
         "tardios": datos.consulta("registros_tardios", **ventana_registros_tardios(p.desde, p.hasta)),
+        # Cuántos asuntos son, contados por la base con las mismas dos fuentes (auditoría A4b-16).
+        "asuntos": datos.una("asuntos_para_revisar", **rango,
+                             **ventana_registros_tardios(p.desde, p.hasta))["asuntos"],
         "corte": datos.una("corte"),
     }
 

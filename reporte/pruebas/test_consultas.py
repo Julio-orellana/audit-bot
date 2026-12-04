@@ -34,6 +34,7 @@ PARAMETROS_DEL_CONTRATO = {
     "registros_tardios": {"antes_de", "desde_registro", "hasta_registro"},
     "compras_desde": {"desde"},
     "inventario_bajo": {"inicio", "cursor", "completa", "estado", "vistos"},
+    "asuntos_para_revisar": {"desde", "hasta", "antes_de", "desde_registro", "hasta_registro"},
 }
 
 # Las funciones del esquema `reportes` (CONTRATO §2).

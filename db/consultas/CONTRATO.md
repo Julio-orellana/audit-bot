@@ -383,6 +383,12 @@ Una fila por **cada día calendario** del rango, en orden de `fecha`. **1.3.0 (A
 | `con_datos` | `boolean` | Falso si ese día no tuvo ventas ni pérdidas (entonces lo demás va en cero) |
 | `vendio`, `costo`, `perdida_mermas`, `perdida_faltantes`, `perdida`, `ganancia` | `numeric` | |
 | `productos_vendidos`, `lineas_venta` | `bigint` | |
+| `mejor_dia` | `boolean` | **Nueva (3/12/2026, A4b-16).** El día que más vendió (`vendio`) entre los que tuvieron ventas (`lineas_venta > 0`). Con empate, el más antiguo. Ninguno si no hubo ventas en el rango |
+| `peor_dia` | `boolean` | **Nueva.** El que menos vendió entre esos, si fueron dos o más. Con empate, el más antiguo: si todos vendieron lo mismo, es el mismo día que `mejor_dia` |
+| `sin_ventas` | `boolean` | **Nueva.** `lineas_venta = 0`. No es lo contrario de `con_datos`: un día con pérdidas y sin ventas tiene datos y no tuvo ventas |
+| `dias_sin_ventas` | `bigint` | **Nueva.** Cuántos días del rango tienen `sin_ventas`. Igual en cada fila |
+
+Las cuatro columnas nuevas van al final. Son lo que el PDF escribe como «Mejor día», «Peor día» y «N días sin ventas registradas», y el día que resalta en el gráfico: quien lo dibuja no compara importes ni cuenta filas (001 R1).
 
 ### 3.6 `ventas_por_producto.sql` — **Cambio: se agrega `:orden`**
 
@@ -626,6 +632,7 @@ Columnas, en este orden:
 | `importe` | `numeric` | |
 | `total_cantidad`, `total_unidades_base` | `bigint` | La suma de todo el rango, repetida en cada fila |
 | `total_importe` | `numeric` | Ídem |
+| `mejor_dia` | `boolean` | **Nueva (3/12/2026, A4b-16), la última.** El día de mayor `importe`, si es mayor que 0. Con empate, el más antiguo. Es el que el PDF resalta |
 
 `total_importe` cuadra al centavo con la suma de `base_importe` de los mismos productos (§3.7) o con `total_importe` de las mismas categorías (§3.8). Con varios productos base, las unidades de la fila suman productos distintos: ahí solo se muestra `importe` (§3.7).
 
@@ -666,6 +673,7 @@ Columnas, en este orden:
 | `desde`, `hasta` | `date` | Los días de esa semana que se suman: nunca salen del rango pedido |
 | `vendio` | `numeric` | La suma de `vendio` de esos días (§3.5). Las semanas suman, al centavo, el `vendio` del rango (§3.4) |
 | `lineas_venta` | `bigint` | Cero = sin ventas registradas |
+| `mejor_semana` | `boolean` | **Nueva (3/12/2026, A4b-16), la última.** La semana que más vendió entre las que tuvieron ventas. Con empate, la más antigua. Es la que el PDF resalta |
 
 Hoy la usa solo el reporte general del PDF a pedido (005), con más de 31 días; si el bot la llega a usar, la consulta se agrega a `bot/src/consultas.ts`.
 
@@ -741,6 +749,22 @@ Una fila por producto **base** con carga vigente: los de `:estado` que siguen ex
 Sin filas, el cursor y los vistos se quedan como estaban: la revisión siguiente lee la misma ventana, que es lo mismo o más.
 
 Necesita reportes 1.2.0 (`compras()`). No cambia ninguna función ni la versión de `reportes`. `compras_desde.sql` (§3.17) se queda para quien quiera los lotes uno por uno; el aviso ya no la usa.
+
+### 3.21 `asuntos_para_revisar.sql` — **Cambio: nueva (3/12/2026, auditoría A4b-16)**
+
+| Parámetro | Tipo | Regla |
+| --- | --- | --- |
+| `:desde`, `:hasta` | `date` | Los mismos de `para_revisar.sql` (§3.12), con sus límites (§1.5) |
+| `:antes_de` | `date` | Los mismos tres de `registros_tardios.sql` (§3.15) |
+| `:desde_registro`, `:hasta_registro` | `timestamptz` | |
+
+Siempre **una** fila: cuántos asuntos tiene PARA REVISAR en el PDF de un período. Es el número que el PDF escribe en el título de esa sección, en «Vea los N en la página 4» y en el mensaje de Telegram.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `asuntos` | `bigint` | Los elementos de `para_revisar.sql` que no son `reloj_mal_puesto`, más 1 si hay alguno de `reloj_mal_puesto` (el PDF los junta en una sola frase), más los grupos de `registros_tardios.sql` |
+
+Cuenta con las mismas dos fuentes y los mismos parámetros que las listas, y en la misma transacción: el número siempre es el de las frases que el PDF escribe. Hoy la usa solo `reporte/`; si el bot la llega a usar, la consulta se agrega a `bot/src/consultas.ts`.
 
 ## 4. Herramientas del bot (esquemas JSON, modo estricto)
 
@@ -1111,6 +1135,7 @@ Las funciones no crean dependencias, así que Postgres no rechaza ninguna migrac
 | 19 | Consulta nueva `resumen_por_semana.sql` (§3.18; 3/12/2026) | 005: las ventas por semana del reporte general de más de 31 días. Los totales de la semana tienen que salir de la base (R1). Es solo un archivo de consulta sobre `reportes.resumen_diario()`: no hay migración ni cambia la versión de `reportes` |
 | 20 | Recortes del bot: `db/consultas/bot/` con cuatro archivos (§3.19; 3/12/2026, 003 T24) | Auditoría A2-10: el bot traía todas las filas y las descartaba en el Worker. Las consultas compartidas no cambian y el PDF recibe lo mismo. No hay migración ni cambia la versión de `reportes` |
 | 21 | Consulta nueva `inventario_bajo.sql` (§3.20; 3/12/2026, auditoría A4b) | 006: la carga vigente de cada producto, su referencia, el porcentaje y el nivel (agotado, bajo o normal) tienen que salir de la base (R4), con el orden de las cargas en microsegundos. Antes el Worker ordenaba los lotes con `Date`, sumaba las cargas atrasadas, comparaba con el 20 % y redondeaba. Es solo un archivo de consulta sobre `reportes.compras()` y `reportes.existencias()`: no hay migración ni cambia la versión de `reportes` |
+| 22 | Columnas nuevas al final de `resumen_por_dia.sql` (`mejor_dia`, `peor_dia`, `sin_ventas`, `dias_sin_ventas`), de `resumen_por_semana.sql` (`mejor_semana`) y de `ventas_por_dia.sql` (`mejor_dia`), y consulta nueva `asuntos_para_revisar.sql` (§3.5, §3.16, §3.18 y §3.21; 3/12/2026, auditoría A4b-16) | 001 R1: el PDF imprimía el mejor y el peor día, la mejor semana, cuántos días no tuvieron ventas y cuántos asuntos hay para revisar con cuentas hechas en Python sobre las filas. Ahora salen de las consultas y Python solo les da formato. Son solo archivos de consulta: no hay migración ni cambia la versión de `reportes`. Las columnas que había no cambian |
 
 ## 7. Historial de versiones
 

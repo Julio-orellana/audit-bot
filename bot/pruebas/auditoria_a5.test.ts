@@ -1,5 +1,6 @@
 // Auditoría A5. Los transportes son simulados y los datos provienen de fixtures locales.
-// Cada prueba "A5-nn" comprueba la corrección de ese hallazgo: falla con el código auditado.
+// Cada prueba "A5-nn" comprueba la corrección de ese hallazgo: falla con el código auditado. Las
+// que empiezan con "Se conserva" pasaban ya: cuidan que la corrección no cambie lo que estaba bien.
 import { reset, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { apodosEn, sinApodos } from "../src/catalogo/aprobados";
@@ -148,7 +149,7 @@ test("A5-01: un tamaño que pasa del límite corta antes de pedir el cuerpo: en 
   expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(0);
 });
 
-test("A5-01: sin tamaños declarados, o con uno que miente, el límite se sigue contando al leer", async () => {
+test("Se conserva (A5-01): sin tamaños declarados, o con uno que miente, el límite se sigue contando al leer", async () => {
   const r = red({
     metadatos: { file_size: 10 },
     audio: () => new Response(new Uint8Array(MAX_AUDIO_BYTES + 1), { headers: { "Content-Length": "10" } }),
@@ -217,17 +218,25 @@ test("A5-03: se cobra la duración más larga conocida, la declarada o la que in
   expect(await cargos()).toEqual([{ id: "5", micro: 1500 }, { id: "6", micro: 3000 }]);
 });
 
-test.each([
-  ["un 503", () => Response.json({}, { status: 503 }), 4500],
-  ["una respuesta perdida", () => Promise.reject(new Error("red")), 4500],
-  ["una respuesta que no se entiende", () => new Response("no es json"), 4500],
-  ["un 401, que la API no procesó", () => Response.json({}, { status: 401 }), 0],
-])("A5-03: %s deja el gasto del día en %s", async (_caso, respuesta, micro) => {
-  const r = red({ transcripcion: respuesta as () => Response });
+/** Lo que queda en el gasto del día cuando la transcripción termina así. */
+async function gastoTras(respuesta: () => Response | Promise<Response>): Promise<number> {
+  const r = red({ transcripcion: respuesta });
   await procesar(entorno, 7, nota(), AHORA);
   expect(r.formularios).toHaveLength(1);
   expect(r.envios.at(-1)?.text).toBe(TEXTOS.vozNoEntendida);
-  expect(await gastoDelDiaMicro(entorno, AHORA)).toBe(micro);
+  return gastoDelDiaMicro(entorno, AHORA);
+}
+
+test("A5-03: un error del servidor de la API no dice si cobró: cuenta el minuto reservado", async () => {
+  expect(await gastoTras(() => Response.json({}, { status: 503 }))).toBe(4500);
+});
+
+test.each([
+  ["una respuesta perdida cuenta el minuto", () => Promise.reject(new Error("red")), 4500],
+  ["una respuesta que no se entiende cuenta el minuto", () => new Response("no es json"), 4500],
+  ["un 401, que la API no procesó, no cuenta nada", () => Response.json({}, { status: 401 }), 0],
+])("Se conserva (A5-03): %s", async (_caso, respuesta, micro) => {
+  expect(await gastoTras(respuesta as () => Response)).toBe(micro);
 });
 
 test("A5-03: la petición que se repite sin palabras clave sale con su propia reserva", async () => {
@@ -485,16 +494,23 @@ test("A5-07: una respuesta que se retomó y llegó queda confirmada", async () =
   expect(r.envios).toHaveLength(2);
 });
 
-test.each([
-  ["se perdió la respuesta de Telegram", () => Promise.reject(new Error("red")), 1],
-  ["Telegram contestó un 502", () => new Response("no es json", { status: 502 }), 1],
-  ["Telegram confirmó la entrega", () => Response.json({ ok: true, result: {} }), 3],
-])("A5-07: si %s, el mensaje no se vuelve a contestar", async (_caso, envio, terminado) => {
-  const r = red({ envio: envio as () => Response });
+/** Entrega el mismo mensaje dos veces, con un minuto de por medio, y devuelve cuántas respuestas salieron y cómo quedó anotado. */
+async function dosEntregas(envio: () => Response | Promise<Response>) {
+  const r = red({ envio });
   await procesar(entorno, 62, mensaje(DUENO, "/ayuda"), AHORA);
   await procesar(entorno, 62, mensaje(DUENO, "/ayuda"), masTarde(61_000));
-  expect(r.envios).toHaveLength(1);
-  expect(await mensajesDelDueno()).toEqual([{ terminado, intento: 1 }]);
+  return { respuestas: r.envios.length, anotado: await mensajesDelDueno() };
+}
+
+test("A5-07: una entrega que Telegram confirmó queda anotada como confirmada", async () => {
+  expect(await dosEntregas(() => Response.json({ ok: true, result: {} }))).toEqual({ respuestas: 1, anotado: [{ terminado: 3, intento: 1 }] });
+});
+
+test.each([
+  ["se perdió la respuesta de Telegram", () => Promise.reject(new Error("red"))],
+  ["Telegram contestó un 502", () => new Response("no es json", { status: 502 })],
+])("Se conserva (A5-07): si %s, la entrega es incierta y el mensaje no se vuelve a contestar", async (_caso, envio) => {
+  expect(await dosEntregas(envio as () => Response)).toEqual({ respuestas: 1, anotado: [{ terminado: 1, intento: 1 }] });
 });
 
 test("A5-07: un rechazo a medias, o sin tiempo para enviar, no es un rechazo confirmado", () => {
@@ -635,7 +651,7 @@ test.each([
   // Lo que acota es el período, no la categoría.
   "¿cuántas cervezas se vendieron solo ayer?",
   "¿cuántas cervezas se vendieron hoy nada más?",
-])("A5-09: «%s» abarca el grupo entero, y el servidor lo completa", (pregunta) => {
+])("Se conserva (A5-09): «%s» abarca el grupo entero, y el servidor lo completa", (pregunta) => {
   expect(idsDe(["Cervezas"], pregunta)).toEqual([1, 2]);
   expect(idsDe(["Cervezas", "Cubetazos"], pregunta)).toEqual([1, 2]);
 });

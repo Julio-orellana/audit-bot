@@ -232,7 +232,8 @@ describe("«en pdf», después de una respuesta (R10)", () => {
     expect(respondeFecha("de ayer, por favor")).toEqual(periodo("ayer"));
     expect(respondeFecha("la semana pasada")).toEqual(periodo("semana_pasada"));
     expect(respondeFecha("en octubre")).toEqual(periodo("mes", { mes: 10 }));
-    for (const t of ["la semana antepasada", "la otra semana", "¿cómo vamos?", "gallos de ayer", "del 3 al 9", "ayer no", "todo"]) expect(respondeFecha(t), t).toBeNull();
+    expect(respondeFecha("la semana antepasada")).toEqual(periodo("semana_antepasada"));
+    for (const t of ["la otra semana", "¿cómo vamos?", "gallos de ayer", "del 3 al 9", "ayer no", "todo"]) expect(respondeFecha(t), t).toBeNull();
   });
 });
 

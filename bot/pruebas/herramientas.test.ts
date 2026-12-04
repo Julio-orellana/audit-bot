@@ -514,7 +514,7 @@ describe("un parámetro que no aplica se ignora y se informa en `ajustes`", () =
   } as const;
 
   test.each([
-    ["hoy", []], ["ayer", []], ["esta_semana", []], ["semana_pasada", []], ["fin_de_semana", []],
+    ["hoy", []], ["ayer", []], ["esta_semana", []], ["semana_pasada", []], ["semana_antepasada", []], ["fin_de_semana", []],
     ["quincena", []], ["este_mes", []], ["mes_pasado", []],
     ["hace_n_dias", ["n"]], ["ultimos_n_dias", ["n"]], ["dia_semana", ["dia_semana"]],
     ["mes", ["mes", "anio"]], ["dia", ["desde"]], ["rango", ["desde", "hasta"]],

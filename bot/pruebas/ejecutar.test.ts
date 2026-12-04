@@ -284,7 +284,7 @@ describe("el informe", () => {
     const nucleo = filtrarConjunto(banco, "nucleo");
     const informe = informeMarkdown(await ejecutarBanco(modeloEsperado(nucleo, catalogo), nucleo, catalogo), "nucleo");
     expect(informe).toContain("- Conjunto: `nucleo`.");
-    expect(informe).toContain("- Casos: 84 · correctos: 84");
+    expect(informe).toContain("- Casos: 85 · correctos: 85");
   });
 
   test("dice CUMPLE o NO CUMPLE, y lista los casos que fallaron", async () => {

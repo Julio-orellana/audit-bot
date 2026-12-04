@@ -18,6 +18,7 @@ Ambas funciones devuelven `{desde, hasta, etiqueta}` con fechas ISO inclusivas o
 | --- | --- |
 | Sin expresión temporal | `null` |
 | Hoy, ayer, esta semana, semana pasada, fin de semana, este mes o mes pasado | `{"tipo":"semana_pasada"}` |
+| Semana antepasada (solo el bot; vectores en `fechas_bot.json`) | `{"tipo":"semana_antepasada"}` |
 | Día de la semana | `{"tipo":"dia_semana","dia_semana":"viernes"}` |
 | Quincena | `{"tipo":"quincena"}` o `{"tipo":"quincena","modo":"ultima_cerrada"}` |
 | Mes por nombre o número | `{"tipo":"mes","mes":"octubre","anio":null}` |

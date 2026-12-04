@@ -54,7 +54,7 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
 
 **Ampliaciones del banco (25/11/2026), parte del contrato:** ver `banco-preguntas.md` §10 (ranking de ventas, orden por existencias, varias categorías, precio, regla de período por defecto y diccionario de sinónimos).
 
-**`periodo`:** el modelo elige un tipo (`hoy`, `ayer`, `esta_semana`, `semana_pasada`, `fin_de_semana`, `dia_semana`, `quincena`, `este_mes`, `mes_pasado`, `mes`, `ultimos_n_dias`, `dia` o `rango`). Para `dia` y `rango` solo extrae día, mes y año opcional de lo que escribió el dueño. **El servidor** calcula las fechas exactas en `America/Guatemala`: semanas de lunes a domingo, año actual si no se dice. Rechaza rangos al revés, futuros o de más de 366 días.
+**`periodo`:** el modelo elige un tipo (`hoy`, `ayer`, `esta_semana`, `semana_pasada`, `semana_antepasada`, `fin_de_semana`, `dia_semana`, `quincena`, `este_mes`, `mes_pasado`, `mes`, `ultimos_n_dias`, `dia` o `rango`). Para `dia` y `rango` solo extrae día, mes y año opcional de lo que escribió el dueño. **El servidor** calcula las fechas exactas en `America/Guatemala`: semanas de lunes a domingo, año actual si no se dice. Rechaza rangos al revés, futuros o de más de 366 días.
 
 ## 5. Requisitos
 

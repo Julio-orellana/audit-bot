@@ -54,7 +54,7 @@ export interface EntradaIntencion {
 export interface PeriodoSinonimo {
   readonly tipo:
     | "hoy" | "ayer" | "hace_n_dias" | "dia_semana" | "fin_de_semana" | "esta_semana"
-    | "semana_pasada" | "quincena" | "este_mes" | "mes_pasado" | "mes" | "ultimos_n_dias" | "futuro";
+    | "semana_pasada" | "semana_antepasada" | "quincena" | "este_mes" | "mes_pasado" | "mes" | "ultimos_n_dias" | "futuro";
   readonly n?: number;
   readonly dia_semana?: "lunes" | "martes" | "miercoles" | "jueves" | "viernes" | "sabado" | "domingo";
   readonly mes?: number;
@@ -371,11 +371,7 @@ const PERIODOS_FIJOS: readonly EntradaPeriodo[] = [
   { frases: normalizadas("la semana pasada"), periodo: { tipo: "semana_pasada" } },
   {
     frases: normalizadas("la otra semana pasada", "la semana antepasada"),
-    periodo: { tipo: "semana_pasada" },
-    nota:
-      "Es la semana antepasada (hace 2 semanas), nunca el futuro. No tiene período propio: " +
-      "`resumen` con `semana_pasada` la trae en `periodo_anterior`. En otra consulta, no presente " +
-      "la semana pasada como si fuera ella.",
+    periodo: { tipo: "semana_antepasada" },
   },
   { frases: normalizadas("este mes", "en lo que va del mes"), periodo: { tipo: "este_mes" } },
   { frases: normalizadas("el mes pasado"), periodo: { tipo: "mes_pasado" } },
@@ -449,6 +445,13 @@ const COMO_VA_UN_PRODUCTO = {
   periodo: { tipo: "este_mes" },
   nota: "Con un producto o categoría y sin otra fecha, es este mes: mande `este_mes` y no null.",
 } as const;
+
+/** «¿vendimos más que la semana antepasada?» (V05): la pregunta es por la semana pasada. */
+const CONTRA_LA_ANTEPASADA = {
+  periodo: { tipo: "semana_pasada" },
+  nota: "La compara con la antepasada: `resumen` con `semana_pasada` ya la trae en `periodo_anterior`.",
+} as const;
+const COMPARADO_CON = new Set(["que", "con", "contra"]);
 
 /** Con estas frases, seguidas de «de» y un producto o categoría, preguntan cuánto queda. */
 const FRASES_COMO_VAMOS: ReadonlySet<string> = new Set(normalizadas("cómo vamos", "qué tal vamos"));
@@ -678,6 +681,9 @@ function sinContradicciones(
       if (preguntaLoQueSobra(c)) return [{ ...c, entrada: { frases: c.entrada.frases, ...CUANTO_QUEDO_DE } }];
       if (c.entrada.funcion !== "resumen" || productos.length === 0) return [c];
       return [{ ...c, entrada: { frases: c.entrada.frases, ...DINERO_DE_UN_PRODUCTO } }];
+    }
+    if (c.clase === "periodo" && c.entrada.periodo.tipo === "semana_antepasada" && COMPARADO_CON.has(texto[c.inicio - 1] ?? "")) {
+      return [{ ...c, entrada: { ...c.entrada, ...CONTRA_LA_ANTEPASADA } }];
     }
     if (c.clase === "producto" || !c.entrada.soloSinOtraFecha) return [c];
     if (preguntaCuantoQueda(c)) {

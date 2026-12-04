@@ -10,7 +10,7 @@ type Fecha = { dia: number; mes?: Mes | null; anio?: number | null };
 type DiaRelativo = { hace_dias: number; dia?: never; mes?: never; anio?: never };
 
 export type Periodo =
-  | { tipo: "hoy" | "ayer" | "esta_semana" | "semana_pasada" | "fin_de_semana" | "este_mes" | "mes_pasado" }
+  | { tipo: "hoy" | "ayer" | "esta_semana" | "semana_pasada" | "semana_antepasada" | "fin_de_semana" | "este_mes" | "mes_pasado" }
   | ({ tipo: "dia_semana" } & DiaSemana)
   | { tipo: "quincena"; modo?: "actual" | "ultima_cerrada" }
   | { tipo: "mes"; mes: Mes; anio?: number | null }
@@ -105,6 +105,10 @@ function limites(periodo: Periodo, hoy: Date): Limites {
       if (periodo.tipo === "fin_de_semana" && indiceSemana(hoy) === 6) return [sumarDias(hoy, -1), hoy];
       const domingo = sumarDias(hoy, -indiceSemana(hoy) - 1);
       return [sumarDias(domingo, periodo.tipo === "semana_pasada" ? -6 : -1), domingo];
+    }
+    case "semana_antepasada": {
+      const domingo = sumarDias(hoy, -indiceSemana(hoy) - 8);
+      return [sumarDias(domingo, -6), domingo];
     }
     case "dia_semana": {
       const dia = ultimoDiaSemana(periodo.dia_semana, sumarDias(hoy, -1));

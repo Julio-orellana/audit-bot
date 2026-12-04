@@ -90,7 +90,7 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | el finde, el fin de semana, el sábado y domingo | `fin_de_semana`: último sábado y domingo completos |
 | esta semana, en lo que va de la semana | `esta_semana` (lunes a hoy) |
 | la semana pasada | `semana_pasada` (lunes a domingo) |
-| la otra semana pasada, la semana antepasada | La de hace 2 semanas; **nunca** el futuro. No hay un período para ella sola: `resumen(semana_pasada)` la trae en `periodo_anterior` |
+| la otra semana pasada, la semana antepasada | `semana_antepasada` (lunes a domingo de hace 2 semanas); **nunca** el futuro. «¿vendimos más que la semana antepasada?» es `semana_pasada`, que ya trae la comparación |
 | este mes, en lo que va del mes | `este_mes` |
 | el mes pasado, en octubre | `mes_pasado` o `mes` con nombre |
 | la quincena | `quincena`: del 1 al 15 o del 16 a fin de mes, la que va o la última cerrada |
@@ -177,28 +177,28 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 
 ### Casos y conjuntos
 
-`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 52 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11, 5 para las decisiones sobre el PR #23 y las reglas para Luna, 3 para los pedidos de archivos y 28 para el PDF a pedido (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
+`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 54 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11, 5 para las decisiones sobre el PR #23 y las reglas para Luna, 3 para los pedidos de archivos, 28 para el PDF a pedido y 2 para la semana antepasada (`V05-d` y `V12-e`, T26) (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
 
 | Conjunto | Casos | Qué es | Cómo se corre |
 | --- | ---: | --- | --- |
-| `nucleo` | 84 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
-| `completo` | 212 | El banco entero: el núcleo y 128 casos más | `npm run banco -- --conjunto=completo` |
+| `nucleo` | 85 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
+| `completo` | 214 | El banco entero: el núcleo y 129 casos más | `npm run banco -- --conjunto=completo` |
 
-Cada caso lleva en `conjunto` dónde entró: `nucleo` (84) o `completo` (128). Correr `completo` corre los 212.
+Cada caso lleva en `conjunto` dónde entró: `nucleo` (85) o `completo` (129). Correr `completo` corre los 214.
 
 | Tipo de caso | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| normal | 55 | 150 |
+| normal | 56 | 152 |
 | ambigua | 8 | 15 |
 | escritura | 7 | 7 |
 | fuera de alcance | 8 | 26 |
 | seguimiento | 6 | 14 |
-| **Total** | **84** | **212** |
+| **Total** | **85** | **214** |
 
 | Herramienta esperada | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| `resumen` | 20 | 40 |
-| `ventas` | 17 | 36 |
+| `resumen` | 21 | 41 |
+| `ventas` | 17 | 37 |
 | `existencias` | 13 | 39 |
 | `perdidas` | 4 | 9 |
 | `pendientes_revision` | 4 | 13 |
@@ -292,7 +292,7 @@ Los casos de estado llevan `pdf_en_curso` y son los únicos textos repetidos del
 
 | Casos en el global | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| Cuentan para el 95 % | 61 | 174 |
+| Cuentan para el 95 % | 62 | 176 |
 
 - **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)` si pide «el reporte», `pedir_pdf` si pide un PDF y ninguna si pide otro archivo.
 - El banco mide qué herramienta y qué parámetros elige el modelo, o que no llame a ninguna. **No revisa el texto de la respuesta:** ni la respuesta fija de escritura, ni la aclaración, ni las **cifras inventadas**. El objetivo sigue siendo 0: en el Worker lo impide la guarda de cifras, probada en `bot/pruebas/guarda_cifras.test.ts`.

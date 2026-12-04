@@ -73,7 +73,8 @@ export const VIGENCIA_VOZ_MS = 10 * 60_000;
 /** Qué pasó al tocar un botón de una nota de voz. */
 export type NotaTomada =
   | { tipo: "texto"; texto: string }
-  /** Venció o ya se usó. */
+  /** Ya se tocó un botón de esta nota. */
+  | { tipo: "usada" }
   | { tipo: "vencida" }
   /** Telegram volvió a entregar el mismo toque. */
   | { tipo: "duplicado" };
@@ -157,7 +158,8 @@ export class EstadoChat extends DurableObject<Env> {
   }
 
   /**
-   * Lee y borra el texto de una nota: de dos toques simultáneos, lo recibe uno. El toque queda
+   * Lee y borra el texto de una nota: de dos toques simultáneos, lo recibe uno. Su id queda, sin
+   * texto, hasta que vence: así el otro toque sabe que ya se usó. El toque queda
    * anotado como mensaje del chat, sin día ni minuto: no gasta cupo, y sirve para reconocer un
    * toque repetido y para saber cuál fue el último mensaje (`guardarAclaracion`).
    */
@@ -168,8 +170,10 @@ export class EstadoChat extends DurableObject<Env> {
       `INSERT INTO mensajes (update_id, orden, en, dia, minuto, intento, terminado)
        SELECT ?, COALESCE(MAX(orden), 0) + 1, ?, '', '', 1, 1 FROM mensajes`, updateId, en,
     );
-    const nota = sql.exec<{ texto: string; en: number }>("DELETE FROM voz WHERE id = ? RETURNING texto, en", id).toArray()[0];
-    return nota !== undefined && en - nota.en < VIGENCIA_VOZ_MS ? { tipo: "texto", texto: nota.texto } : { tipo: "vencida" };
+    const nota = sql.exec<{ texto: string; en: number }>("SELECT texto, en FROM voz WHERE id = ?", id).toArray()[0];
+    sql.exec("UPDATE voz SET texto = '' WHERE id = ?", id);
+    if (nota === undefined || en - nota.en >= VIGENCIA_VOZ_MS) return { tipo: "vencida" };
+    return nota.texto === "" ? { tipo: "usada" } : { tipo: "texto", texto: nota.texto };
   }
 
   /** Borra las notas vencidas y, si queda alguna vigente, se vuelve a programar para ella. */

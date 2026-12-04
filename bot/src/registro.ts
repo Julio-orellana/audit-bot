@@ -175,7 +175,7 @@ export const FUNCIONES_INTERNAS = [
   "pdf_de_que", "pdf_repetir", "pdf_estado", "pdf_rechazado", "pdf_tope_chat", "pdf_tope_todos", "pdf_en_curso", "pdf_fallido",
   "pdf_incierto", "pdf_de_que_fecha",
   // Notas de voz (007): lo que se le contestó. Una pregunta confirmada sale con su propia función.
-  "voz_entendi", "voz_larga", "voz_no_entendida", "voz_corregir", "voz_vencida",
+  "voz_entendi", "voz_larga", "voz_no_entendida", "voz_corregir", "voz_usada", "voz_vencida",
 ] as const;
 
 /**

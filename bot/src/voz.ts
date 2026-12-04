@@ -128,9 +128,10 @@ export async function atenderBoton(turno: Turno, boton: Boton): Promise<string |
     registrar({ evento: "duplicado", chat });
     return null;
   }
-  if (nota.tipo === "vencida") {
-    await cerrarBotones(env, boton, plazo, TEXTOS.vozVencida);
-    registrar({ evento: "mensaje", chat, funcion: "voz_vencida" });
+  if (nota.tipo !== "texto") {
+    const usada = nota.tipo === "usada";
+    await cerrarBotones(env, boton, plazo, usada ? TEXTOS.vozUsada : TEXTOS.vozVencida);
+    registrar({ evento: "mensaje", chat, funcion: usada ? "voz_usada" : "voz_vencida" });
     return null;
   }
   // Los botones se quitan sin hacer esperar a la respuesta.

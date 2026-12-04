@@ -73,7 +73,7 @@ function botones(enviados: Enviado[]): { ok: string; no: string } {
   const [fila] = enviados.at(-1)!.reply_markup!.inline_keyboard;
   return { ok: fila![0]!.callback_data!, no: fila![1]!.callback_data! };
 }
-const pendientes = async () => filasDelChat(await hashChat(DUENO, SECRETO), "SELECT * FROM voz");
+const pendientes = async () => filasDelChat(await hashChat(DUENO, SECRETO), "SELECT * FROM voz WHERE texto <> ''");
 const gasto = () => gastoDelDiaMicro(env, AHORA);
 
 beforeEach(async () => {
@@ -264,7 +264,28 @@ describe("los botones", () => {
     await Promise.all([tocar(datos[a]), tocar(datos[b])]);
     expect(enviados).toHaveLength(2);
     expect(modelo.length).toBeLessThanOrEqual(1);
-    expect(telegram.filter((t) => t.cuerpo.text === TEXTOS.vozVencida)).toHaveLength(1);
+    const avisos = telegram.flatMap((t) => (t.cuerpo.text === undefined ? [] : [t.cuerpo.text]));
+    expect(avisos).toEqual(["Ya la estoy respondiendo."]);
+  });
+
+  test("una nota ya usada lo dice hasta los 10 minutos; después, que venció", async () => {
+    const { enviados, modelo, telegram } = red();
+    await enviarNota();
+    const { ok } = botones(enviados);
+    await tocar(ok);
+    const aviso = async (ms: number) => {
+      telegram.length = 0;
+      await tocar(ok, new Date(AHORA.getTime() + ms));
+      return telegram.find((t) => t.metodo === "answerCallbackQuery")!.cuerpo.text;
+    };
+    expect(await aviso(VIGENCIA_VOZ_MS - 1000)).toBe("Ya la estoy respondiendo.");
+    expect(await aviso(VIGENCIA_VOZ_MS)).toBe("Esa nota ya venció. Mándemela otra vez.");
+    expect(modelo).toHaveLength(1);
+    // Al sonar la alarma se borra también el id de la nota usada.
+    const chat = await hashChat(DUENO, SECRETO);
+    await filasDelChat(chat, "UPDATE voz SET en = 0");
+    await runDurableObjectAlarm(estadoDelChat(env, chat));
+    expect(await filasDelChat(chat, "SELECT id FROM voz")).toEqual([]);
   });
 
   test("el mismo toque entregado dos veces por Telegram se atiende una vez, sin aviso", async () => {
@@ -336,12 +357,13 @@ test("ni el audio ni el texto quedan en los registros (R6)", async () => {
   const primera = botones(enviados);
   await tocar(primera.ok);
   await tocar(primera.ok);
+  await tocar(primera.ok, new Date(AHORA.getTime() + VIGENCIA_VOZ_MS));
   await enviarNota();
   await tocar(botones(enviados).no);
   await enviarNota();
   await enviarNota();
   const todo = lineas.join("\n");
-  for (const funcion of ["voz_entendi", "voz_vencida", "voz_corregir", "voz_no_entendida"]) expect(todo).toContain(funcion);
+  for (const funcion of ["voz_entendi", "voz_usada", "voz_vencida", "voz_corregir", "voz_no_entendida"]) expect(todo).toContain(funcion);
   for (const texto of ["colibrí", "gracias,", "audio-inventado", FILE_ID, "file_1", TOKEN, String(DUENO), "toque-1", "clave-inventada", primera.ok]) {
     expect(todo).not.toContain(texto);
   }

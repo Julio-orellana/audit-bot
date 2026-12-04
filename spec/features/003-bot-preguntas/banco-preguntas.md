@@ -336,7 +336,7 @@ Mide la transcripción, no la respuesta: si lo transcrito trae las palabras que 
 - Cada frase se prueba dos veces: limpia y con ruido de fondo.
 - Los audios se generan con una voz sintética al correr el banco real. No hay grabaciones en el repositorio.
 - Un caso pasa si aparecen todas sus palabras clave, sin contar tildes ni signos.
-- **Para aprobar:** 90 % de los casos limpios y 80 % de los que llevan ruido (propuesta; se ajusta con la primera corrida real).
+- **Para aprobar:** 90 % de los casos limpios y 80 % de los que llevan ruido (Julio, 3/12/2026; por ahora).
 
 | # | Frase | Tiene que entender |
 | --- | --- | --- |

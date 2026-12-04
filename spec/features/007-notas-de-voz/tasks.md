@@ -11,6 +11,6 @@
 
 ## Entrega
 
-- [ ] T9. Julio: confirmar los textos nuevos.
+- [x] T9. Julio: confirmar los textos nuevos (3/12/2026).
 - [ ] T10. Julio: correr el banco de voz con el modelo real.
 - [ ] T11. Julio: desplegar producción y actualizar `allowed_updates` del webhook.

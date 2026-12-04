@@ -74,6 +74,7 @@ export const TEXTOS = {
   // ---- Notas de voz (007). Lo que se entendió sale con `entendi`.
   vozLarga: "La nota de voz es muy larga. Mándeme una de menos de un minuto.",
   vozNoEntendida: "No le entendí la nota de voz. ¿Me la manda otra vez o me lo escribe?",
+  vozUsada: "Ya la estoy respondiendo.",
   vozVencida: "Esa nota ya venció. Mándemela otra vez.",
   vozCorregir: "Cópielo, corríjalo y envíemelo.",
   botonCorrecto: "✅ Correcto",

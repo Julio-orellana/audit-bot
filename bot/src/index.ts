@@ -39,14 +39,14 @@ import { atenderProponer, ENCABEZADO_INTERNO, RUTA_PROPONER } from "./catalogo/i
 import { CRON_REPORTE, despacharReporte } from "./despachar";
 import { chatsAutorizados } from "./destinatarios";
 import type { Env } from "./env";
-import { aTiempo, estadoDelChat } from "./estado";
+import { aTiempo, estadoDelChat, type Entrega } from "./estado";
 import { revisarInventario } from "./inventario_bajo";
 import { LIMITES } from "./modelo";
 import { estadoDelPdf, pedirPdf } from "./pdf";
 import { responderPregunta, type OpcionesPregunta } from "./pregunta";
 import { hashChat, registrar, type Evento, type Registro } from "./registro";
 import { formatoPedido } from "./sinonimos";
-import { enviarMensaje, esUpdate, leerBytes, mostrarEscribiendo, type Boton, type Mensaje, type Plazo } from "./telegram";
+import { enviarMensaje, esUpdate, leerBytes, mostrarEscribiendo, type Boton, type Mensaje, type Plazo, type ResultadoEnvio } from "./telegram";
 import { noDisponible, TEXTOS } from "./textos";
 import { admitirMensaje, cotaDePregunta, leerTopes, MAX_PREGUNTA, reservarGasto, type Topes } from "./topes";
 import { atenderBoton, atenderNota } from "./voz";
@@ -127,7 +127,7 @@ export const PLAZO_ENTREGA_MS = 29_000;
 
 async function responder(
   env: Env, chatId: number, texto: string, chat: string, plazo: Plazo, extra?: Record<string, unknown>,
-): Promise<boolean> {
+): Promise<ResultadoEnvio> {
   const envio = await enviarMensaje(env, chatId, texto, plazo, extra);
   if (!envio.ok) {
     registrar({
@@ -136,7 +136,22 @@ async function responder(
       http: envio.http,
     });
   }
-  return envio.ok;
+  return envio;
+}
+
+/**
+ * Qué se sabe de una respuesta (A5-07). Es `rechazada` solo si Telegram contestó que no la entregó
+ * y nada de ella llegó al chat. Sin tiempo para enviarla tampoco se retoma: queda como `incierta`.
+ */
+export function entregaDe(envio: ResultadoEnvio): Entrega {
+  if (envio.ok) return "confirmada";
+  return envio.rechazado && !envio.parcial ? "rechazada" : "incierta";
+}
+
+/** Lo que se sabe de todas las respuestas de un mensaje: con una que llegó, o que pudo llegar, ya no es un rechazo. */
+function juntar(antes: Entrega | undefined, esta: Entrega): Entrega {
+  if (antes === "confirmada" || esta === "confirmada") return "confirmada";
+  return antes === "incierta" || esta === "incierta" ? "incierta" : "rechazada";
 }
 
 /**
@@ -176,7 +191,10 @@ export interface Turno {
   trabajo: Plazo;
   plazo: Plazo;
   topes: Topes;
-  /** Envía la respuesta y, a la vez, anota que el mensaje ya la tiene: si vuelve a llegar, no se retoma. */
+  /**
+   * Envía la respuesta y, a la vez, anota que el mensaje ya la tiene: si vuelve a llegar, no se
+   * retoma. Después anota cómo le fue (A5-07): solo si Telegram la rechazó se puede retomar, una vez.
+   */
   contestar(texto: string, extra?: Record<string, unknown>): Promise<boolean>;
 }
 
@@ -190,13 +208,26 @@ async function conTurno(
   const trabajo: Plazo = { vence: inicio + { ...LIMITES, ...opciones.limites }.totalMs, reloj };
   const plazo: Plazo = { vence: inicio + PLAZO_ENTREGA_MS, reloj };
   let chat: string | undefined;
+  /** Lo que se sabe de las respuestas de este mensaje, y lo que ya tiene anotado su objeto. */
+  let entrega: Entrega | undefined;
+  let anotada: Entrega | undefined;
+  const anotar = async (valor: Entrega) => {
+    try {
+      await aTiempo<void>(estadoDelChat(env, chat!).terminar(updateId, valor), plazo);
+      anotada = valor;
+    } catch {
+      registrar({ evento: "error", chat: chat!, codigo_error: "estado" });
+    }
+  };
   const contestar = async (texto: string, extra?: Record<string, unknown>): Promise<boolean> => {
-    const [entregado] = await Promise.all([
+    // Mientras sale, consta como incierta: si el trabajo se corta aquí, el mensaje no se retoma.
+    const [envio] = await Promise.all([
       responder(env, chatId, texto, chat!, plazo, extra),
-      aTiempo<void>(estadoDelChat(env, chat!).terminar(updateId), plazo)
-        .catch(() => registrar({ evento: "error", chat: chat!, codigo_error: "estado" })),
+      entrega === undefined || entrega === "rechazada" ? anotar("incierta") : undefined,
     ]);
-    return entregado;
+    entrega = juntar(entrega, entregaDe(envio));
+    if (entrega !== anotada) await anotar(entrega);
+    return envio.ok;
   };
   try {
     chat = await hashChat(chatId, env.TELEGRAM_WEBHOOK_SECRET);

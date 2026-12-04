@@ -12,18 +12,18 @@ import type { Env } from "../src/env";
 import { resolverPeriodo } from "../src/fechas";
 import { crearContexto } from "../src/herramientas";
 import { resolverCategorias } from "../src/herramientas/categorias";
-import { procesar, procesarBoton } from "../src/index";
+import { entregaDe, procesar, procesarBoton } from "../src/index";
 import { busquedaPrevia } from "../src/pregunta";
 import { hashChat } from "../src/registro";
-import { aTiempo, estadoDelChat, estadoGlobal } from "../src/estado";
+import { estadoDelChat, estadoGlobal } from "../src/estado";
 import { sugerir } from "../src/sugerencias";
 import { TEXTOS } from "../src/textos";
-import { gastoDelDiaMicro } from "../src/topes";
+import { gastoDelDiaMicro, leerTopes, liquidarGasto, reservarGasto } from "../src/topes";
 import { URL_TRANSCRIPCION } from "../src/transcripcion";
 import { CLAVE_CATALOGO, MAX_AUDIO_BYTES } from "../src/voz";
 import {
   ADMIN, DUENO, EXTRANO, SECRETO, TOKEN, URL_OPENAI, cuerpoDelProveedor,
-  env, filasGlobales, interceptarRed, llamar, solicitud, update,
+  env, filasDelChat, filasGlobales, interceptarRed, llamar, solicitud, update,
 } from "./utiles";
 
 const DIA = 86_400_000;
@@ -59,7 +59,8 @@ function red(config: {
   metadatos?: Record<string, unknown>;
   audio?: () => Response;
   transcripcion?: (numero: number) => Response | Promise<Response>;
-  envioOk?: boolean;
+  /** Lo que contesta `sendMessage`, según el número de envío. */
+  envio?: (numero: number) => Response | Promise<Response>;
 } = {}) {
   const envios: Envio[] = [];
   const formularios: FormData[] = [];
@@ -89,7 +90,7 @@ function red(config: {
     }
     if (metodo === "sendMessage") {
       envios.push(JSON.parse(String(init?.body)) as Envio);
-      if (config.envioOk === false) return Response.json({ ok: false }, { status: 403 });
+      if (config.envio) return config.envio(envios.length);
     }
     if (metodo === "editMessageReplyMarkup") ediciones.push(JSON.parse(String(init?.body)));
     return Response.json({ ok: true, result: {} });
@@ -315,6 +316,145 @@ test("otro dueño no agrega, quita ni reutiliza código de apodo como voz", asyn
   expect(await estadoGlobal(entorno).aprobados()).toEqual({ firmamento: 1 });
   const p = (await estadoDelChat(entorno, await hashChat(ADMIN, SECRETO)).propuestas())[0]!;
   expect(p.apodos.map((a) => a.apodo)).toEqual(["tempestita"]);
+});
+
+const RECHAZO = () => Response.json({ ok: false }, { status: 403 });
+const mensajesDelDueno = async () => filasDelChat(await hashChat(DUENO, SECRETO), "SELECT terminado, intento FROM mensajes");
+const masTarde = (ms: number) => new Date(AHORA.getTime() + ms);
+
+test("A5-07: una respuesta que Telegram rechazó se retoma si el mensaje vuelve a llegar, y una sola vez", async () => {
+  const r = red({ envio: RECHAZO });
+  await procesar(entorno, 60, mensaje(DUENO, "/ayuda"), AHORA);
+  expect(await mensajesDelDueno()).toEqual([{ terminado: 2, intento: 1 }]);
+  await procesar(entorno, 60, mensaje(DUENO, "/ayuda"), masTarde(61_000));
+  expect(r.envios).toHaveLength(2);
+  // El segundo rechazo ya no se retoma.
+  await procesar(entorno, 60, mensaje(DUENO, "/ayuda"), masTarde(122_000));
+  expect(r.envios).toHaveLength(2);
+  expect(await mensajesDelDueno()).toEqual([{ terminado: 2, intento: 2 }]);
+});
+
+test("A5-07: una respuesta que se retomó y llegó queda confirmada", async () => {
+  const r = red({ envio: (n) => (n === 1 ? RECHAZO() : Response.json({ ok: true, result: {} })) });
+  await procesar(entorno, 61, mensaje(DUENO, "/ayuda"), AHORA);
+  await procesar(entorno, 61, mensaje(DUENO, "/ayuda"), masTarde(1_000));
+  expect(r.envios).toHaveLength(2);
+  expect(await mensajesDelDueno()).toEqual([{ terminado: 3, intento: 2 }]);
+  await procesar(entorno, 61, mensaje(DUENO, "/ayuda"), masTarde(62_000));
+  expect(r.envios).toHaveLength(2);
+});
+
+test.each([
+  ["se perdió la respuesta de Telegram", () => Promise.reject(new Error("red")), 1],
+  ["Telegram contestó un 502", () => new Response("no es json", { status: 502 }), 1],
+  ["Telegram confirmó la entrega", () => Response.json({ ok: true, result: {} }), 3],
+])("A5-07: si %s, el mensaje no se vuelve a contestar", async (_caso, envio, terminado) => {
+  const r = red({ envio: envio as () => Response });
+  await procesar(entorno, 62, mensaje(DUENO, "/ayuda"), AHORA);
+  await procesar(entorno, 62, mensaje(DUENO, "/ayuda"), masTarde(61_000));
+  expect(r.envios).toHaveLength(1);
+  expect(await mensajesDelDueno()).toEqual([{ terminado, intento: 1 }]);
+});
+
+test("A5-07: un rechazo a medias, o sin tiempo para enviar, no es un rechazo confirmado", () => {
+  expect(entregaDe({ ok: false, http: 403, rechazado: true })).toBe("rechazada");
+  expect(entregaDe({ ok: false, http: 403, rechazado: true, parcial: true })).toBe("incierta");
+  expect(entregaDe({ ok: false, sinTiempo: true })).toBe("incierta");
+  expect(entregaDe({ ok: false })).toBe("incierta");
+  expect(entregaDe({ ok: true })).toBe("confirmada");
+});
+
+/** El env con un objeto global que tarda: cada reserva espera a `abrir`. `tardias` son las que llegaron al objeto de verdad. */
+function globalLento() {
+  let abrir!: () => void;
+  const barrera = new Promise<void>((resolver) => { abrir = resolver; });
+  const global = estadoGlobal(entorno);
+  const tardias: Promise<number>[] = [];
+  const lento = { ...entorno, GLOBAL: { getByName: () => ({
+    reservar: (...argumentos: Parameters<typeof global.reservar>) => {
+      const tardia = barrera.then(() => global.reservar(...argumentos));
+      tardias.push(tardia);
+      tardia.catch(() => undefined);
+      return tardia;
+    },
+    confirmar: (dia: string, id: string) => global.confirmar(dia, id),
+  }) } as unknown as Env["GLOBAL"] };
+  return { lento, abrir, tardias, global };
+}
+
+test("A5-08: una reserva que llega al objeto después de su plazo no se anota", async () => {
+  const { lento, abrir, tardias, global } = globalLento();
+  await expect(reservarGasto(lento, AHORA, leerTopes(entorno), "reserva-tardia", 4_500, { vence: Date.now() + 30 }))
+    .rejects.toThrow("estado_tiempo");
+  await new Promise((resolver) => setTimeout(resolver, 10));
+  abrir();
+  await expect(tardias[0]).rejects.toThrow("estado_tarde");
+  expect(await global.gasto("2026-12-04")).toBe(0);
+  expect(await filasGlobales("SELECT id FROM cargos UNION ALL SELECT id FROM reservas")).toEqual([]);
+});
+
+test("A5-08: sin plazo ya vencido, la operación ni se envía al objeto", async () => {
+  const { lento, tardias } = globalLento();
+  await expect(reservarGasto(lento, AHORA, leerTopes(entorno), "sin-tiempo", 4_500, { vence: Date.now() - 1 }))
+    .rejects.toThrow("estado_tiempo");
+  expect(tardias).toHaveLength(0);
+});
+
+test("A5-08: una reserva que nadie confirmó deja de contar y se borra; una confirmada se queda", async () => {
+  const global = estadoGlobal(entorno);
+  const dia = "2026-12-04";
+  // Llegó a tiempo al objeto, pero su respuesta se perdió: nadie la confirma ni la liquida.
+  expect(await global.reservar(dia, "sin-confirmar", 4_500, 4_500, Date.now() + 5_000)).toBe(4_500);
+  expect(await global.gasto(dia)).toBe(4_500);
+  expect(await global.reservar(dia, "otra", 4_500, 4_500)).toBe(0);
+  // Pasa el minuto de espera.
+  await filasGlobales("UPDATE reservas SET caduca = 0");
+  expect(await global.gasto(dia)).toBe(0);
+
+  // La que sí recibió quien la pidió queda como cargo, pase el tiempo que pase.
+  expect(await reservarGasto(entorno, AHORA, { ...leerTopes(entorno), presupuestoUsd: 0.0045 }, "confirmada", 4_500)).toBe(4_500);
+  expect(await filasGlobales("SELECT id FROM reservas")).toEqual([]);
+  expect(await filasGlobales("SELECT id, micro FROM cargos")).toEqual([{ id: "confirmada", micro: 4_500 }]);
+  expect(await global.gasto(dia)).toBe(4_500);
+});
+
+test("A5-08: una reserva sin confirmar que sí se usó queda en lo que costó al liquidarla", async () => {
+  const global = estadoGlobal(entorno);
+  await global.reservar("2026-12-04", "usada", 4_500, 500_000);
+  await filasGlobales("UPDATE reservas SET caduca = 0");
+  await liquidarGasto(entorno, AHORA, "usada", 0.0012);
+  expect(await filasGlobales("SELECT id, micro FROM cargos UNION ALL SELECT id, micro FROM reservas")).toEqual([{ id: "usada", micro: 1_200 }]);
+});
+
+/** El mensaje con que falla una llamada a un objeto. Con `expect(...).rejects`, el resultado de una llamada RPC deja rechazos sin atender. */
+const falla = async (operacion: () => Promise<unknown>) => {
+  try {
+    await operacion();
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
+};
+
+test("A5-08: fuera de plazo no se gasta la aclaración ni la nota de voz, ni se admite el mensaje", async () => {
+  const chat = await hashChat(DUENO, SECRETO);
+  const estado = estadoDelChat(entorno, chat);
+  const vencido = Date.now() - 1;
+  await estado.guardarAclaracion("aclaración de prueba", null);
+  expect(await falla(() => estado.tomarAclaracion(vencido))).toBe("estado_tarde");
+  expect(await estado.tomarAclaracion(Date.now() + 5_000)).toBe("aclaración de prueba");
+
+  await estado.guardarVoz("0123456789abcdef", "marcador de voz", AHORA.getTime());
+  expect(await falla(() => estado.tomarVoz("0123456789abcdef", "ok", 80, AHORA.getTime(), vencido))).toBe("estado_tarde");
+  expect(await estado.tomarVoz("0123456789abcdef", "ok", 80, AHORA.getTime(), Date.now() + 5_000)).toEqual({ tipo: "texto", texto: "marcador de voz" });
+  expect(await falla(() => estado.guardarVoz("fedcba9876543210", "otra", AHORA.getTime(), vencido))).toBe("estado_tarde");
+  expect(await falla(() => estado.guardarAclaracion("tardía", null, vencido))).toBe("estado_tarde");
+
+  const nuevo = { updateId: 81, en: AHORA.getTime(), dia: "2026-12-04", minuto: "09:00", maxDia: 40, maxMinuto: 6 };
+  expect(await falla(() => estado.admitir(nuevo, vencido))).toBe("estado_tarde");
+  expect(await filasDelChat(chat, "SELECT update_id FROM mensajes WHERE update_id = 81")).toEqual([]);
+  expect(await filasDelChat(chat, "SELECT id FROM voz")).toEqual([{ id: "0123456789abcdef" }]);
+  expect(await filasDelChat(chat, "SELECT valor FROM aclaracion")).toEqual([]);
 });
 
 test("sugerencias: se ocultan nombres inactivos y los datos numéricos", async () => {

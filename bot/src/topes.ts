@@ -7,7 +7,7 @@
  * por la misma plaza ni reservan el mismo saldo (A2-04).
  */
 import type { Env } from "./env";
-import { aTiempo, estadoDelChat, estadoGlobal, type Admision } from "./estado";
+import { aTiempo, conVencimiento, estadoDelChat, estadoGlobal, type Admision } from "./estado";
 import type { Plazo } from "./telegram";
 
 export const POR_DEFECTO = {
@@ -100,9 +100,9 @@ export function momentoGuatemala(ahora: Date): { dia: string; minuto: string } {
  * dos entregas del mismo update, o dos mensajes por la última plaza, no pasan los dos.
  */
 export function admitirMensaje(env: Env, chat: string, updateId: number, ahora: Date, topes: Topes, plazo?: Plazo): Promise<Admision> {
-  return aTiempo<Admision>(estadoDelChat(env, chat).admitir({
+  return conVencimiento<Admision>((vence) => estadoDelChat(env, chat).admitir({
     updateId, en: ahora.getTime(), ...momentoGuatemala(ahora), maxDia: topes.mensajesDia, maxMinuto: topes.mensajesMinuto,
-  }), plazo);
+  }, vence), plazo);
 }
 
 // ------------------------------------------------------------------ gasto del día (A2-04 y A2-05)
@@ -155,12 +155,21 @@ export function costoUsd(tokensEntrada: number, tokensSalida: number, topes: Top
  *
  * Sumar los cargos y anotar la reserva es una sola operación: dos preguntas simultáneas no
  * reservan el mismo saldo. Cada pregunta tiene su cargo (`id`), y repetirlo no lo cuenta dos veces.
+ *
+ * La reserva lleva su vencimiento y se confirma al recibirla (A5-08). Si la espera se acaba
+ * antes, el objeto no la anota; y si la anotó pero su respuesta se perdió, nadie la confirma y
+ * deja de contar sola (`EstadoGlobal.reservar`). Si es la confirmación la que no llega, la
+ * pregunta sigue: al liquidarla queda anotado lo que costó.
  */
 export async function reservarGasto(
   env: Env, ahora: Date, topes: Topes, id: string, cotaMicro: number, plazo?: Plazo,
 ): Promise<number> {
   const presupuesto = Math.round(topes.presupuestoUsd * MICRO);
-  return aTiempo<number>(estadoGlobal(env).reservar(momentoGuatemala(ahora).dia, id, Math.ceil(cotaMicro), presupuesto), plazo);
+  const { dia } = momentoGuatemala(ahora);
+  const global = estadoGlobal(env);
+  const micro = await conVencimiento<number>((vence) => global.reservar(dia, id, Math.ceil(cotaMicro), presupuesto, vence), plazo);
+  if (micro > 0) await aTiempo<boolean>(global.confirmar(dia, id), plazo).catch(() => false);
+  return micro;
 }
 
 /**

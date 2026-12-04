@@ -10,7 +10,7 @@ import { aprenderVoz } from "./aprendizaje";
 import { leerAprobados } from "./catalogo/aprobados";
 import { abrirLector } from "./consultas";
 import type { Env } from "./env";
-import { aTiempo, estadoDelChat, type AccionVoz, type NotaTomada } from "./estado";
+import { aTiempo, conVencimiento, estadoDelChat, type AccionVoz, type NotaTomada } from "./estado";
 import type { Turno } from "./index";
 import type { ErrorModelo } from "./modelo";
 import { registrar } from "./registro";
@@ -152,7 +152,7 @@ export async function atenderNota(turno: Turno, audio: AudioRecibido, cargo: str
   if (texto.length > MAX_PREGUNTA) return terminar(TEXTOS.muyLargo, "muy_largo");
 
   const id = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  await aTiempo<void>(estadoDelChat(env, chat).guardarVoz(id, texto, ahora.getTime()), trabajo);
+  await conVencimiento<void>((vence) => estadoDelChat(env, chat).guardarVoz(id, texto, ahora.getTime(), vence), trabajo);
   const boton = (text: string, accion: "ok" | "no") => ({ text, callback_data: `voz:${accion}:${id}:${chat}` });
   return terminar(entendi(texto), "voz_entendi", {
     reply_markup: { inline_keyboard: [[boton(TEXTOS.botonCorrecto, "ok"), boton(TEXTOS.botonCorregir, "no")]] },
@@ -170,7 +170,9 @@ export async function atenderBoton(turno: Turno, boton: Boton): Promise<string |
   const [, accion, id, dueno] = DATOS.exec(boton.data) ?? [];
   if (id === undefined || dueno !== chat) return null;
 
-  const nota = await aTiempo<NotaTomada>(estadoDelChat(env, chat).tomarVoz(id, accion as AccionVoz, updateId, ahora.getTime()), trabajo);
+  const nota = await conVencimiento<NotaTomada>(
+    (vence) => estadoDelChat(env, chat).tomarVoz(id, accion as AccionVoz, updateId, ahora.getTime(), vence), trabajo,
+  );
   if (nota.tipo === "duplicado") {
     registrar({ evento: "duplicado", chat });
     return null;

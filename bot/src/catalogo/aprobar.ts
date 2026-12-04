@@ -266,7 +266,7 @@ export async function revisarApodos(env: Env, ahora = new Date()): Promise<void>
     for (const p of await aTiempo(estado.propuestas())) {
       const dias = (diaDe(ahora.getTime()) - diaDe(p.creada)) / DIA_MS;
       if (!p.abierta || dias < DIAS_RECORDATORIO) continue;
-      if (dias >= DIAS_ARCHIVO) await aTiempo(estado.cerrarPropuesta(p.codigo));
+      if (dias >= DIAS_ARCHIVO) await aTiempo<Propuesta | null>(estado.cerrarPropuesta(p.codigo));
       else if (admin !== null && !p.recordada) {
         const botones = { reply_markup: { inline_keyboard: botonesDe(p.codigo, p) } };
         const envio = await enviarMensaje(env, admin, `${TEXTOS_APODOS.recordatorio}\n\n${p.texto}`, plazo, botones);

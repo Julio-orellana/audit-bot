@@ -10,7 +10,7 @@
 import { PALABRAS_CLAVE } from "./aclaracion";
 import { adminConDatos } from "./destinatarios";
 import type { Env } from "./env";
-import { aTiempo, estadoDelChat, estadoGlobal, VIGENCIA_VOZ_MS, type PreguntaCifrada } from "./estado";
+import { aTiempo, conVencimiento, estadoDelChat, estadoGlobal, VIGENCIA_VOZ_MS, type PreguntaCifrada } from "./estado";
 import { ahoraEnGuatemala, fechaCorta } from "./formato";
 import type { Turno } from "./index";
 import { sinPlural } from "./normalizar";
@@ -186,10 +186,9 @@ async function guardar(
     const estado = estadoGlobal(env);
     const ultima = await aTiempo<{ id: number; valor: ArrayBuffer } | null>(estado.ultimaPregunta(chat, ahora.getTime()), plazo);
     const { nueva, anterior } = decidir(ultima && await descifrar(llave, ultima.valor));
-    await aTiempo<void>(estado.anotarPregunta(
-      chat, nueva ? await fila(nueva) : null,
-      ultima === null || anterior === undefined ? null : { id: ultima.id, cambio: anterior && await fila(anterior) },
-    ), plazo);
+    const filaNueva = nueva ? await fila(nueva) : null;
+    const cambio = ultima === null || anterior === undefined ? null : { id: ultima.id, cambio: anterior && await fila(anterior) };
+    await conVencimiento<void>((vence) => estado.anotarPregunta(chat, filaNueva, cambio, vence), plazo);
   } catch {
     registrar({ evento: "error", chat, codigo_error: "estado" });
   }
@@ -293,7 +292,7 @@ export async function atenderComandoAprendizaje(turno: Turno, mensaje: string): 
   }
   const texto = await enviarCopia(env, chatId, ahora, plazo);
   if (texto !== null) await contestar(texto);
-  else await aTiempo<void>(estadoDelChat(env, chat).terminar(updateId), plazo);
+  else await aTiempo<void>(estadoDelChat(env, chat).terminar(updateId, "confirmada"), plazo);
   return true;
 }
 

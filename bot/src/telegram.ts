@@ -140,9 +140,10 @@ export function partirMensaje(texto: string, limite = LIMITE_MENSAJE): string[] 
  *   - `rechazado`: Telegram contestó que NO lo entregó (HTTP 4xx, o un JSON con `ok: false`);
  *   - ninguno de los dos: no se sabe. La petición salió y la respuesta se perdió, llegó cortada o
  *     no era la de Telegram. El mensaje pudo llegar.
- * `http` es el código de la respuesta, si la hubo.
+ * `http` es el código de la respuesta, si la hubo. `parcial`: el texto iba en varios mensajes y
+ * alguno anterior sí se entregó.
  */
-export type ResultadoEnvio = { ok: true } | { ok: false; http?: number; sinTiempo?: true; rechazado?: true };
+export type ResultadoEnvio = { ok: true } | { ok: false; http?: number; sinTiempo?: true; rechazado?: true; parcial?: true };
 
 /**
  * Regla del proyecto (`spec/constitution/mission.md`): ningún texto que vea el usuario lleva
@@ -227,9 +228,10 @@ export async function enviarMensaje(
 ): Promise<ResultadoEnvio> {
   const url = `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`;
   const reloj = plazo?.reloj ?? Date.now;
-  for (const trozo of partirMensaje(comillasRectas(texto))) {
+  for (const [i, trozo] of partirMensaje(comillasRectas(texto)).entries()) {
+    const parcial = i > 0 && { parcial: true as const };
     const tiempo = plazo === undefined ? TIEMPO_ENVIO_MS : Math.min(TIEMPO_ENVIO_MS, Math.floor(plazo.vence - reloj()));
-    if (tiempo <= 0) return { ok: false, sinTiempo: true };
+    if (tiempo <= 0) return { ok: false, sinTiempo: true, ...parcial };
     let respuesta: Response;
     try {
       respuesta = await fetch(url, {
@@ -240,13 +242,13 @@ export async function enviarMensaje(
       });
     } catch {
       // El mensaje del error puede traer la URL, y la URL lleva el token: no se propaga.
-      return { ok: false };
+      return { ok: false, ...parcial };
     }
     // Leer el cuerpo, con tope, también libera la conexión.
     const ok = await okDeLaRespuesta(respuesta);
     if (respuesta.ok && ok === true) continue;
     const rechazado = ok === false || (respuesta.status >= 400 && respuesta.status < 500);
-    return { ok: false, http: respuesta.status, ...(rechazado && { rechazado: true as const }) };
+    return { ok: false, http: respuesta.status, ...(rechazado && { rechazado: true as const }), ...parcial };
   }
   return { ok: true };
 }

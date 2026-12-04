@@ -493,12 +493,13 @@ describe("el disparo (T8)", () => {
     expect(red.textos).toHaveLength(1);
   });
 
-  test("sin tiempo para pedirlo, no se dispara", async () => {
+  test("sin tiempo para pedirlo, no se anota ni se dispara", async () => {
     const red = simular();
-    await pedirPdf(entorno, {
+    await expect(pedirPdf(entorno, {
       chatId: DUENO, chat: await hashChat(DUENO, SECRETO), id: "1", pedido: PEDIDO, ahora: AHORA, plazo: { vence: Date.now() + 3_900 },
-    });
+    })).rejects.toThrow("estado_tiempo");
     expect(red.disparos).toEqual([]);
+    expect(await filasGlobales("SELECT id FROM pdf")).toEqual([]);
   });
 });
 

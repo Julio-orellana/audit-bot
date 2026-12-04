@@ -82,7 +82,7 @@ describe("enviarMensaje: cuándo consta una entrega", () => {
     let n = 0;
     const destinos = telegramContesta(() => Response.json({ ok: ++n < 2 }));
     expect(await enviarMensaje(env, DUENO, `${"a".repeat(4000)} ${"b".repeat(4000)} ${"c".repeat(4000)}`))
-      .toEqual({ ok: false, http: 200, rechazado: true });
+      .toEqual({ ok: false, http: 200, rechazado: true, parcial: true });
     expect(destinos).toHaveLength(2);
   });
 });

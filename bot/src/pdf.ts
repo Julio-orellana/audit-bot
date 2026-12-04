@@ -9,7 +9,7 @@
  */
 import { avisarAJulio, despachar, URL_DESPACHO_PDF } from "./despachar";
 import type { Env } from "./env";
-import { aTiempo, estadoGlobal, type PdfPedido, type TopePdf } from "./estado";
+import { aTiempo, conVencimiento, estadoGlobal, type PdfPedido, type TopePdf } from "./estado";
 import { escribirEmitido, firmar, referencia, secretoDeFirma, type Entradas } from "./firma";
 import { ahoraEnGuatemala, periodoCorto } from "./formato";
 import type { Resultado } from "./herramientas/pedir_pdf";
@@ -110,9 +110,9 @@ export async function pedirPdf(env: Env, solicitud: SolicitudPdf): Promise<Respu
   // Lo que se espere aquí deja tiempo para el aviso y la respuesta.
   const plazoEstado = { ...plazo, vence: plazo.vence - RESERVA_AVISO_MS };
   const global = estadoGlobal(env);
-  const tope = await aTiempo<TopePdf | null>(global.anotarPdf(
+  const tope = await conVencimiento<TopePdf | null>((vence) => global.anotarPdf(
     { id, chat, dia: momentoGuatemala(ahora).dia, en: ahora.getTime(), nombres, desde, hasta },
-    { porChat: MAX_POR_CHAT, entreTodos: MAX_ENTRE_TODOS, enCursoMs: EN_CURSO_MS },
+    { porChat: MAX_POR_CHAT, entreTodos: MAX_ENTRE_TODOS, enCursoMs: EN_CURSO_MS }, vence,
   ), plazoEstado).catch((error: unknown) => {
     // Pudo quedar anotado aunque la respuesta no llegara: este pedido no va a salir.
     global.soltarPdf(id).catch(() => undefined);

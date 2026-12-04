@@ -13,10 +13,12 @@
  * se mezclan: la segunda ve lo que escribió la primera. Los apodos aprobados están en KV y sí
  * esperan: `cambiarAprobados` los atiende en fila.
  *
- * La hora y el día llegan en cada llamada: los objetos no tienen reloj propio. Lo vencido se
- * borra al escribir. Nunca se guarda el id de un chat ni texto de la conversación, con dos
- * excepciones: lo transcrito de una nota de voz, mientras el dueño lo confirma (007 R4), y las
- * preguntas del modo aprendizaje, que llegan ya cifradas (008).
+ * La hora y el día de los datos llegan en cada llamada. El reloj del objeto se usa solo para
+ * tres cosas: no aplicar un efecto que llega después de su plazo (`vigente`), soltar una reserva
+ * que nadie confirmó (`reservar`) y las alarmas. Lo vencido se borra al escribir. Nunca se guarda
+ * el id de un chat ni texto de la conversación, con dos excepciones: lo transcrito de una nota de
+ * voz, mientras el dueño lo confirma (007 R4), y las preguntas del modo aprendizaje, que llegan
+ * ya cifradas (008).
  */
 import { DurableObject } from "cloudflare:workers";
 import type { Apodo } from "./catalogo/proponer";
@@ -29,18 +31,51 @@ import type { Plazo } from "./telegram";
 /** Lo más que se espera una operación de estado, aunque quede más tiempo del mensaje. */
 export const TIEMPO_ESTADO_MS = 5_000;
 
-/** Espera una operación de estado (Durable Object o KV) sin pasar del vencimiento del mensaje. Lanza si no llegó. */
-export async function aTiempo<T>(operacion: Promise<T>, plazo?: Plazo): Promise<T> {
-  const ms = plazo === undefined ? TIEMPO_ESTADO_MS : Math.min(TIEMPO_ESTADO_MS, plazo.vence - (plazo.reloj ?? Date.now)());
+/** Los milisegundos que se espera una operación de estado con este plazo. */
+function espera(plazo?: Plazo): number {
+  return Math.max(0, plazo === undefined ? TIEMPO_ESTADO_MS : Math.min(TIEMPO_ESTADO_MS, plazo.vence - (plazo.reloj ?? Date.now)()));
+}
+
+async function carrera<T>(operacion: () => Promise<T>, ms: number): Promise<T> {
   let temporizador: ReturnType<typeof setTimeout> | undefined;
   const limite = new Promise<never>((_, rechazar) => {
-    temporizador = setTimeout(() => rechazar(new Error("estado_tiempo")), Math.max(0, ms));
+    temporizador = setTimeout(() => rechazar(new Error("estado_tiempo")), ms);
   });
   try {
-    return await Promise.race([operacion, limite]);
+    return await Promise.race([operacion(), limite]);
   } finally {
     clearTimeout(temporizador);
   }
+}
+
+/**
+ * Espera una operación de estado (Durable Object o KV) sin pasar del vencimiento del mensaje. Lanza
+ * si no llegó. Es para leer, o para lo que conviene que se aplique aunque llegue tarde (liquidar un
+ * gasto, anotar una entrega). Lo que no debe aplicarse tarde va con `conVencimiento`.
+ */
+export function aTiempo<T>(operacion: Promise<T>, plazo?: Plazo): Promise<T> {
+  return carrera(() => operacion, espera(plazo));
+}
+
+/**
+ * Como `aTiempo`, para una operación que CAMBIA algo y cuyo efecto no sirve si llega tarde (A5-08).
+ * Dejar de esperar no detiene la operación: podría aplicarse cuando quien la pidió ya siguió sin
+ * ella. Por eso la operación recibe el instante en que vence esta espera y se lo entrega al
+ * objeto, que no aplica nada pasado ese instante (`vigente`). Sin tiempo, ni se llama.
+ */
+export function conVencimiento<T>(operacion: (vence: number) => Promise<T>, plazo?: Plazo): Promise<T> {
+  const ms = espera(plazo);
+  if (ms <= 0) return Promise.reject(new Error("estado_tiempo"));
+  // El plazo puede venir de un reloj simulado: al objeto le llega en el reloj de verdad.
+  return carrera(() => operacion(Date.now() + ms), ms);
+}
+
+/**
+ * Dentro de un objeto: un efecto que llega después de su plazo no se aplica (A5-08). Quien lo
+ * pidió dejó de esperarlo en ese instante y ya contestó sin él. Sin `vence` no hay plazo.
+ */
+function vigente(vence: number | undefined): void {
+  if (vence !== undefined && Date.now() > vence) throw new Error("estado_tarde");
 }
 
 // ------------------------------------------------------------------ un objeto por chat
@@ -54,6 +89,18 @@ const RECORDAR_MENSAJE_MS = 86_400_000;
 export const ABANDONADO_MS = 60_000;
 /** Cuántas veces se intenta un mismo mensaje, contando la primera. */
 const MAX_INTENTOS = 2;
+
+/**
+ * Lo que se sabe de la respuesta a un mensaje (A5-07):
+ *   - `confirmada`: Telegram confirmó que la entregó;
+ *   - `rechazada`: Telegram contestó que NO la entregó, y nada de ella llegó al chat;
+ *   - `incierta`: se empezó a enviar y no consta ni lo uno ni lo otro. Pudo llegar.
+ * Solo una rechazada se retoma si Telegram vuelve a entregar el mensaje, y una sola vez: lo
+ * incierto no se reenvía a ciegas.
+ */
+export type Entrega = "confirmada" | "rechazada" | "incierta";
+/** `terminado` en la tabla `mensajes`: 0 es sin respuesta todavía. El 1 es también el «terminado» de antes de A5-07. */
+const TERMINADO: Record<Entrega, number> = { incierta: 1, rechazada: 2, confirmada: 3 };
 
 export interface MensajeNuevo {
   updateId: number;
@@ -129,16 +176,19 @@ export class EstadoChat extends DurableObject<Env> {
    * Admite un mensaje una sola vez y lo cuenta. Con el cupo ya cerrado y el aviso ya dado no
    * escribe nada (A2-15). El que pasa el tope sí se cuenta, y con él se avisa.
    */
-  admitir(m: MensajeNuevo): Admision {
+  admitir(m: MensajeNuevo, vence?: number): Admision {
+    vigente(vence);
     const { sql } = this.ctx.storage;
     const previo = sql.exec<{ en: number; intento: number; terminado: number }>(
       "SELECT en, intento, terminado FROM mensajes WHERE update_id = ?", m.updateId,
     ).toArray()[0];
     if (previo !== undefined) {
-      const abandonado = previo.terminado === 0 && previo.intento < MAX_INTENTOS && m.en - previo.en >= ABANDONADO_MS;
-      if (!abandonado) return { tipo: "duplicado" };
+      // Se retoma el que quedó abandonado sin respuesta y el que Telegram rechazó (A5-07). El de
+      // entrega confirmada o incierta, no.
+      const pendiente = previo.terminado === 0 ? m.en - previo.en >= ABANDONADO_MS : previo.terminado === TERMINADO.rechazada;
+      if (!pendiente || previo.intento >= MAX_INTENTOS) return { tipo: "duplicado" };
       // Ya se contó la primera vez: no vuelve a gastar cupo.
-      sql.exec("UPDATE mensajes SET en = ?, intento = intento + 1 WHERE update_id = ?", m.en, m.updateId);
+      sql.exec("UPDATE mensajes SET en = ?, intento = intento + 1, terminado = 0 WHERE update_id = ?", m.en, m.updateId);
       return { tipo: "admitido", intento: previo.intento + 1 };
     }
 
@@ -159,16 +209,22 @@ export class EstadoChat extends DurableObject<Env> {
     return motivo === null ? { tipo: "admitido", intento: 1 } : { tipo: "tope", motivo, avisar: true };
   }
 
-  /** El mensaje ya tiene respuesta: no se retoma. */
-  terminar(updateId: number): void {
-    this.ctx.storage.sql.exec("UPDATE mensajes SET terminado = 1 WHERE update_id = ?", updateId);
+  /**
+   * Anota qué se sabe de la respuesta del mensaje. Al empezar a enviarla queda `incierta`, y ya
+   * no se retoma; después, lo que haya contestado Telegram. Una confirmada no cambia más.
+   */
+  terminar(updateId: number, entrega: Entrega = "incierta"): void {
+    this.ctx.storage.sql.exec(
+      "UPDATE mensajes SET terminado = ? WHERE update_id = ? AND terminado <> ?", TERMINADO[entrega], updateId, TERMINADO.confirmada,
+    );
   }
 
   /**
    * Guarda la aclaración pendiente. Con `updateId`, solo si ese sigue siendo el último
    * mensaje del chat (A2-08): comprobarlo y guardar es una sola operación.
    */
-  guardarAclaracion(valor: string, updateId: number | null): boolean {
+  guardarAclaracion(valor: string, updateId: number | null, vence?: number): boolean {
+    vigente(vence);
     const { sql } = this.ctx.storage;
     const posteriores = sql.exec(
       "SELECT 1 FROM mensajes WHERE orden > (SELECT orden FROM mensajes WHERE update_id = ?) LIMIT 1", updateId,
@@ -178,13 +234,18 @@ export class EstadoChat extends DurableObject<Env> {
     return true;
   }
 
-  /** Lee y borra la aclaración pendiente: de dos mensajes simultáneos, la recibe uno. */
-  tomarAclaracion(): string | null {
+  /**
+   * Lee y borra la aclaración pendiente: de dos mensajes simultáneos, la recibe uno. Pasado el
+   * plazo no la gasta: el mensaje ya siguió como pregunta nueva y la aclaración queda para el siguiente.
+   */
+  tomarAclaracion(vence?: number): string | null {
+    vigente(vence);
     return this.ctx.storage.sql.exec<{ valor: string }>("DELETE FROM aclaracion RETURNING valor").toArray()[0]?.valor ?? null;
   }
 
   /** Guarda el texto de una nota de voz hasta que el dueño lo confirme. La alarma lo borra si nadie lo toca. */
-  async guardarVoz(id: string, texto: string, en: number): Promise<void> {
+  async guardarVoz(id: string, texto: string, en: number, vence?: number): Promise<void> {
+    vigente(vence);
     this.ctx.storage.sql.exec("INSERT INTO voz (id, texto, en) VALUES (?, ?, ?)", id, texto, en);
     // Si ya hay una alarma es de una nota anterior; al sonar, se programa la de la siguiente.
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(en + VIGENCIA_VOZ_MS);
@@ -196,7 +257,8 @@ export class EstadoChat extends DurableObject<Env> {
    * anotado como mensaje del chat, sin día ni minuto: no gasta cupo, y sirve para reconocer un
    * toque repetido y para saber cuál fue el último mensaje (`guardarAclaracion`).
    */
-  tomarVoz(id: string, accion: AccionVoz, updateId: number, en: number): NotaTomada {
+  tomarVoz(id: string, accion: AccionVoz, updateId: number, en: number, vence?: number): NotaTomada {
+    vigente(vence);
     const { sql } = this.ctx.storage;
     if (sql.exec("SELECT 1 FROM mensajes WHERE update_id = ?", updateId).toArray().length > 0) return { tipo: "duplicado" };
     sql.exec(
@@ -321,6 +383,12 @@ export interface PreguntaCifrada {
 
 export const MAX_PREGUNTAS = 500;
 
+/**
+ * Cuánto espera una reserva a que la confirmen o la liquiden (A5-08). Más de lo que vive el
+ * trabajo que la pidió: Cloudflare corta `waitUntil` a los 30 s.
+ */
+export const SIN_CONFIRMAR_MS = 60_000;
+
 /** En KV: `{ apodo: producto_id }`. Se puede restaurar con wrangler (`bot/README.md`). */
 export const CLAVE_APROBADOS = "sinonimos:aprobados";
 export const PREFIJO_RESPALDO = "sinonimos:respaldo:";
@@ -341,6 +409,9 @@ export class EstadoGlobal extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS cargos (
         dia TEXT NOT NULL, id TEXT NOT NULL, micro INTEGER NOT NULL, PRIMARY KEY (dia, id)
       ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS reservas (
+        dia TEXT NOT NULL, id TEXT NOT NULL, micro INTEGER NOT NULL, caduca INTEGER NOT NULL, PRIMARY KEY (dia, id)
+      ) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS pdf (
         id TEXT PRIMARY KEY, chat TEXT NOT NULL, dia TEXT NOT NULL, en INTEGER NOT NULL,
         nombres TEXT NOT NULL, desde TEXT NOT NULL, hasta TEXT NOT NULL
@@ -351,22 +422,53 @@ export class EstadoGlobal extends DurableObject<Env> {
     `);
   }
 
-  /** Suma de los cargos del día (liquidados y reservas abiertas), en millonésimas de USD. */
+  /**
+   * Suma de los cargos del día (los liquidados y las reservas abiertas), en millonésimas de USD.
+   * Una reserva sin confirmar que ya caducó no cuenta.
+   */
   gasto(dia: string): number {
-    return this.ctx.storage.sql.exec<{ total: number }>("SELECT COALESCE(SUM(micro), 0) AS total FROM cargos WHERE dia = ?", dia).one().total;
+    const { sql } = this.ctx.storage;
+    const cargos = sql.exec<{ total: number }>("SELECT COALESCE(SUM(micro), 0) AS total FROM cargos WHERE dia = ?", dia).one().total;
+    const reservas = sql.exec<{ total: number }>(
+      "SELECT COALESCE(SUM(micro), 0) AS total FROM reservas WHERE dia = ? AND caduca > ?", dia, Date.now(),
+    ).one().total;
+    return cargos + reservas;
   }
 
-  /** Reserva lo que quede del presupuesto, hasta `cota`. 0 si ya no queda: entonces no escribe. */
-  reservar(dia: string, id: string, cota: number, presupuesto: number): number {
+  /**
+   * Reserva lo que quede del presupuesto, hasta `cota`. 0 si ya no queda: entonces no escribe.
+   *
+   * La reserva queda SIN CONFIRMAR (A5-08): quien la pidió la confirma al recibirla (`confirmar`)
+   * o la cambia por lo que costó (`cargar`). Si su respuesta se perdió, nadie hace ni lo uno ni lo
+   * otro, y a los `SIN_CONFIRMAR_MS` deja de contar y se borra. Pasado `vence` no se anota.
+   */
+  reservar(dia: string, id: string, cota: number, presupuesto: number, vence?: number): number {
+    vigente(vence);
+    const { sql } = this.ctx.storage;
+    const ahora = Date.now();
+    sql.exec("DELETE FROM reservas WHERE caduca <= ?", ahora);
+    // Repetirla no la cuenta dos veces.
+    sql.exec("DELETE FROM reservas WHERE dia = ? AND id = ?", dia, id);
+    sql.exec("DELETE FROM cargos WHERE dia = ? AND id = ?", dia, id);
     const micro = Math.min(presupuesto - this.gasto(dia), cota);
     if (!(micro > 0)) return 0;
-    this.cargar(dia, id, micro);
+    sql.exec("INSERT INTO reservas (dia, id, micro, caduca) VALUES (?, ?, ?, ?)", dia, id, micro, ahora + SIN_CONFIRMAR_MS);
     return micro;
   }
 
-  /** Deja el cargo `id` en `micro`; con 0, lo borra. Repetirlo no lo cuenta dos veces. */
+  /** Quien pidió la reserva la recibió: queda como cargo hasta que se liquide. `false` si ya no estaba. */
+  confirmar(dia: string, id: string): boolean {
+    const { sql } = this.ctx.storage;
+    const fila = sql.exec<{ micro: number }>("DELETE FROM reservas WHERE dia = ? AND id = ? RETURNING micro", dia, id).toArray()[0];
+    if (fila === undefined) return false;
+    this.cargar(dia, id, fila.micro);
+    return true;
+  }
+
+  /** Deja el cargo `id` en `micro`; con 0, lo borra. Repetirlo no lo cuenta dos veces. Cierra su reserva, confirmada o no. */
   cargar(dia: string, id: string, micro: number): void {
     const { sql } = this.ctx.storage;
+    sql.exec("DELETE FROM reservas WHERE dia = ? AND id = ?", dia, id);
     if (micro <= 0) {
       sql.exec("DELETE FROM cargos WHERE dia = ? AND id = ?", dia, id);
       return;
@@ -376,7 +478,8 @@ export class EstadoGlobal extends DurableObject<Env> {
   }
 
   /** Anota un PDF si cabe en los tres topes. Devuelve el que lo impide, o `null` si quedó anotado. */
-  anotarPdf(p: PdfPedido, topes: TopesPdf): TopePdf | null {
+  anotarPdf(p: PdfPedido, topes: TopesPdf, vence?: number): TopePdf | null {
+    vigente(vence);
     const { sql } = this.ctx.storage;
     const { total, delChat } = sql.exec<{ total: number; delChat: number }>(
       "SELECT COUNT(*) AS total, COUNT(CASE WHEN chat = ? THEN 1 END) AS delChat FROM pdf WHERE dia = ?", p.chat, p.dia,
@@ -443,8 +546,9 @@ export class EstadoGlobal extends DurableObject<Env> {
 
   /** Cambia la anterior del chat (o la borra, con `cambio: null`) y guarda la nueva. Pasadas 500, descarta las más viejas. */
   async anotarPregunta(
-    chat: string, nueva: PreguntaCifrada | null, anterior: { id: number; cambio: PreguntaCifrada | null } | null,
+    chat: string, nueva: PreguntaCifrada | null, anterior: { id: number; cambio: PreguntaCifrada | null } | null, vence?: number,
   ): Promise<void> {
+    vigente(vence);
     const { sql } = this.ctx.storage;
     if (anterior?.cambio) {
       const { valor, vence, caso } = anterior.cambio;

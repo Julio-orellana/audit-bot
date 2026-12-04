@@ -146,9 +146,17 @@ def test_r4_llega_solo_al_chat_que_lo_pidio(corrida, chat):
     afirmar_igual(corrida.enviados, [("sendDocument", chat, "")], "un documento, a ese chat")
 
 
-def test_el_chat_de_julio_sirve_aunque_no_este_en_la_lista(corrida):
-    afirmar(corrida(ADMIN, entorno={"TELEGRAM_CHAT_IDS": ",".join(DUENOS)}) == 0, "termina bien")
-    afirmar_igual([c for _m, c, _t in corrida.enviados], [ADMIN], "le llega a Julio")
+def test_a4b_01_el_chat_de_julio_no_sirve_si_no_esta_en_la_lista(corrida):
+    """`TELEGRAM_CHAT_IDS` es la única lista de destinatarios de datos: el administrador no entra por serlo."""
+    afirmar(corrida(ADMIN, entorno={"TELEGRAM_CHAT_IDS": ",".join(DUENOS)}) == 0, "termina con código 0")
+    afirmar(not corrida.telegram.llamadas and not corrida.abierta, "ni Telegram ni la base")
+    afirmar_igual(corrida.salida.getvalue(), "[reporte] Destino desconocido. No se envió nada.\n", "una sola línea")
+
+
+def test_a4b_01_una_sola_lista_de_destinatarios_de_datos():
+    admin, chats = aviso_pedido.chats_autorizados({"TELEGRAM_CHAT_ID_ADMIN": f" {ADMIN} ",
+                                                   "TELEGRAM_CHAT_IDS": f"{DUENOS[0]}, {DUENOS[1]},,{DUENOS[0]}"})
+    afirmar_igual((admin, chats), (ADMIN, DUENOS), "el administrador va aparte y no se suma a la lista")
 
 
 @pytest.mark.parametrize(("chat", "entorno", "causa"), [

@@ -98,10 +98,16 @@ def anotar(entorno: Mapping[str, str], salidas: Mapping[str, str]) -> None:
 
 
 def chats_autorizados(entorno: Mapping[str, str]) -> tuple[str, list[str]]:
-    """El chat de Julio y todos los que pueden pedir un PDF, sin repetidos."""
+    """El chat de los avisos técnicos y, aparte, los chats que pueden pedir un PDF, sin repetidos.
+
+    `TELEGRAM_CHAT_IDS` es la única lista de chats que reciben datos del negocio, la misma
+    que usa el bot (decisión de Julio, 3/12/2026). `TELEGRAM_CHAT_ID_ADMIN` no entra en ella:
+    recibe solo los textos fijos de este módulo. Si Julio quiere pedir un PDF, su chat va
+    también en `TELEGRAM_CHAT_IDS`.
+    """
     admin = entorno.get("TELEGRAM_CHAT_ID_ADMIN", "").strip()
     chats = [c.strip() for c in entorno.get("TELEGRAM_CHAT_IDS", "").split(",")]
-    return admin, [c for c in dict.fromkeys([*chats, admin]) if c]
+    return admin, [c for c in dict.fromkeys(chats) if c]
 
 
 def intentar(enviar: Callable[[str, str], object], destino: str, texto: str) -> bool:

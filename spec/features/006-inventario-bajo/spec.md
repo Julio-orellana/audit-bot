@@ -18,7 +18,7 @@ Ejemplo: había 0 y se cargan 100, así que la referencia es 100 y el umbral, 20
 - **Referencia:** lo que hay después de la carga, no solo lo cargado.
 - **Frecuencia:** el bar abre a las 10:00 a. m. y cierra a la 1:00 a. m., todos los días. Esquema mixto (decisión de Julio): cada hora de 4:05 p. m. a 2:05 a. m., que son las horas de más venta y en las que la base suele estar despierta; en la mañana, a las 10:05 a. m. y a la 1:05 p. m. Son 13 revisiones al día. Fuera de ese horario no consulta Neon.
 - **Segundo aviso** cuando se agota.
-- **Destino:** los dueños (`TELEGRAM_CHAT_IDS`). Durante el desarrollo y la prueba, también Julio (`TELEGRAM_CHAT_ID_ADMIN`), para verificar; se apaga con la variable `ALERTAS_COPIA_ADMIN = "false"`, sin tocar el código. Las fallas de la revisión le llegan siempre a Julio, con un texto fijo.
+- **Destino:** solo los chats de `TELEGRAM_CHAT_IDS`, la única lista de destinatarios de datos del negocio (decisión de Julio, 3/12/2026). `TELEGRAM_CHAT_ID_ADMIN` no recibe copia de los avisos: le llegan las fallas de la revisión, con un texto fijo y sin datos. Para recibir los avisos, el chat de Julio va también en `TELEGRAM_CHAT_IDS`. Ya no existe la variable de la copia.
 
 ## Reglas
 

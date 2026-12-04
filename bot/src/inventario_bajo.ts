@@ -15,6 +15,7 @@
  * suma dos veces un lote: cada producto recuerda el último que aplicó (`ultimo_lote`).
  */
 import { abrirLector, ErrorBase, type Fila, type Lector } from "./consultas";
+import { chatsAutorizados } from "./destinatarios";
 import type { Env } from "./env";
 import { ahoraEnGuatemala, diaCorto, entero } from "./formato";
 import { enviarMensaje } from "./telegram";
@@ -134,17 +135,11 @@ function armarMensaje(agotados: readonly string[], bajos: readonly string[]): st
 
 // ------------------------------------------------------------------ envío
 
-const idsDeChat = (texto: string | undefined) => (texto ?? "").split(/[\s,]+/).filter((id) => /^-?\d+$/.test(id));
-
-/** A los dueños y, con la copia encendida, a Julio. Lanza si ningún dueño lo recibió; `false` si faltó alguien. */
+/** Solo a TELEGRAM_CHAT_IDS: el aviso lleva existencias. Lanza si nadie lo recibió; `false` si faltó alguien. */
 async function enviarATodos(env: Env, texto: string): Promise<boolean> {
-  const duenos = new Set(idsDeChat(env.TELEGRAM_CHAT_IDS));
-  const copia = env.ALERTAS_COPIA_ADMIN === "true" ? idsDeChat(env.TELEGRAM_CHAT_ID_ADMIN) : [];
-  const envios = await Promise.all([...new Set([...duenos, ...copia])].map(async (id) => ({
-    id, ok: (await enviarMensaje(env, Number(id), texto)).ok,
-  })));
-  if (!envios.some(({ id, ok }) => ok && duenos.has(id))) throw new ErrorEntrega(false);
-  return envios.every(({ ok }) => ok);
+  const envios = await Promise.all([...chatsAutorizados(env)].map(async (id) => (await enviarMensaje(env, Number(id), texto)).ok));
+  if (!envios.some((ok) => ok)) throw new ErrorEntrega(false);
+  return envios.every((ok) => ok);
 }
 
 // ------------------------------------------------------------------ revisión

@@ -100,9 +100,16 @@ describe("respuestas", () => {
     expect(enviados.map((e) => e.text)).toEqual([TEXTOS.soloTexto]);
   });
 
-  test("el administrador también puede preguntar", async () => {
+  test("A4b-01: el chat del administrador no pregunta si no está en la lista de dueños", async () => {
+    const { espia } = interceptarTelegram();
+    expect((await llamar(solicitud(update({ chat: ADMIN })))).status).toBe(200);
+    expect(espia).not.toHaveBeenCalled();
+    expect(await clavesKv()).toEqual([]);
+  });
+
+  test("A4b-01: si el chat de Julio también está en TELEGRAM_CHAT_IDS, pregunta como cualquier dueño", async () => {
     const { enviados } = interceptarTelegram();
-    await llamar(solicitud(update({ chat: ADMIN })));
+    await llamar(solicitud(update({ chat: ADMIN })), { ...env, TELEGRAM_CHAT_IDS: `${DUENO}, ${ADMIN}` });
     expect(enviados).toMatchObject([{ chat_id: ADMIN, text: DEL_MODELO }]);
   });
 
@@ -159,9 +166,9 @@ describe("lista blanca y chats privados (CA-2)", () => {
     expect(usos).toEqual([]);
   });
 
-  test("la lista acepta comas y espacios, e incluye al administrador", () => {
+  test("la lista acepta comas y espacios, y no incluye al administrador (A4b-01)", () => {
     const ids = chatsAutorizados({ ...env, TELEGRAM_CHAT_IDS: " 1, 2\n3,,x ", TELEGRAM_CHAT_ID_ADMIN: "9" });
-    expect([...ids].sort()).toEqual(["1", "2", "3", "9"]);
+    expect([...ids].sort()).toEqual(["1", "2", "3"]);
   });
 
   test("sin lista configurada no se atiende a nadie", async () => {

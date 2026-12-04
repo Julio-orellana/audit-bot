@@ -26,7 +26,7 @@ Va con su consulta compartida `db/consultas/compras_desde.sql`, el EXECUTE para 
   1. `compras(cursor)`: por cada base con un lote nuevo, `referencia = existencias_despues` del último lote, y los avisos se vuelven a armar.
   2. `existencias.sql` de las bases armadas.
   3. Avisa si `existencias × 5 ≤ referencia` (20 %) o si `existencias ≤ 0`.
-  4. Un mensaje por revisión a `TELEGRAM_CHAT_IDS` y, si `ALERTAS_COPIA_ADMIN = "true"` (por defecto, en esta fase), también a `TELEGRAM_CHAT_ID_ADMIN`, sin repetir un mismo chat.
+  4. Un mensaje por revisión a cada chat de `TELEGRAM_CHAT_IDS`, y a nadie más (decisión de Julio, 3/12/2026).
   5. Guarda el estado.
 - **Primera ejecución:** el cursor arranca en la hora actual (R2).
 - **Falla:** aviso fijo a `TELEGRAM_CHAT_ID_ADMIN`; el cursor no avanza.

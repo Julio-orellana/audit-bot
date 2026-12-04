@@ -196,14 +196,11 @@ describe("wrangler.toml: desarrollo y producción (decisión del 29/11/2026)", (
       MODELO_PROVEEDOR: "openai", MODELO_ID: "gpt-6-luna",
       PRESUPUESTO_DIARIO_USD: "0.50", PRECIO_ENTRADA_USD_MTOK: "0.10", PRECIO_SALIDA_USD_MTOK: "0.50",
       LIMITE_MENSAJES_DIA: "40", LIMITE_MENSAJES_MINUTO: "6",
-      // Se apaga editando solo wrangler.toml (006).
-      ALERTAS_COPIA_ADMIN: expect.stringMatching(/^(true|false)$/),
     });
   });
 
   test("wrangler no hereda nada: producción repite las variables, el KV y el Hyperdrive", () => {
-    // ALERTAS_COPIA_ADMIN es del aviso de inventario (006), que solo corre en producción.
-    expect(Object.keys(unica("env.produccion.vars")).sort()).toEqual([...Object.keys(unica("vars")), "ALERTAS_COPIA_ADMIN"].sort());
+    expect(Object.keys(unica("env.produccion.vars")).sort()).toEqual(Object.keys(unica("vars")).sort());
     for (const [base, produccion] of [["kv_namespaces", "env.produccion.kv_namespaces"], ["hyperdrive", "env.produccion.hyperdrive"]]) {
       expect(tablas.get(produccion!)!.map((t) => t.binding)).toEqual(tablas.get(base!)!.map((t) => t.binding));
       // Cada entorno con su propio recurso: el estado de las pruebas no se mezcla con el real.

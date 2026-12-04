@@ -6,13 +6,13 @@
 ## O · Worker (Claude Code)
 - [x] T2. Copiar spec y plan a `spec/features/006-inventario-bajo/`.
 - [x] T3. `bot/src/inventario_bajo.ts`: referencia por carga, los dos avisos, un mensaje por revisión, cursor y estado en KV, aviso fijo a Julio si falla.
-- [x] T4. `scheduled()` según `event.cron`, el cron nuevo y `ALERTAS_COPIA_ADMIN` en `[env.produccion]`.
+- [x] T4. `scheduled()` según `event.cron` y el cron nuevo en `[env.produccion]`. La variable de la copia a Julio se quitó el 3/12/2026: los avisos van solo a `TELEGRAM_CHAT_IDS`.
 - [x] T5. Pruebas contra Postgres (`bot/pruebas/inventario_bajo.test.ts`): CA-1 a CA-7, lote atrasado, cursor con microsegundos, dos lotes en una revisión, fallas y destinos.
-- [x] T6. `bot/README.md`: cómo apagar la copia a Julio y cómo cambiar el horario.
+- [x] T6. `bot/README.md`: a quién le llegan los avisos y cómo cambiar el horario.
 
 ## Entrega
 - [ ] T7. Julio: desplegar producción y comprobar el primer aviso.
-- [ ] T8. Al terminar la prueba: `ALERTAS_COPIA_ADMIN = "false"` y desplegar.
+- [x] T8. Sin copia a Julio: la variable ya no existe (3/12/2026).
 
 ## Precisiones al construir (3/12/2026)
 

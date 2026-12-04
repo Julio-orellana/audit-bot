@@ -196,7 +196,7 @@ El Worker de **producción** revisa el inventario a las 10:05 a. m., a la 1:05 p
 
 La primera revisión después de desplegar solo anota la hora: cuentan las cargas que lleguen desde ese momento. Necesita `reportes` 1.2.0 en la base.
 
-**Apagar la copia a Julio.** En `[env.produccion.vars]` de `wrangler.toml`, ponga `ALERTAS_COPIA_ADMIN = "false"` y despliegue. Los avisos de falla le siguen llegando.
+**A quién le llegan.** Solo a los chats de `TELEGRAM_CHAT_IDS`, la misma lista que puede preguntarle al bot y pedir un PDF. `TELEGRAM_CHAT_ID_ADMIN` no recibe copia: a ese chat le llegan solo los avisos de falla, con un texto fijo. Para que Julio reciba los avisos de inventario, su chat va también en `TELEGRAM_CHAT_IDS`.
 
 **Cambiar el horario.** Edite la segunda línea de `crons` en `[env.produccion.triggers]` y despliegue. Las horas van en UTC: la de Guatemala más 6. No hay que tocar el código.
 

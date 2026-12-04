@@ -20,8 +20,6 @@ import wrangler from "../wrangler.toml?raw";
 
 const base = env as unknown as { HYPERDRIVE: Hyperdrive; PRUEBAS_CON_BASE: string; PRUEBAS_BASE_ADMIN: string };
 const DUENO_2 = 5550002222;
-/** La copia a Julio encendida, diga lo que diga wrangler.toml. */
-const CON_COPIA: Env = { ...env, ALERTAS_COPIA_ADMIN: "true" };
 /** Los de [env.produccion.triggers]: el horario se cambia editando solo wrangler.toml. */
 const CRONES = [.../\[env\.produccion\.triggers\]\s*crons = \[([^\]]*)\]/.exec(wrangler)![1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
 const CRON_INVENTARIO = CRONES[1]!;
@@ -195,7 +193,7 @@ describe.skipIf(!base.PRUEBAS_BASE_ADMIN)("contra Postgres", () => {
   }
 
   /** Una revisión que lee por la conexión de la prueba, como `reportes_lector`. Devuelve los lotes que vio. */
-  async function revisar(entorno: Env = CON_COPIA): Promise<number[]> {
+  async function revisar(entorno: Env = env): Promise<number[]> {
     const vistos: number[] = [];
     await revisarInventario(entorno, {
       ahora: AHORA,
@@ -384,28 +382,28 @@ describe.skipIf(!base.PRUEBAS_BASE_ADMIN)("contra Postgres", () => {
     });
     const chats = (red: ReturnType<typeof simularRed>) => red.enviados.map((e) => e.chat_id).sort();
 
-    test("los dueños y, con la copia encendida, también Julio", async () => {
+    test("A4b-01: solo los chats de TELEGRAM_CHAT_IDS; el administrador no recibe copia", async () => {
       const red = simularRed();
       await revisar();
-      expect(chats(red)).toEqual([DUENO, DUENO_2, ADMIN]);
-    });
-
-    test.each(["false", undefined])("con ALERTAS_COPIA_ADMIN = %j, solo los dueños", async (valor) => {
-      const red = simularRed();
-      await revisar({ ...env, ALERTAS_COPIA_ADMIN: valor });
       expect(chats(red)).toEqual([DUENO, DUENO_2]);
     });
 
-    test("si Julio también está en la lista de dueños, lo recibe una vez", async () => {
+    test("A4b-01: una variable de copia que quedara configurada ya no hace nada", async () => {
       const red = simularRed();
-      await revisar({ ...CON_COPIA, TELEGRAM_CHAT_IDS: `${DUENO},${ADMIN}` });
+      await revisar({ ...env, ALERTAS_COPIA_ADMIN: "true" } as Env);
+      expect(chats(red)).toEqual([DUENO, DUENO_2]);
+    });
+
+    test("si Julio también está en TELEGRAM_CHAT_IDS, lo recibe una vez, como dueño", async () => {
+      const red = simularRed();
+      await revisar({ ...env, TELEGRAM_CHAT_IDS: `${DUENO},${ADMIN}, ${ADMIN}` });
       expect(chats(red)).toEqual([DUENO, ADMIN]);
     });
 
     test("si no le llega a ningún dueño: falla, el cursor no avanza y la próxima revisión lo manda", async () => {
       let red = simularRed([DUENO, DUENO_2]);
       await revisar();
-      expect(red.nuevos(ADMIN)).toEqual([BAJO_16, AVISO_FALLA]);
+      expect(red.nuevos(ADMIN)).toEqual([AVISO_FALLA]);
       expect(await leerCursor()).toBe(CURSOR);
       expect(await leerEstado(PRODUCTO)).toBeNull();
 
@@ -420,7 +418,7 @@ describe.skipIf(!base.PRUEBAS_BASE_ADMIN)("contra Postgres", () => {
       const red = simularRed([DUENO_2]);
       await revisar();
       expect(red.nuevos()).toEqual([BAJO_16]);
-      expect(red.nuevos(ADMIN)).toEqual([BAJO_16, AVISO_INCOMPLETO]);
+      expect(red.nuevos(ADMIN)).toEqual([AVISO_INCOMPLETO]);
       expect(await leerCursor()).toBe(CURSOR);
 
       // El cursor no avanzó: el lote vuelve a salir, junto con uno atrasado que sí es nuevo.

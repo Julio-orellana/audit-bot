@@ -219,7 +219,7 @@ def main(
     url = entorno.get(modulo_datos.URL_ENV, "")
     admin, chats = aviso_pedido.chats_autorizados(entorno)
     registro = generar.Registro(salida or sys.stderr,
-                                [token, url, *chats, entorno.get(firma.SECRETO_ENV, "").strip()])
+                                [token, url, admin, *chats, entorno.get(firma.SECRETO_ENV, "").strip()])
     chat: str | None = None
     telegram: Telegram | None = None
     try:

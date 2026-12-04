@@ -4,7 +4,8 @@
  *   POST /telegram
  *     1. Secreto: X-Telegram-Bot-Api-Secret-Token contra TELEGRAM_WEBHOOK_SECRET, en tiempo constante → si no, 401.
  *        El cuerpo se lee con un tope de bytes (`MAX_CUERPO_BYTES`) antes de interpretarlo.
- *     2. Solo chats privados y de la lista blanca (TELEGRAM_CHAT_IDS + TELEGRAM_CHAT_ID_ADMIN) → si no, 200 sin hacer nada.
+ *     2. Solo chats privados y de la lista de dueños (TELEGRAM_CHAT_IDS) → si no, 200 sin hacer nada.
+ *        TELEGRAM_CHAT_ID_ADMIN no da acceso: ese chat solo recibe avisos técnicos de texto fijo.
  *     3. 200 inmediato; el resto corre en ctx.waitUntil (003 plan §2):
  *        admisión: duplicado por update_id (24 h) y topes del chat, en una sola operación
  *        atómica (`estado.ts`); con el cupo ya cerrado no se escribe nada → «escribiendo…» →
@@ -23,6 +24,7 @@
  */
 import { guardarAclaracion, type Opcion } from "./aclaracion";
 import { CRON_REPORTE, despacharReporte } from "./despachar";
+import { chatsAutorizados } from "./destinatarios";
 import type { Env } from "./env";
 import { aTiempo, estadoDelChat } from "./estado";
 import { revisarInventario } from "./inventario_bajo";
@@ -40,6 +42,7 @@ export { EstadoChat, EstadoGlobal } from "./estado";
 
 export const RUTA_WEBHOOK = "/telegram";
 export const ENCABEZADO_SECRETO = "X-Telegram-Bot-Api-Secret-Token";
+export { chatsAutorizados };
 
 const codificador = new TextEncoder();
 
@@ -55,14 +58,6 @@ export async function secretoValido(recibido: string | null, esperado: string | 
   if (!esperado || recibido === null) return false;
   const [a, b] = await Promise.all([resumen(recibido), resumen(esperado)]);
   return crypto.subtle.timingSafeEqual(a, b);
-}
-
-/** Ids autorizados como texto. Acepta comas, espacios o saltos de línea entre ellos. */
-export function chatsAutorizados(env: Env): Set<string> {
-  const ids = `${env.TELEGRAM_CHAT_IDS ?? ""},${env.TELEGRAM_CHAT_ID_ADMIN ?? ""}`
-    .split(/[\s,]+/)
-    .filter((id) => /^-?\d+$/.test(id));
-  return new Set(ids);
 }
 
 const vacia = (status: number) => new Response(null, { status });

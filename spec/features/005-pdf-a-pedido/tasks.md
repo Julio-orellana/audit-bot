@@ -18,9 +18,9 @@
   - **Validar antes de disparar** (R2): `productos` y `categorias` son ids `[1-9][0-9]{0,17}` separados por comas (hasta 5 y hasta 3), o vacío; `desde` y `hasta`, `AAAA-MM-DD`; `destino_ref`, 22 caracteres base64url; `firma`, 43. El primer paso del flujo comprueba lo mismo y, si algo no pasa, termina sin avisarle a nadie: el chat no se entera.
   - **Fechas sin datos** (R7): si el período tiene un día futuro o empieza antes del primer día con datos, el flujo contesta al chat con un texto fijo en lugar del PDF. El bot puede dispararlo igual y dejar que el flujo conteste; el texto de confirmación de T9 no debería prometer un PDF de un día futuro.
 - [x] T9. Textos fijos de confirmación, tope y error; «Excel, imagen o gráfica» siguen con la respuesta del plan (CA-6).
-- [ ] T10. Casos del banco y medición real con Luna (CA-7).
+- [x] T10. Casos del banco y medición real con Luna (CA-7).
   - [x] Casos: `C09-f` a `C09-k` y `C03-e`, y `C09-b` y `C09-c` esperan `pedir_pdf`. Contados en `banco-preguntas.md` §8 (003).
-  - [ ] Medición real con `gpt-6-luna`, núcleo y completo.
+  - [x] Medición real con `gpt-6-luna` (Julio, 3/12/2026, 23:02): núcleo 84/84 y completo 207/212. Cumple §8 de `banco-preguntas.md`.
 
 ## H3 · Reporte general y estado del PDF (Claude Code, 3/12/2026)
 - [x] T14. `reporte/`: reporte general de varios días, `resumen_por_semana.sql` (CONTRATO §3.18) y muestras de una semana y de un mes (R8, CA-11).

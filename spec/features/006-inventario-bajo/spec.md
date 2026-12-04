@@ -23,7 +23,7 @@ Ejemplo: había 0 y se cargan 100, así que la referencia es 100 y el umbral, 20
 ## Reglas
 
 - **R1.** Se cuenta por **producto base**: las presentaciones (michelada, cubetazo…) descuentan de su base, igual que `existencias()`.
-- **R2.** Solo cuentan las cargas registradas **después** de activar la función. No hay avisos de inventario viejo el primer día.
+- **R2.** Cuentan las cargas registradas desde **24 horas antes** de la primera revisión (decisión de Julio, 3/12/2026; antes, solo las posteriores). La primera revisión las lee y avisa en ese momento de lo que ya esté bajo o agotado. De las cargas más viejas no hay avisos.
 - **R3.** Cada aviso sale una sola vez por carga y por destinatario, aunque la revisión siga encontrando el producto bajo. Si Telegram lo rechaza para alguien, se reintenta solo para él.
 - **R4.** Las cifras del aviso salen de `reportes` y las escribe el servidor con una plantilla, sin modelo. La referencia, el porcentaje y si el producto está bajo o agotado los calcula la consulta compartida `inventario_bajo.sql` (`CONTRATO.md` §3.20); el Worker solo escribe el texto y lleva la cuenta de las entregas.
 - **R5.** Productos inactivos: sin avisos.

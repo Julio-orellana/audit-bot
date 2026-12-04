@@ -36,6 +36,11 @@ export const CLAVE_ENVIO = "inventario:envio";
 export const VERSION_ESTADO = 2;
 /** Mensajes de aviso que salen en una revisión, entre todos los destinatarios. Lo que no quepa sale en la siguiente. */
 export const MAX_ENVIOS_POR_REVISION = 30;
+/**
+ * Cuánto hacia atrás cuentan las cargas cuando la revisión empieza sin estado: la primera
+ * después de desplegar, o si el guardado no se entiende (R2; decisión de Julio, 3/12/2026).
+ */
+export const ATRAS_AL_EMPEZAR_MS = 24 * 60 * 60 * 1000;
 
 export const AVISO_FALLA =
   "No pude completar la revisión del inventario. Lo intento otra vez en la próxima revisión. " +
@@ -47,8 +52,8 @@ export const AVISO_INCIERTO =
   "No pude confirmar si un aviso de inventario le llegó a algún destinatario. No lo repito, para no mandarlo " +
   "dos veces. Revise los registros del Worker.";
 export const AVISO_REINICIO =
-  "El estado de los avisos de inventario no se pudo leer y empezó de nuevo: cuentan las cargas que se " +
-  "registren desde ahora. Revise los registros del Worker.";
+  "El estado de los avisos de inventario no se pudo leer y empezó de nuevo con las cargas del último día: " +
+  "algún aviso de esas cargas puede repetirse. Revise los registros del Worker.";
 
 /** Los dos umbrales de una carga. */
 export type Nivel = "agotado" | "bajo";
@@ -67,7 +72,7 @@ export interface ProductoSeguido {
 
 export interface EstadoInventario {
   v: typeof VERSION_ESTADO;
-  /** Desde cuándo cuentan las cargas (R2): la hora de la primera revisión. No cambia. */
+  /** Desde cuándo cuentan las cargas (R2): 24 horas antes de la primera revisión. No cambia. */
   inicio: string;
   /** El `creado_en` más reciente ya leído, como lo escribe SQL. */
   cursor: string;
@@ -179,6 +184,17 @@ function leerTanda(crudo: string | null): Tanda | null {
   }
 }
 
+/**
+ * El estado con que empieza una revisión que no encontró ninguno. `completa` vacía hace que esa
+ * revisión sea completa. `tanda` nula: si había una tanda apuntada, no se sabe si sus avisos
+ * llegaron, así que quedan inciertos y no se repiten (por ejemplo, si la primera revisión se
+ * cortó después de enviar y antes de guardar).
+ */
+function estadoInicial(ahora: Date): EstadoInventario {
+  const inicio = new Date(ahora.getTime() - ATRAS_AL_EMPEZAR_MS).toISOString();
+  return { v: VERSION_ESTADO, inicio, cursor: inicio, completa: "", vistos: [], tanda: null, productos: {} };
+}
+
 // ------------------------------------------------------------------ estado de entrega
 
 const entregaDe = (producto: ProductoSeguido | undefined, nivel: Nivel, destinatario: string) =>
@@ -261,7 +277,7 @@ function armarMensajes(filas: readonly (FilaInventario & { nivel: Nivel })[], ho
 // ------------------------------------------------------------------ revisión
 
 interface Resultado {
-  /** Primera revisión: solo se anotó la hora (R2). */
+  /** La revisión empezó sin estado: leyó las cargas de las últimas 24 horas (R2). */
   primera?: true;
   /** El estado guardado no se entendía y se empezó de nuevo. */
   reinicio?: true;
@@ -274,18 +290,16 @@ interface Resultado {
 async function revisar(env: Env, ahora: Date, abrir: NonNullable<OpcionesRevision["abrir"]>): Promise<Resultado> {
   const hoy = ahoraEnGuatemala(ahora).dia;
   const [crudoEstado, crudoEnvio] = await kv(() => Promise.all([env.ESTADO.get(CLAVE_ESTADO), env.ESTADO.get(CLAVE_ENVIO)]));
-  const guardado = leerEstado(crudoEstado);
-  if (guardado === null || guardado === "invalido") {
-    // Solo cuentan las cargas que lleguen desde ahora (R2): la base ni se consulta.
-    const instante = ahora.toISOString();
-    const inicial: EstadoInventario = {
-      v: VERSION_ESTADO, inicio: instante, cursor: instante, completa: hoy, vistos: [], tanda: leerTanda(crudoEnvio)?.tanda ?? null, productos: {},
-    };
-    await kv(() => env.ESTADO.put(CLAVE_ESTADO, JSON.stringify(inicial)));
-    return { primera: true, ...(guardado === "invalido" && { reinicio: true as const }) };
-  }
-
+  const leido = leerEstado(crudoEstado);
   const resultado: Resultado = {};
+  if (leido === null || leido === "invalido") {
+    resultado.primera = true;
+    if (leido === "invalido") resultado.reinicio = true;
+  }
+  // Sin estado, la revisión no se queda en anotar la hora: cuentan las cargas de las últimas 24
+  // horas (R2) y esta misma revisión las lee todas y avisa lo que toque. El estado se guarda al
+  // final, como en cualquier otra; si algo falla antes, la siguiente vuelve a empezar igual.
+  const guardado = leido === null || leido === "invalido" ? estadoInicial(ahora) : leido;
   const destinatarios = await Promise.all([...chatsAutorizados(env)].map(async (id) => ({
     id: Number(id), hash: await hashChat(id, env.TELEGRAM_WEBHOOK_SECRET),
   })));

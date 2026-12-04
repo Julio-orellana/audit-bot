@@ -709,8 +709,8 @@ La base no guarda nada del aviso (006 R7). Lo que se recuerda entre una revisió
 
 | Parámetro | Tipo | Admite nulo | Regla |
 | --- | --- | --- | --- |
-| `:inicio` | `timestamptz` | | Desde cuándo cuentan las cargas: la hora de la primera revisión (006 R2). Un lote con `creado_en` anterior o igual nunca cuenta |
-| `:cursor` | `timestamptz` | | El `creado_en` más reciente que ya se leyó: la columna `cursor` de la revisión anterior, tal cual. En la primera, igual que `:inicio` |
+| `:inicio` | `timestamptz` | | Desde cuándo cuentan las cargas: 24 horas antes de la primera revisión (006 R2). Un lote con `creado_en` anterior o igual nunca cuenta |
+| `:cursor` | `timestamptz` | | El `creado_en` más reciente que ya se leyó: la columna `cursor` de la revisión anterior, tal cual. En la primera, igual que `:inicio`, con `:completa` verdadero |
 | `:completa` | `boolean` | Nulo = falso | Verdadero: revisión completa. Falso: solo la ventana |
 | `:estado` | `jsonb` | Nulo = lista vacía | Una lista con la carga vigente de cada producto que ya se sigue: `producto_id`, `lote_id`, `ocurrido` (el texto de `lote_ocurrido`), `cargado` y `referencia`, como salieron de esta consulta |
 | `:vistos` | `bigint[]` | Nulo = lista vacía | Los lotes de la ventana que ya se tomaron en cuenta: la columna `vistos` de la revisión anterior |

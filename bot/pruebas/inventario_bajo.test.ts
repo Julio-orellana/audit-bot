@@ -15,7 +15,7 @@ import { CRON_REPORTE, URL_DESPACHO } from "../src/despachar";
 import type { Env } from "../src/env";
 import worker from "../src/index";
 import {
-  AVISO_FALLA, AVISO_INCIERTO, AVISO_INCOMPLETO, AVISO_REINICIO, CLAVE_ENVIO, CLAVE_ESTADO, MAX_ENVIOS_POR_REVISION,
+  ATRAS_AL_EMPEZAR_MS, AVISO_FALLA, AVISO_INCIERTO, AVISO_INCOMPLETO, AVISO_REINICIO, CLAVE_ENVIO, CLAVE_ESTADO, MAX_ENVIOS_POR_REVISION,
   revisarInventario, type EstadoInventario, type ProductoSeguido,
 } from "../src/inventario_bajo";
 import { hashChat } from "../src/registro";
@@ -35,6 +35,8 @@ const HOY = "2026-12-03";
 const MANANA = new Date("2026-12-04T00:05:00-06:00");
 /** Desde cuándo cuentan las cargas en casi todas las pruebas: el 3/12 a las 10:00. */
 const INICIO = "2026-12-03T10:00:00-06:00";
+/** Desde cuándo cuentan en una revisión que empieza sin estado: 24 horas antes (el 2/12 a las 8:05 p. m.). */
+const UN_DIA_ANTES = "2026-12-03T02:05:00.000Z";
 
 /**
  * Telegram simulado. `bloqueados` contestan 403 con `ok: false` (un rechazo confirmado).
@@ -73,7 +75,7 @@ const eventos = () => lineas.map((l) => JSON.parse(l) as Record<string, unknown>
 const leerEstado = async () => (await env.ESTADO.get<EstadoInventario>(CLAVE_ESTADO, "json"))!;
 const leerProducto = async (id: number): Promise<ProductoSeguido | undefined> => (await leerEstado()).productos[id];
 
-/** Deja el estado como después de la primera revisión, hecha a la hora de `inicio`. */
+/** Deja el estado de una revisión anterior, en la que las cargas cuentan desde `inicio`. */
 async function sembrar(cambios: Partial<EstadoInventario> = {}): Promise<void> {
   const estado: EstadoInventario = { v: 2, inicio: INICIO, cursor: cambios.inicio ?? INICIO, completa: HOY, vistos: [], tanda: null, productos: {}, ...cambios };
   await env.ESTADO.put(CLAVE_ESTADO, JSON.stringify(estado));
@@ -162,7 +164,8 @@ describe("scheduled por event.cron", () => {
     const red = simularRed();
     await correr(CRON_INVENTARIO);
     expect(red.otras).toEqual([]);
-    expect(await env.ESTADO.get(CLAVE_ESTADO)).not.toBeNull();
+    // Con base o sin ella, lo que corrió fue la revisión del inventario.
+    expect(eventos().map((e) => String(e.evento).split("_")[0])).toContain("inventario");
   });
 
   test("wrangler.toml: el cron del reporte es el del código, y el del inventario no corre con el bar cerrado (CA-5)", () => {
@@ -181,16 +184,67 @@ describe("scheduled por event.cron", () => {
 // ------------------------------------------------------------------ sin base
 
 describe("sin base", () => {
-  test("primera ejecución: anota desde cuándo cuentan las cargas, sin consultar la base ni avisar (R2)", async () => {
-    const red = simularRed();
-    const abrir = vi.fn();
-    await revisarInventario(env, { ahora: AHORA, abrir });
-    expect(await leerEstado()).toEqual({
-      v: 2, inicio: AHORA.toISOString(), cursor: AHORA.toISOString(), completa: HOY, vistos: [], tanda: null, productos: {},
+  describe("R2: una revisión que empieza sin estado (la primera después de desplegar)", () => {
+    test("pide las cargas de las últimas 24 horas, completas, y avisa en esa misma revisión", async () => {
+      const red = simularRed();
+      expect(ATRAS_AL_EMPEZAR_MS).toBe(24 * 60 * 60 * 1000);
+      const { abrir, pedidos } = baseFija([fila()]);
+      await revisarInventario(env, { ahora: AHORA, abrir });
+      expect(pedidos).toEqual([{
+        nombre: "inventario_bajo", valores: { inicio: UN_DIA_ANTES, cursor: UN_DIA_ANTES, completa: true, estado: "[]", vistos: [] },
+      }]);
+      expect(red.nuevos()).toEqual([BAJO_16]);
+      expect(await leerEstado()).toMatchObject({
+        v: 2, inicio: UN_DIA_ANTES, cursor: "2026-12-03T11:00:00.000456-06:00", completa: HOY, vistos: [70],
+        productos: { 7: { lote_id: 70, referencia: 100, entregas: { bajo: { [await hashChat(DUENO, SECRETO)]: "entregado" } } } },
+      });
+      expect(eventos()).toEqual([{ evento: "inventario_inicio", duracion_ms: expect.any(Number) }]);
+      expect(red.nuevos(ADMIN)).toEqual([]);
     });
-    expect(abrir).not.toHaveBeenCalled();
-    expect(red.intentos).toEqual([]);
-    expect(eventos()).toEqual([{ evento: "inventario_inicio", duracion_ms: expect.any(Number) }]);
+
+    test("sin cargas en esas 24 horas, guarda desde cuándo cuentan y la siguiente ya no empieza de nuevo", async () => {
+      const red = simularRed();
+      const { abrir, pedidos } = baseFija([]);
+      const { estado, operaciones } = contarKv();
+      await revisarInventario({ ...env, ESTADO: estado }, { ahora: AHORA, abrir });
+      expect(operaciones).toEqual({ get: 2, put: 1, list: 0, delete: 0 });
+      expect(await leerEstado()).toEqual({ v: 2, inicio: UN_DIA_ANTES, cursor: UN_DIA_ANTES, completa: HOY, vistos: [], tanda: null, productos: {} });
+      await revisarInventario(env, { ahora: new Date(AHORA.getTime() + 3_600_000), abrir });
+      expect(pedidos[1]!.valores).toMatchObject({ inicio: UN_DIA_ANTES, cursor: UN_DIA_ANTES, completa: false });
+      expect(eventos().map((e) => e.evento)).toEqual(["inventario_inicio", "inventario_revisado"]);
+      expect(red.intentos).toEqual([]);
+    });
+
+    test("si la base falla, no queda estado: la siguiente vuelve a tomar sus últimas 24 horas", async () => {
+      const red = simularRed();
+      await revisarInventario(env, { ahora: AHORA, abrir: async () => { throw new ErrorBase("base_no_disponible"); } });
+      expect(await env.ESTADO.get(CLAVE_ESTADO)).toBeNull();
+      expect(red.nuevos(ADMIN)).toEqual([AVISO_FALLA]);
+      const { abrir, pedidos } = baseFija([fila()]);
+      await revisarInventario(env, { ahora: new Date(AHORA.getTime() + 3_600_000), abrir });
+      expect(pedidos[0]!.valores).toMatchObject({ inicio: "2026-12-03T03:05:00.000Z", completa: true });
+      expect(red.nuevos()).toEqual([BAJO_16]);
+    });
+
+    test("si se corta después de enviar y antes de guardar, la siguiente no repite el aviso", async () => {
+      const red = simularRed();
+      const { abrir } = baseFija([fila()]);
+      const { estado } = contarKv((operacion, clave) => operacion === "put" && clave === CLAVE_ESTADO);
+      await revisarInventario({ ...env, ESTADO: estado }, { ahora: AHORA, abrir });
+      expect(red.nuevos()).toEqual([BAJO_16]);
+      expect(await env.ESTADO.get(CLAVE_ESTADO)).toBeNull();
+      expect(red.nuevos(ADMIN)).toEqual([AVISO_FALLA]);
+      // Sigue sin estado, pero lo que se apuntó antes de enviar pudo llegar: queda incierto.
+      await revisarInventario(env, { ahora: AHORA, abrir });
+      expect(red.nuevos()).toEqual([]);
+      expect(red.nuevos(DUENO_2)).toHaveLength(1);
+      expect((await leerProducto(7))!.entregas).toEqual({
+        bajo: { [await hashChat(DUENO, SECRETO)]: "incierta", [await hashChat(DUENO_2, SECRETO)]: "incierta" },
+      });
+      expect(red.nuevos(ADMIN)).toEqual([AVISO_INCIERTO]);
+      await revisarInventario(env, { ahora: AHORA, abrir });
+      expect(red.intentos.filter((c) => c !== ADMIN)).toHaveLength(2);
+    });
   });
 
   test("si la base falla, Julio recibe el texto fijo y el estado no cambia", async () => {
@@ -217,10 +271,11 @@ describe("sin base", () => {
     const red = simularRed();
     for (const roto of ["{", JSON.stringify({ v: 1, cursor: INICIO }), JSON.stringify({ v: 2, inicio: INICIO, cursor: INICIO, completa: HOY, vistos: ["x"], tanda: null, productos: {} })]) {
       await env.ESTADO.put(CLAVE_ESTADO, roto);
-      const abrir = vi.fn();
+      const { abrir, pedidos } = baseFija([]);
       await revisarInventario(env, { ahora: AHORA, abrir });
-      expect(abrir).not.toHaveBeenCalled();
-      expect((await leerEstado()).inicio).toBe(AHORA.toISOString());
+      // Empieza como una primera revisión: con las cargas de las últimas 24 horas.
+      expect(pedidos[0]!.valores).toMatchObject({ inicio: UN_DIA_ANTES, cursor: UN_DIA_ANTES, completa: true, estado: "[]" });
+      expect((await leerEstado()).inicio).toBe(UN_DIA_ANTES);
       expect(red.nuevos(ADMIN)).toEqual([AVISO_REINICIO]);
     }
     expect(eventos().at(-1)).toEqual({ evento: "inventario_inicio", duracion_ms: expect.any(Number), codigo_error: "estado_invalido" });
@@ -499,7 +554,7 @@ describe.skipIf(!base.PRUEBAS_BASE_ADMIN)("contra Postgres", () => {
     expect(red.nuevos()).toEqual(["⚠️ INVENTARIO BAJO\nCerveza Uno: quedan 22 de 110 (20 %).\nRecomiendo comprar más mercancía."]);
   });
 
-  test("R2: una carga anterior a la primera revisión no arma ningún aviso, ni en la revisión completa", async () => {
+  test("R2: una carga anterior al inicio no arma ningún aviso, ni en la revisión completa", async () => {
     const red = simularRed();
     await carga(PRODUCTO, 100, "09:00:00");
     await venta(PRODUCTO, 100, "12:00:00");
@@ -507,6 +562,53 @@ describe.skipIf(!base.PRUEBAS_BASE_ADMIN)("contra Postgres", () => {
     await revisar(env, MANANA);
     expect(red.intentos).toEqual([]);
     expect(await leerProducto(PRODUCTO)).toBeUndefined();
+  });
+
+  describe("R2 (decisión del 3/12/2026): la primera revisión toma las cargas de las últimas 24 horas", () => {
+    beforeEach(async () => { await env.ESTADO.delete(CLAVE_ESTADO); });
+
+    test("avisa de una carga de ayer por la noche, no de una de hace 25 horas, y no lo repite", async () => {
+      const red = simularRed();
+      // AHORA es el 3/12 a las 8:05 p. m.: cuentan las cargas que llegaron después del 2/12 a las 8:05 p. m.
+      await carga(OTRO, 100, "2026-12-02T19:00:00");
+      await venta(OTRO, 100, "2026-12-02T22:00:00");
+      await carga(PRODUCTO, 100, "2026-12-02T21:00:00");
+      await venta(PRODUCTO, 84, "2026-12-03T12:00:00");
+      await revisar();
+      expect(red.nuevos()).toEqual([BAJO_16]);
+      expect(red.nuevos(DUENO_2)).toEqual([BAJO_16]);
+      expect(red.nuevos(ADMIN)).toEqual([]);
+      const estado = await leerEstado();
+      expect(estado.inicio).toBe(UN_DIA_ANTES);
+      expect(Object.keys(estado.productos)).toEqual([String(PRODUCTO)]);
+      expect(eventos()).toEqual([{ evento: "inventario_inicio", duracion_ms: expect.any(Number) }]);
+
+      await revisar();
+      await revisar(env, MANANA);
+      expect(red.intentos).toHaveLength(2);
+      // Lo que se venda después sigue su curso: al agotarse, el otro aviso.
+      await venta(PRODUCTO, 16, "2026-12-03T20:30:00");
+      await revisar(env, MANANA);
+      expect(red.nuevos()).toEqual(["⛔ AGOTADO\nCerveza Uno: ya no quedan unidades (se cargaron 100 el miércoles 2).\nRecomiendo comprar más mercancía."]);
+    });
+
+    test("lo que cuenta es cuándo llegó la carga al servidor, no cuándo ocurrió", async () => {
+      const red = simularRed();
+      // Ocurrió hace dos días y llegó hace una hora: entra. Ocurrió hace una hora… no puede haber llegado antes.
+      await carga(PRODUCTO, 100, "2026-12-01T21:00:00", "2026-12-03T19:00:00");
+      await venta(PRODUCTO, 100, "2026-12-03T19:30:00");
+      await revisar();
+      expect(red.nuevos()).toHaveLength(1);
+      expect((await leerProducto(PRODUCTO))!.cargado).toBe(100);
+    });
+
+    test("una carga justo en el borde de las 24 horas no cuenta; un microsegundo después, sí", async () => {
+      simularRed();
+      await carga(OTRO, 100, "2026-12-02T20:05:00.000000");
+      await carga(PRODUCTO, 100, "2026-12-02T20:05:00.000001");
+      await revisar();
+      expect(Object.keys((await leerEstado()).productos)).toEqual([String(PRODUCTO)]);
+    });
   });
 
   test("CA-6: lo que se vende en una presentación descuenta de su base", async () => {

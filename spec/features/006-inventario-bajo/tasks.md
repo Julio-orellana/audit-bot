@@ -30,5 +30,6 @@
 - [x] T12. Estado de entrega por carga, umbral y destinatario; reintento solo de lo pendiente; entrega incierta sin duplicar (hallazgo 04).
 - [x] T13. Estado en dos claves fijas de KV: 2 lecturas y hasta 2 escrituras por revisión, sin `list` (hallazgo 05).
 - [x] T14. El registro lleva evento, duración y causa, por `registrar()`; sin conteos (hallazgo 12).
+- [x] T15. La primera revisión toma las cargas de las últimas 24 horas y avisa en esa misma revisión (R2; decisión de Julio, 3/12/2026).
 
 Las precisiones de arriba sobre el estado por producto y sobre a quién no se le repite quedaron reemplazadas por `plan.md` §2.2 a §2.5.

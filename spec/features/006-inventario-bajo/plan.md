@@ -33,7 +33,7 @@ Rediseñada el 3/12/2026 con los hallazgos de la auditoría A4b (02 a 06 y 12). 
 ### 2.2 Estado en KV: dos claves fijas
 
 - **`inventario:estado`**, un solo JSON:
-  - `inicio`: la hora de la primera revisión. Solo cuentan las cargas con `creado_en` posterior (R2). No cambia.
+  - `inicio`: 24 horas antes de la primera revisión. Solo cuentan las cargas con `creado_en` posterior (R2). No cambia.
   - `cursor`: el `creado_en` más reciente ya leído, como texto de SQL con microsegundos.
   - `vistos`: los `lote_id` de la ventana que ya se tomaron en cuenta.
   - `completa`: el día de Guatemala de la última revisión completa.
@@ -49,7 +49,7 @@ Lo que sí se reparte son los **envíos**: como mucho 30 mensajes por revisión 
 
 ### 2.3 Cada revisión
 
-1. Lee las dos claves. Sin estado, guarda `inicio` = `cursor` = la hora actual y termina: no consulta la base (R2).
+1. Lee las dos claves. Sin estado (la primera revisión después de desplegar, o un estado que no se entiende), empieza con `inicio` = `cursor` = la hora actual menos 24 horas y sigue como cualquier otra revisión, completa: lee las cargas de esas 24 horas y avisa lo que toque (R2). El estado se guarda al final; si la revisión falla antes, la siguiente vuelve a empezar con sus propias 24 horas.
 2. Decide el modo: la **primera revisión de cada día** (hora de Guatemala; normalmente la de las 12:05 a. m.) es **completa**; las demás leen solo la ventana.
 3. Ejecuta `inventario_bajo.sql` con `inicio`, `cursor`, `completa`, la carga vigente de cada producto y `vistos`.
 4. El estado nuevo de los productos es lo que contestó la consulta. Los avisos entregados se conservan mientras la carga vigente sea la misma y la consulta no diga `rearmar`.
@@ -67,6 +67,7 @@ Lo que sí se reparte son los **envíos**: como mucho 30 mensajes por revisión 
 
 - Una carga que se hace visible **más de 24 horas después** de su `creado_en` no arma su aviso hasta la revisión completa siguiente: como mucho, un día de atraso.
 - Lo anterior a `inicio` no cuenta nunca (R2), tampoco en la revisión completa.
+- **Al empezar sin estado** no se sabe qué avisos de esas 24 horas ya habían llegado con la versión anterior o antes de perderse el estado: pueden llegar una vez más. Si había una tanda apuntada, sus avisos quedan inciertos y no se repiten (§2.5).
 - La revisión completa recorre la historia de todos los productos con cargas desde `inicio`, y esa historia crece. Hoy es una consulta corta; si algún día se acercara al tiempo límite de 15 s, se pasa a semanal o se mueve `inicio`.
 - Una carga cuya cantidad se edita en Audit App corrige su referencia mientras siga en la ventana y, si no, en la revisión completa siguiente (antes: hasta la siguiente carga del producto).
 - Cloudflare puede, rara vez, disparar un cron dos veces. KV no da exclusión entre las dos ejecuciones: si coincidieran, el mismo aviso podría salir dos veces.
@@ -89,6 +90,6 @@ El estado es de la carga: con una carga nueva del producto, los dos avisos queda
 
 ### 2.6 Registro y fallas (A4b-12)
 
-Una línea por revisión, por `registrar()`: `inventario_inicio`, `inventario_revisado` o `inventario_fallido`, con `duracion_ms` y, si algo no salió bien, un `codigo_error` cerrado (`base_…`, `kv`, `config_invalida`, `estado_invalido`, `aviso_pendiente`, `aviso_incierto`). Sin conteos de lotes, de productos ni de avisos, sin nombres y sin chats.
+Una línea por revisión, por `registrar()`: `inventario_inicio` (la que empezó sin estado), `inventario_revisado` o `inventario_fallido`, con `duracion_ms` y, si algo no salió bien, un `codigo_error` cerrado (`base_…`, `kv`, `config_invalida`, `estado_invalido`, `aviso_pendiente`, `aviso_incierto`). Sin conteos de lotes, de productos ni de avisos, sin nombres y sin chats.
 
 Si la revisión falla, Julio recibe un texto fijo en `TELEGRAM_CHAT_ID_ADMIN` y el estado no cambia: la siguiente lee lo mismo.

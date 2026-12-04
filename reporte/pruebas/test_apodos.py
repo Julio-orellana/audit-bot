@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+from urllib.parse import parse_qs
 
 import httpx
 import pytest
@@ -18,6 +19,9 @@ ENTORNO = {"BOT_INTERNO_URL": URL, "INTERNO_SECRETO": SECRETO,
            "TELEGRAM_BOT_TOKEN": TOKEN, "TELEGRAM_CHAT_ID_ADMIN": ADMIN}
 
 
+esperas: list[float] = []
+
+
 @pytest.fixture(autouse=True)
 def archivo(tmp_path, monkeypatch):
     ruta = tmp_path / "nuevos.txt"
@@ -28,7 +32,8 @@ def archivo(tmp_path, monkeypatch):
 
 def correr(red: Simulado, **cambios) -> tuple[int, str]:
     salida = io.StringIO()
-    codigo = apodos.main(entorno={**ENTORNO, **cambios}, cliente_http=red.cliente(), salida=salida)
+    esperas.clear()
+    codigo = apodos.main(entorno={**ENTORNO, **cambios}, cliente_http=red.cliente(), salida=salida, esperar=esperas.append)
     registro = salida.getvalue()
     for dato in (URL, "bot.ejemplo", SECRETO, TOKEN, ADMIN, "12", "15"):
         afirmar(dato not in registro, "el registro es público: sin URL, secretos ni ids")
@@ -55,25 +60,43 @@ def test_sin_configurar_no_hace_nada(cambios):
     afirmar_igual((correr(red, **cambios)[0], red.llamadas), (0, []), "ni llama al bot ni avisa")
 
 
-def test_sin_productos_nuevos_no_hace_nada(archivo):
+def test_sin_productos_nuevos_tambien_llama_al_bot(archivo):
+    """El bot revisa las palabras no encontradas todos los días."""
     archivo.unlink()
-    red = Simulado()
-    afirmar_igual((correr(red)[0], red.llamadas), (0, []), "ni llama al bot ni avisa")
+    red = Simulado((200, {"faltan": []}))
+    afirmar_igual(correr(red)[0], 0, "sale bien")
+    afirmar_igual([json.loads(p.content) for p in red.llamadas], [{"ids": []}], "una petición, sin ids y sin avisos")
 
 
-@pytest.mark.parametrize("respuesta", [(503, {}), (401, {}), (200, {"otra": 1}), (200, []), httpx.ReadTimeout(f"lento {URL}")])
-def test_una_falla_no_se_repite_y_avisa_a_julio_con_un_texto_fijo(respuesta):
-    red = Simulado(respuesta, OK)
-    afirmar_igual(correr(red)[0], 1, "falla")
-    afirmar_igual(len(red.llamadas), 2, "una petición al bot y un aviso")
-    cuerpo = red.llamadas[1].content.decode()
-    afirmar(ADMIN in cuerpo and "12" not in cuerpo, "solo al administrador, sin ids")
+FALLAS = [(503, {}), (401, {}), (200, {"otra": 1}), (200, []), httpx.ReadTimeout(f"lento {URL}")]
+
+
+@pytest.mark.parametrize("falla", FALLAS)
+def test_una_falla_se_reintenta_una_vez_a_los_30_s(falla):
+    red = Simulado(falla, (200, {"faltan": []}))
+    afirmar_igual((correr(red)[0], esperas), (0, [30]), "el segundo intento sale bien")
+    afirmar_igual([json.loads(p.content)["ids"] for p in red.llamadas], [[12, 15]] * 2, "los mismos ids, sin aviso")
+
+
+def test_el_reintento_manda_solo_lo_que_no_quedo_entregado():
+    red = Simulado((503, {"faltan": [15]}), (200, {"faltan": []}))
+    afirmar_igual(correr(red)[0], 0, "sale bien")
+    afirmar_igual([json.loads(p.content)["ids"] for p in red.llamadas], [[12, 15], [15]], "sin repetir el 12")
+
+
+@pytest.mark.parametrize("falla", FALLAS)
+def test_si_vuelve_a_fallar_avisa_a_julio_con_el_texto_fijo(falla):
+    red = Simulado(falla, falla, OK)
+    afirmar_igual((correr(red)[0], esperas), (1, [30]), "un solo reintento")
+    afirmar_igual(len(red.llamadas), 3, "dos peticiones al bot y un aviso")
+    formulario = parse_qs(red.llamadas[2].content.decode())
+    afirmar_igual((formulario["chat_id"], formulario["text"]), ([ADMIN], [apodos.AVISO_FALLA]), "solo al administrador")
 
 
 def test_deja_de_insistir_cuando_se_acaba_el_tiempo():
     red = Simulado(*[(200, {"faltan": [15]})] * 9)
-    reloj = iter([0.0, 0.0, 100.0, 131.0])
-    afirmar_igual(apodos.pedir(red.cliente(), URL, SECRETO, [15], lambda: next(reloj)), "no alcanzó el tiempo", "lo dice")
+    reloj = iter([0.0, 100.0, 131.0])
+    afirmar_igual(apodos.pedir(red.cliente(), URL, SECRETO, [15], esperas.append, lambda: next(reloj)), "no alcanzó el tiempo", "lo dice")
     afirmar_igual(len(red.llamadas), 2, "dos rondas")
 
 

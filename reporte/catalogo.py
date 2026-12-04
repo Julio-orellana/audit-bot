@@ -39,9 +39,9 @@ nada: su registro queda en WARNING o más alto desde que arranca, igual que
 en el diario y en el PDF a pedido.
 
 Al terminar bien escribe `guardar=true` en `GITHUB_OUTPUT` para que el flujo
-guarde la lista en la caché y, si hay productos nuevos,
-`nuevos=true`. Sus ids quedan en un archivo del runner (`NUEVOS`), no en la
-salida: GitHub la mostraría en el registro, que es público.
+guarde la lista en la caché. Los ids de los
+productos nuevos quedan en un archivo del runner (`NUEVOS`), no en la salida:
+GitHub la mostraría en el registro, que es público.
 """
 
 from __future__ import annotations
@@ -424,7 +424,7 @@ def _marcar_para_guardar(entorno: Mapping[str, str], cambios: Sequence[Cambio], 
         if nuevos:  # los lee `reporte/apodos.py` (004-b)
             estado.with_name(NUEVOS).write_text(",".join(nuevos), encoding="utf-8")
         with open(salida, "a", encoding="utf-8") as f:
-            f.write("guardar=true\n" + ("nuevos=true\n" if nuevos else ""))
+            f.write("guardar=true\n")
 
 
 def _enviar(telegram: Telegram, chat: str, textos_: Iterable[str]) -> None:

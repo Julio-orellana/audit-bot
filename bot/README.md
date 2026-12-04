@@ -274,7 +274,7 @@ Usa también `GITHUB_DISPATCH_TOKEN`, el mismo del reporte diario. Sin alguno de
 
 ## Propuesta de apodos (004)
 
-Cuando el catálogo tiene productos nuevos, el flujo diario manda sus ids a `POST /interno/proponer` y Julio recibe una propuesta de apodos por cada uno. Por ahora es solo un texto: nada se aprueba solo. Detalles: `spec/features/004-catalogo-vivo/plan.md` §1.2.
+Todos los días, el flujo diario llama a `POST /interno/proponer` con los ids de los productos nuevos, si hay. Julio recibe una propuesta de apodos por cada uno y, aparte, las palabras que el bot no encontró 2 veces o más. Si no hay nada, el bot no escribe ni gasta. Por ahora es solo un texto: nada se aprueba solo. Detalles: `spec/features/004-catalogo-vivo/plan.md` §1.2.
 
 `INTERNO_SECRETO` tiene que ser **el mismo valor** en el Worker y en GitHub. `BOT_INTERNO_URL` es la dirección completa, con `https://` y `/interno/proponer`; va como secreto porque el registro de Actions es público.
 

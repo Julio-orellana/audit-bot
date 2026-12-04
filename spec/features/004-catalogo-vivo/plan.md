@@ -44,11 +44,12 @@ Con las variables `REPORTES_DATABASE_URL`, `REPORTES_ROL`, `TELEGRAM_BOT_TOKEN`,
 **Recorrido.** `reporte/catalogo.py` deja los ids nuevos en un archivo del runner → `reporte/apodos.py` los manda a `POST /interno/proponer` → el Worker lee el catálogo con `existencias.sql` y, por cada producto, pide la propuesta, aplica las reglas de R5 y corre las preguntas de prueba → guarda la propuesta como pendiente y le escribe a Julio.
 
 - **El registro de Actions es público.** Los ids van en un archivo y no en `env`, que GitHub imprime. La URL del bot es un secreto. La respuesta del bot lleva solo `faltan`: los ids que no alcanzó a empezar, que `apodos.py` vuelve a mandar.
-- **Una petición que falla no se repite**: el bot pudo haberla atendido. Julio recibe un texto fijo. Un producto con una propuesta pendiente no se propone otra vez.
+- **Todos los días** (decisión de Julio, 3/12/2026), cuando la revisión del catálogo terminó bien. Sin productos nuevos ni palabras con 2 búsquedas, el bot no escribe, no gasta ni abre la base.
+- **Un reintento a los 30 s**, con los ids que no quedaron entregados. Si vuelve a fallar, Julio recibe un texto fijo. Lo que ya está en una propuesta guardada, producto o palabra, no se propone otra vez.
 - **Modelo.** `gpt-6.1-terra`, Responses API con `text.format` de tipo `json_schema` y `strict: true`, `store: false`. El esquema no lleva cantidades: las pone el servidor.
 - **Presupuesto.** Cada producto reserva US$0.05 en `EstadoGlobal` y después queda lo que costó. Las propuestas no reservan si ya se gastó la mitad del presupuesto del día: la otra mitad es de los dueños.
 - **Preguntas de prueba.** Corren con las instrucciones, las herramientas y el modelo del bot, como si el apodo ya estuviera aprobado. Pasa si la consulta pide ese producto y ningún otro. No se consultan datos de ventas.
-- **El banco existente** no se corre (costaría más que la propuesta): un apodo solo cambia las preguntas que lo dicen, así que se marca con advertencia si aparece en alguna de `banco/preguntas.json`.
+- **El banco existente** no se corre por cada apodo (decisión de Julio, 3/12/2026): un apodo solo cambia las preguntas que lo dicen, así que se marca con advertencia si aparece en alguna de `banco/preguntas.json`.
 - **En desarrollo** (`gpt-6.2-sol`) las preguntas de prueba no caben en la reserva y los apodos salen como "no se pudo probar".
 
 **Para L2 (T7).** La propuesta es `PropuestaGuardada` (`interno.ts`). El código tiene 32 caracteres y cabe en `callback_data`. KV no puede gastar un código de forma atómica: hay que hacerlo en un Durable Object. Al aprobar, se corre otra vez `motivoDeRechazo`, porque el catálogo pudo cambiar. Una propuesta con `producto: null` son palabras no encontradas: Julio dice de qué producto son.

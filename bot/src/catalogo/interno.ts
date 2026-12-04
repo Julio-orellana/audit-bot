@@ -1,9 +1,11 @@
 /**
- * `POST /interno/proponer` (004-T6). Lo llama el flujo diario con los ids de los productos
- * nuevos: `{ "ids": [12, 15] }`. El secreto lo comprueba `index.ts`.
+ * `POST /interno/proponer` (004-T6). Lo llama el flujo diario, todos los días, con los ids de los
+ * productos nuevos: `{ "ids": [12, 15] }`, o `[]` si no hay. También revisa las palabras no
+ * encontradas (R9). Si no hay nada que proponer, no escribe ni gasta. El secreto lo comprueba `index.ts`.
  *
  * Trabaja dentro de la petición, que no tiene el límite de 30 s de `waitUntil`. Contesta
  * `{ "faltan": [...] }` con los ids que no alcanzó a empezar: quien llama los vuelve a mandar.
+ * Con 503, `faltan` son los que no quedaron entregados.
  *
  * Cada propuesta queda en KV como pendiente y Julio recibe un texto. NADA se aprueba aquí:
  * los botones son de 004-T7. Lleva nombres de productos, así que sale solo si el chat de
@@ -37,9 +39,6 @@ export interface PropuestaGuardada {
   creada: number;
   producto: { id: number; nombre: string } | null;
   apodos: Apodo[];
-}
-interface Metadatos {
-  producto_id: number | null;
 }
 
 // ------------------------------------------------------------------ textos para Julio
@@ -86,8 +85,7 @@ async function entregar(env: Env, admin: number, producto: Producto | null, apod
   const guardada: PropuestaGuardada = {
     v: 1, estado: "pendiente", creada: ahora.getTime(), producto: producto && { id: producto.id, nombre: producto.nombre }, apodos,
   };
-  const metadata: Metadatos = { producto_id: producto?.id ?? null };
-  await env.ESTADO.put(PREFIJO_PROPUESTA + codigo, JSON.stringify(guardada), { expirationTtl: TTL_PROPUESTA_S, metadata });
+  await env.ESTADO.put(PREFIJO_PROPUESTA + codigo, JSON.stringify(guardada), { expirationTtl: TTL_PROPUESTA_S });
   const envio = await enviarMensaje(env, admin, texto);
   if (envio.ok) return true;
   registrar({ evento: "envio_fallido", codigo_error: envio.http === undefined ? "telegram_red" : "telegram_http", http: envio.http });
@@ -95,13 +93,28 @@ async function entregar(env: Env, admin: number, producto: Producto | null, apod
   return false;
 }
 
-async function proponerTodos(env: Env, ids: readonly number[], ahora: Date): Promise<number[]> {
+/** Las propuestas que siguen en KV: ni sus productos ni sus apodos se proponen otra vez. */
+async function propuestasGuardadas(env: Env): Promise<PropuestaGuardada[]> {
+  const { keys } = await env.ESTADO.list({ prefix: PREFIJO_PROPUESTA });
+  const valores = await Promise.all(keys.map((k) => env.ESTADO.get<PropuestaGuardada>(k.name, "json")));
+  return valores.filter((v) => v !== null);
+}
+
+/** Devuelve los ids que no alcanzó a empezar. Quita de `pendientes` cada producto entregado. */
+async function proponerTodos(env: Env, pendientes: Set<number>, ahora: Date): Promise<number[]> {
   const admin = env.TELEGRAM_CHAT_ID_ADMIN.trim();
   if (!chatsAutorizados(env).has(admin)) {
-    await avisarAJulio(env, ADMIN_SIN_DATOS);
+    if (pendientes.size > 0) await avisarAJulio(env, ADMIN_SIN_DATOS);
     return [];
   }
   const inicio = Date.now();
+  const [guardadas, contados] = await Promise.all([propuestasGuardadas(env), terminosRepetidos(env)]);
+  const conPropuesta = new Set(guardadas.map((g) => g.producto?.id));
+  const yaPropuestos = new Set(guardadas.flatMap((g) => g.apodos.map((a) => a.apodo)));
+  const ids = [...pendientes].filter((id) => !conPropuesta.has(id));
+  const repetidos = contados.filter((t) => !yaPropuestos.has(t));
+  if (ids.length === 0 && repetidos.length === 0) return [];
+
   const lector = await abrirLector(env.HYPERDRIVE.connectionString, { tiempoConexionMs: 15_000 });
   try {
     // Sin filtros, `existencias` trae el catálogo entero; las existencias no se usan.
@@ -110,17 +123,14 @@ async function proponerTodos(env: Env, ids: readonly number[], ahora: Date): Pro
       id: Number(f.producto_id), nombre: String(f.producto), categoria: String(f.categoria), activo: f.activo === true,
       base: f.es_derivado === true ? String(f.producto_base) : null, factor: Number(f.factor),
     }));
-    const [aprobados, guardadas, repetidos] = await Promise.all([
-      env.ESTADO.get<Aprobados>(CLAVE_APROBADOS, "json"), env.ESTADO.list<Metadatos>({ prefix: PREFIJO_PROPUESTA }), terminosRepetidos(env),
-    ]);
-    const conPropuesta = new Set(guardadas.keys.map((k) => k.metadata?.producto_id));
+    const aprobados = await env.ESTADO.get<Aprobados>(CLAVE_APROBADOS, "json");
     // Lo que ya es de alguien o ya se encuentra por su nombre no se propone.
     const terminos = repetidos.filter((t) => motivoDeRechazo(t, null, catalogo, aprobados ?? {}) === null).slice(0, MAX_TERMINOS);
     const datos = { catalogo, aprobados: aprobados ?? {}, terminos, contexto: crearContexto(lector, ahora), ahora };
 
     const usados = new Set<string>();
     const sinPropuesta: { nombre: string; motivo: SinPropuesta }[] = [];
-    const nuevos = catalogo.filter((p) => ids.includes(p.id) && p.activo && !conPropuesta.has(p.id));
+    const nuevos = catalogo.filter((p) => ids.includes(p.id) && p.activo);
     let faltan: number[] = [];
     for (const [i, producto] of nuevos.entries()) {
       if (Date.now() - inicio > EMPEZAR_ANTES_DE_MS) {
@@ -131,6 +141,7 @@ async function proponerTodos(env: Env, ids: readonly number[], ahora: Date): Pro
       if (typeof apodos === "string") sinPropuesta.push({ nombre: producto.nombre, motivo: apodos });
       else {
         if (!await entregar(env, Number(admin), producto, apodos, textoPropuesta(producto, apodos), ahora)) throw new Error("envio");
+        pendientes.delete(producto.id);
         for (const { apodo } of apodos) usados.add(apodo);
       }
     }
@@ -150,10 +161,11 @@ async function proponerTodos(env: Env, ids: readonly number[], ahora: Date): Pro
 export async function atenderProponer(env: Env, cuerpo: unknown, ahora = new Date()): Promise<Response> {
   const ids = leerIds(cuerpo);
   if (ids === null) return new Response(null, { status: 400 });
+  const pendientes = new Set(ids);
   try {
-    return Response.json({ faltan: await proponerTodos(env, ids, ahora) });
+    return Response.json({ faltan: await proponerTodos(env, pendientes, ahora) });
   } catch (error) {
     registrar({ evento: "propuesta_fallida", codigo_error: error instanceof ErrorBase ? error.codigo : "inesperado" });
-    return new Response(null, { status: 503 });
+    return Response.json({ faltan: [...pendientes] }, { status: 503 });
   }
 }

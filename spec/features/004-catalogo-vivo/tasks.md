@@ -11,7 +11,7 @@
 
 - [x] T4. `validar.ts` con la lista de palabras genéricas y pruebas de «litro», «marinero grande» y «light» (CA-4).
 - [x] T5. `proponer.ts` con salida estructurada, `store: false` y tope por producto (CA-10).
-- [x] T6. Endpoint `/interno/proponer` con `INTERNO_SECRETO`; el flujo diario lo llama si hay productos nuevos. Por ahora Julio recibe un texto sin botones. **Falta cargar los secretos** (`bot/README.md`).
+- [x] T6. Endpoint `/interno/proponer` con `INTERNO_SECRETO`; el flujo diario lo llama todos los días, con un reintento a los 30 s. Por ahora Julio recibe un texto sin botones. **Falta cargar los secretos** (`bot/README.md`).
 - [ ] T7. `aprobar.ts`: botones, «Elegir», `agregar:` / `quitar:`, recordatorio y archivo (CA-5 a CA-8).
 - [x] T8. Registro de términos no encontrados en `buscar_productos` (CA-9).
 - [ ] T9. Respaldo semanal de los apodos aprobados. **No en el repositorio** (es público): L2 decide con `plan.md` §5.

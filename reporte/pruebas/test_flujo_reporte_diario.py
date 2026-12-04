@@ -28,7 +28,7 @@ SECRETOS = {"REPORTES_DATABASE_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_IDS", 
 SECRETOS_POR_PASO = {
     "Generar y enviar": SECRETOS,
     "Revisar el catálogo": SECRETOS,
-    "Pedir apodos para los productos nuevos": {"BOT_INTERNO_URL", "INTERNO_SECRETO", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID_ADMIN"},
+    "Pedir apodos al bot": {"BOT_INTERNO_URL", "INTERNO_SECRETO", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID_ADMIN"},
 }
 
 
@@ -164,7 +164,7 @@ def test_sin_modo_depuracion_que_muestre_comandos(pasos):
 RECUPERAR = "Recuperar la lista de productos conocidos"
 REVISAR = "Revisar el catálogo"
 GUARDAR = "Guardar la lista de productos conocidos"
-APODOS = "Pedir apodos para los productos nuevos"
+APODOS = "Pedir apodos al bot"
 DEL_CATALOGO = [RECUPERAR, REVISAR, GUARDAR, APODOS]
 
 
@@ -180,7 +180,7 @@ def test_una_falla_del_catalogo_no_pone_en_rojo_el_envio(pasos):
     for paso in pasos:
         if paso.get("name") in DEL_CATALOGO:
             afirmar(paso.get("continue-on-error") is True, "el paso no tumba el flujo")
-            afirmar(0 < paso["timeout-minutes"] <= (5 if paso["name"] == APODOS else 3), "ni lo deja sin tiempo")
+            afirmar(0 < paso["timeout-minutes"] <= (8 if paso["name"] == APODOS else 3), "ni lo deja sin tiempo")
         else:
             afirmar("continue-on-error" not in paso, "las fallas del reporte siguen en rojo")
 
@@ -222,9 +222,9 @@ def test_la_lista_vive_en_la_cache_y_no_en_el_repositorio(pasos):
     afirmar("reporte/estado/" in (RAIZ / ".gitignore").read_text().splitlines(), "ignorada por git")
 
 
-def test_los_apodos_solo_se_piden_si_hay_productos_nuevos_y_sin_mostrar_sus_ids(pasos):
+def test_los_apodos_se_piden_una_vez_al_dia_y_sin_mostrar_ids(pasos):
     paso = _paso(pasos, APODOS)
-    afirmar_igual(paso["if"], "${{ !cancelled() && steps.catalogo.outputs.nuevos == 'true' }}", "solo con productos nuevos")
+    afirmar_igual(paso["if"], "${{ !cancelled() && steps.catalogo.outputs.guardar == 'true' }}", "una vez al día, haya o no productos nuevos")
     afirmar("outputs" not in str(paso["env"]), "los ids van en un archivo: GitHub muestra `env` en el registro público")
     afirmar_igual(paso["run"].strip(), "python -m reporte.apodos", "pide los apodos")
 

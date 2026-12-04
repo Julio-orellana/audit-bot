@@ -58,7 +58,7 @@ Un producto nuevo se encuentra por su nombre desde el primer día, porque `busca
   - Sin respuesta, hay un recordatorio a los 3 días y se archiva a los 7. **Nunca se aprueba sola.**
 - **R7. Aplicación inmediata (004-b).** Lo aprobado se guarda en KV (`sinonimos:aprobados`) y el bot lo usa desde la siguiente pregunta, sin redesplegar. `quitar: <apodo>` lo borra al momento.
 - **R8. Respaldo (004-b).** Una vez por semana, un flujo de GitHub copia los apodos aprobados de KV a `bot/catalogo/sinonimos-aprobados.json`, con un commit propio. **Contradice la regla de no publicar nombres** (el repositorio es público): ver `plan.md` §5; lo resuelve L2 antes de T9.
-- **R9. Palabras no encontradas (004-b).** Cuando `buscar_productos` no encuentra nada, se guarda **solo el término normalizado** (por ejemplo `pilsener`) con un contador, en KV y sin el resto del mensaje. Los términos que se repitan 2 veces o más entran al mismo flujo de propuesta y aprobación, el día que el flujo llama al bot (solo si hay productos nuevos).
+- **R9. Palabras no encontradas (004-b).** Cuando `buscar_productos` no encuentra nada, se guarda **solo el término normalizado** (por ejemplo `pilsener`) con un contador, en KV y sin el resto del mensaje. Los términos que se repitan 2 veces o más entran al mismo flujo de propuesta y aprobación. El flujo diario llama al bot todos los días, haya o no productos nuevos (decisión de Julio, 3/12/2026).
 
 ## 4. Criterios de aceptación
 

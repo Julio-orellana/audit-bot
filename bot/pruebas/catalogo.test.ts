@@ -215,6 +215,35 @@ describe("T6 · POST /interno/proponer", () => {
     expect([enviados.length, (await propuestas()).length]).toEqual([1, 1]);
   });
 
+  test("sin productos nuevos ni palabras repetidas no escribe, no gasta ni abre la base", async () => {
+    await anotarNoEncontrados(env, ["zumbador"], AHORA); // solo una vez
+    const { espia } = interceptarRed();
+    const gasto = await gastoDelDia(env, new Date());
+    for (const entorno of [conAdmin({ HYPERDRIVE: undefined as never }), envCon("openai")]) {
+      const respuesta = await pedir({ ids: [] }, "interno-de-prueba", entorno);
+      expect([respuesta.status, await respuesta.json()]).toEqual([200, { faltan: [] }]);
+    }
+    expect(espia).not.toHaveBeenCalled();
+    expect([await gastoDelDia(env, new Date()), await propuestas()]).toEqual([gasto, []]);
+  });
+
+  test("si falla, contesta 503 con los ids que no quedaron entregados", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const respuesta = await atenderProponer(conAdmin({ HYPERDRIVE: undefined as never }), { ids: [4, 1] }, AHORA);
+    expect([respuesta.status, await respuesta.json()]).toEqual([503, { faltan: [4, 1] }]);
+  });
+
+  test.skipIf(!CON_BASE)("un día sin productos nuevos: las palabras con 2 se proponen sin llamar al modelo, y una sola vez", async () => {
+    const { enviados, peticiones } = interceptarRed();
+    for (const _ of [1, 2]) {
+      // La vuelven a buscar mientras la propuesta sigue pendiente: no se repite.
+      for (const __ of [1, 2]) await anotarNoEncontrados(env, ["zumbador"], AHORA);
+      await pedir({ ids: [] }, "interno-de-prueba");
+    }
+    expect(enviados.map((e) => [e.chat_id, e.text])).toEqual([[ADMIN, textoPalabras([{ apodo: "zumbador", advertencias: [] }])]]);
+    expect([peticiones.length, (await propuestas()).length]).toEqual([0, 1]);
+  });
+
   test.skipIf(!CON_BASE)("las palabras repetidas que nadie se llevó van en un mensaje aparte y se cuentan de nuevo", async () => {
     for (const _ of [1, 2]) await anotarNoEncontrados(env, ["zumbador", "gallo"], AHORA);
     const { enviados } = interceptarRed([{ http: 500 }]);

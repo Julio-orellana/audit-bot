@@ -12,7 +12,7 @@ import { revisarCifras } from "./guarda_cifras";
 import { codigoDeError, type Ejecucion } from "./modelo";
 import { normalizar, sinPlural } from "./normalizar";
 import { armarPlantilla, type Detalle } from "./plantilla";
-import { buscarSinonimos, palabrasDe, palabrasSinEntender, palabrasSueltas } from "./sinonimos";
+import { buscarSinonimos, hablaDeLoAnterior, palabrasDe, palabrasSinEntender, palabrasSueltas, preguntaGanancia } from "./sinonimos";
 import { sinPalabrasProhibidas } from "./textos";
 
 const PIDE_LISTA = /\b(?:que|cual|cuales|lista|listado|todos|todas|detalle)\b/;
@@ -24,18 +24,19 @@ export function detallePedido(pregunta: string): Detalle {
   const texto = palabrasDe(pregunta).join(" ");
   return {
     lista: PIDE_LISTA.test(texto), dinero: PIDE_DINERO.test(texto), comparar: COMPARA.test(texto),
-    reporte: /\breporte\b/.test(texto),
+    reporte: /\breporte\b/.test(texto), ganancia: preguntaGanancia(pregunta),
   };
 }
 
 /** Palabras que entiende cualquiera pero piden algo que la plantilla no da, o preguntan dos cosas. */
 const PARA_EL_MODELO: ReadonlySet<string> = new Set([
   "cuando", "donde", "quien", "quienes", "porque", "o", "u", "ni", "e", "contra", "versus", "vs",
-  "cuesta", "cuestan", "vale", "valen", "cobra", "cobran", "cobramos", "gano", "ganamos", "ganancia", "utilidad", "compro", "compraron",
+  "cuesta", "cuestan", "vale", "valen", "cobra", "cobran", "cobramos", "compro", "compraron",
 ]);
 
 /** Igual, salvo dentro de una frase del diccionario («hay algo para revisar», «lo que no sale»). */
-const SUELTAS_PARA_EL_MODELO = /\b(?:por(?! favor)|para|no|sin|solo)\b/;
+// «por la venta de esas cervezas»: «la venta» es del diccionario, y queda «por de».
+const SUELTAS_PARA_EL_MODELO = /\b(?:por(?! favor| de\b)|para|no|sin|solo)\b/;
 
 /** Los nombres de lo que se consultó (productos y categorías), palabra por palabra. */
 function nombresConsultados(valor: unknown, nombres = new Set<string>()): Set<string> {
@@ -55,7 +56,12 @@ export function esSencilla(pregunta: string, consulta: Pick<Ejecucion, "nombre" 
   const palabras = palabrasDe(pregunta);
   const { nombre, resultado } = consulta;
   const resumenDeTodo = nombre === "resumen";
-  if (palabras.some((p) => PARA_EL_MODELO.has(p) && !(resumenDeTodo && /^(gan|util)/.test(p)))) return false;
+  if (palabras.some((p) => PARA_EL_MODELO.has(p))) return false;
+  // La ganancia la dan el resumen, de todo el negocio, y las ventas de un producto o una categoría.
+  const deGanancia = preguntaGanancia(pregunta);
+  const deLoAnterior = deGanancia && hablaDeLoAnterior(pregunta);
+  const ventasFiltradas = resultado.modo === "por_producto_base" || resultado.modo === "por_categoria";
+  if (deGanancia && !ventasFiltradas && (!resumenDeTodo || deLoAnterior)) return false;
   if (SUELTAS_PARA_EL_MODELO.test(palabrasSueltas(pregunta).join(" "))) return false;
   // «¿y ayer?» sigue la consulta anterior; una «y» en medio junta dos preguntas.
   if (palabras.lastIndexOf("y") > 0) return false;
@@ -68,7 +74,9 @@ export function esSencilla(pregunta: string, consulta: Pick<Ejecucion, "nombre" 
   const de = (clase: string) => encontradas.filter((c) => c.clase === clase);
   if (de("periodo").length > 1 || de("producto").length > 1) return false;
   // El diccionario entiende otra consulta que la que hizo el modelo.
-  if (encontradas.some((c) => c.clase === "intencion" && c.entrada.funcion !== nombre)) return false;
+  // «¿cuánto se ganó con esas?» suena a todo el negocio, pero es de las ventas de antes.
+  const deAntes = (funcion: string | null) => deLoAnterior && ventasFiltradas && funcion === "resumen";
+  if (encontradas.some((c) => c.clase === "intencion" && c.entrada.funcion !== nombre && !deAntes(c.entrada.funcion))) return false;
   // Estas tres son de todo el negocio: no contestan por un producto.
   const deTodo = resumenDeTodo || nombre === "perdidas" || nombre === "pendientes_revision";
   if (deTodo && de("producto").length > 0) return false;

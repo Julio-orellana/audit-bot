@@ -59,11 +59,15 @@ COLUMNAS = {
         "es_derivado": BOOL, "producto_base_id": BIGINT, "producto_base": TEXT, "factor": INT,
         "cantidad": BIGINT, "unidades_base": BIGINT, "importe": DINERO, "costo": DINERO,
         "total_productos": BIGINT, "total_cantidad": BIGINT, "total_importe": DINERO,
+        "ganancia": DINERO, "lineas_sin_costo": BIGINT, "total_costo": DINERO, "total_ganancia": DINERO,
+        "total_lineas_sin_costo": BIGINT,
     },
     "ventas_unidades_base": {
         "producto_base_id": BIGINT, "producto_base": TEXT, "producto_id": BIGINT, "producto": TEXT,
         "es_derivado": BOOL, "factor": INT, "cantidad": BIGINT, "unidades_base": BIGINT,
         "importe": DINERO, "base_unidades": BIGINT, "base_importe": DINERO,
+        "costo": DINERO, "ganancia": DINERO, "lineas_sin_costo": BIGINT,
+        "base_costo": DINERO, "base_ganancia": DINERO, "base_lineas_sin_costo": BIGINT,
     },
     "ventas_por_categoria": {
         "categoria_id": BIGINT, "categoria": TEXT, "producto_id": BIGINT, "producto_base_id": BIGINT,
@@ -72,6 +76,9 @@ COLUMNAS = {
         "categoria_cantidad": BIGINT, "categoria_unidades_base": BIGINT, "categoria_importe": DINERO,
         "total_cantidad": BIGINT, "total_unidades_base": BIGINT, "total_productos": BIGINT,
         "total_importe": DINERO,
+        "costo": DINERO, "ganancia": DINERO, "lineas_sin_costo": BIGINT,
+        "categoria_costo": DINERO, "categoria_ganancia": DINERO, "categoria_lineas_sin_costo": BIGINT,
+        "total_costo": DINERO, "total_ganancia": DINERO, "total_lineas_sin_costo": BIGINT,
     },
     "ventas_por_dia": {
         "fecha": DATE, "cantidad": BIGINT, "unidades_base": BIGINT, "importe": DINERO,

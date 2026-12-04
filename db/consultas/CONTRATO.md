@@ -417,6 +417,12 @@ Las cuatro columnas nuevas van al final. Son lo que el PDF escribe como «Mejor 
 | `total_productos` | `bigint` | Filas antes de aplicar `:limite` |
 | `total_cantidad` | `bigint` | Suma antes de aplicar `:limite` |
 | `total_importe` | `numeric` | Ídem |
+| `ganancia` | `numeric` | Importe menos costo de lo vendido **con costo registrado**. Nula si ninguna línea vendida lo tiene; 0.00 sin ventas. No resta pérdidas |
+| `lineas_sin_costo` | `bigint` | Líneas de venta sin costo registrado (costo nulo): no entran en la ganancia |
+| `total_costo`, `total_ganancia` | `numeric` | Suma antes de aplicar `:limite`, con las mismas reglas |
+| `total_lineas_sin_costo` | `bigint` | Ídem |
+
+Las cinco últimas, del cambio 24 (§6). La ganancia del negocio es la de `resumen.sql`, que resta las pérdidas (§3.3).
 
 ### 3.7 `ventas_unidades_base.sql`
 
@@ -440,6 +446,11 @@ Por cada base pedido que exista: una fila por **presentación** (el propio base 
 | `importe` | `numeric` | |
 | `base_unidades` | `bigint` | Total del producto base (todas sus presentaciones) |
 | `base_importe` | `numeric` | Ídem |
+| `costo` | `numeric` | De esa presentación |
+| `ganancia` | `numeric` | Importe menos costo de lo vendido **con costo registrado**. Nula si ninguna línea vendida lo tiene; 0.00 sin ventas. No resta pérdidas |
+| `lineas_sin_costo` | `bigint` | Líneas de venta sin costo registrado (costo nulo): no entran en la ganancia |
+| `base_costo`, `base_ganancia` | `numeric` | Total del producto base, con las mismas reglas |
+| `base_lineas_sin_costo` | `bigint` | Ídem |
 
 Nunca se suman productos base distintos: no hay total general.
 
@@ -467,6 +478,13 @@ Una fila por producto con ventas en el rango; orden `importe` ↓, `producto` �
 | `categoria_importe` | `numeric` | Ídem |
 | `total_cantidad`, `total_unidades_base`, `total_productos` | `bigint` | Total de todas las categorías pedidas, antes de `:limite` |
 | `total_importe` | `numeric` | Ídem |
+| `costo` | `numeric` | |
+| `ganancia` | `numeric` | Importe menos costo de lo vendido **con costo registrado**. Nula si ninguna línea vendida lo tiene; 0.00 sin ventas. No resta pérdidas |
+| `lineas_sin_costo` | `bigint` | Líneas de venta sin costo registrado (costo nulo): no entran en la ganancia |
+| `categoria_costo`, `categoria_ganancia` | `numeric` | Total de esa categoría, con las mismas reglas |
+| `categoria_lineas_sin_costo` | `bigint` | Ídem |
+| `total_costo`, `total_ganancia` | `numeric` | Total de todas las categorías pedidas, antes de `:limite` |
+| `total_lineas_sin_costo` | `bigint` | Ídem |
 
 ### 3.9 `perdidas.sql`
 
@@ -697,7 +715,14 @@ Los parámetros son los de la consulta compartida más los del recorte. Las colu
 | `ventas_por_categoria.sql` | `:filas` `integer` (con `:limite` nulo) | Las primeras `:filas` y la primera de cada categoría, donde van sus `categoria_*` |
 | `ventas_unidades_base.sql` | `:filas` `integer`, `:producto_ids` `bigint[]` | Las primeras `:filas`, la de cada producto base y las de `:producto_ids` |
 
-El de `ventas_unidades_base.sql` agrega una columna al final, `total_filas` (`bigint`): las filas del desglose completo. Un recorte solo lee `consulta`, así que puede usar `c.*`: las columnas ya están nombradas en la consulta compartida.
+El de `ventas_unidades_base.sql` agrega una columna al final, `total_filas` (`bigint`): las filas del desglose completo. Un recorte puede usar `c.*`: las columnas ya están nombradas en la consulta compartida.
+
+Los dos de ventas agregan además, al final, si en el período hubo pérdidas de lo consultado (mermas o faltantes confirmados, `reportes.perdidas()`), que la ganancia de un producto o una categoría no resta. Es un sí o no; los montos son los de `perdidas.sql`.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `con_perdidas` | `boolean` | En `ventas_por_categoria.sql`, de algún producto de las categorías pedidas; en `ventas_unidades_base.sql`, de esa presentación |
+| `base_con_perdidas` | `boolean` | Solo en `ventas_unidades_base.sql`: del producto base o de cualquiera de sus presentaciones |
 
 El PDF no los usa. Son archivos aparte, y no un `:limite` en las consultas, porque `reporte/consultas.py` exige todos los parámetros y `reporte/` no se tocaba en ese cambio.
 
@@ -919,7 +944,7 @@ En `ventas`, `perdidas` y `resumen`, `"periodo": { … §4.2 … }` significa el
 ```json
 {
   "name": "ventas",
-  "description": "Lo que se vendió en un período. Con `producto_ids`: por producto base, en unidades base y con el desglose por presentación. Con `categorias`: por producto dentro de esas categorías, con totales. Sin ninguno de los dos: lo más vendido o lo menos vendido.",
+  "description": "Lo que se vendió en un período. Con `producto_ids`: por producto base, en unidades base y con el desglose por presentación. Con `categorias`: por producto dentro de esas categorías, con totales. Los dos traen importe, costo y ganancia. Sin ninguno de los dos: lo más vendido o lo menos vendido.",
   "strict": true,
   "parameters": {
     "type": "object",
@@ -1139,6 +1164,7 @@ Las funciones no crean dependencias, así que Postgres no rechaza ninguna migrac
 | 21 | Consulta nueva `inventario_bajo.sql` (§3.20; 3/12/2026, auditoría A4b) | 006: la carga vigente de cada producto, su referencia, el porcentaje y el nivel (agotado, bajo o normal) tienen que salir de la base (R4), con el orden de las cargas en microsegundos. Antes el Worker ordenaba los lotes con `Date`, sumaba las cargas atrasadas, comparaba con el 20 % y redondeaba. Es solo un archivo de consulta sobre `reportes.compras()` y `reportes.existencias()`: no hay migración ni cambia la versión de `reportes` |
 | 22 | Columnas nuevas al final de `resumen_por_dia.sql` (`mejor_dia`, `peor_dia`, `sin_ventas`, `dias_sin_ventas`), de `resumen_por_semana.sql` (`mejor_semana`) y de `ventas_por_dia.sql` (`mejor_dia`), y consulta nueva `asuntos_para_revisar.sql` (§3.5, §3.16, §3.18 y §3.21; 3/12/2026, auditoría A4b-16) | 001 R1: el PDF imprimía el mejor y el peor día, la mejor semana, cuántos días no tuvieron ventas y cuántos asuntos hay para revisar con cuentas hechas en Python sobre las filas. Ahora salen de las consultas y Python solo les da formato. Son solo archivos de consulta: no hay migración ni cambia la versión de `reportes`. Las columnas que había no cambian |
 | 23 | `periodo`: tipo `semana_antepasada` (§4.2; 4/12/2026, 003 T26) | La semana de hace dos no se podía pedir sola: solo salía en la comparación de `resumen(semana_pasada)`. Es de las herramientas del bot: no cambia ninguna consulta ni la versión de `reportes` |
+| 24 | Ganancia por producto y por categoría: columnas nuevas al final de `ventas_por_producto.sql`, `ventas_unidades_base.sql` y `ventas_por_categoria.sql` (§3.6 a §3.8), y `con_perdidas` en los recortes del bot (§3.19). La herramienta `ventas` las devuelve con `producto_ids` y con `categorias` (§4.3; 4/12/2026, 003 T28) | Uso real del 4/12/2026: se preguntó cuánto se ganó con las cervezas y el bot solo podía dar la ganancia de todo el negocio. Son solo archivos de consulta: no hay migración ni cambia la versión de `reportes`. Las columnas que había no cambian y el PDF recibe lo mismo |
 
 ## 7. Historial de versiones
 

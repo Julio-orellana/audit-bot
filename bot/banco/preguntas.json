@@ -1866,6 +1866,53 @@
       "anterior": "C09-b",
       "nota": "PDF a pedido (005 R10): contesta de qué fecha quiere el PDF. Lo resuelve el servidor, sin el modelo.",
       "esperado": {"herramienta":"pedir_pdf","periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
+    },
+    {
+      "id": "V11-j",
+      "texto": "¿Cuánto se ha ganado hoy con las cervezas?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "nucleo",
+      "nota": "Ganancia de un producto o una categoría (003 T28): un grupo. `ventas` con ese filtro trae la ganancia; `resumen` es de todo el negocio.",
+      "esperado": {"herramienta":"ventas","parametros":{"categorias":["Cervezas","Cubetazos"]},"periodo":{"tipo":"hoy"},"periodo_resuelto":{"desde":"2026-11-25","hasta":"2026-11-25"}}
+    },
+    {
+      "id": "V11-k",
+      "texto": "¿cuánta ganancia dejaron las gaseosas ayer?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "Ganancia de un producto o una categoría (003 T28): una categoría.",
+      "esperado": {"herramienta":"ventas","parametros":{"categorias":["Gaseosas"]},"periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
+    },
+    {
+      "id": "V12-f",
+      "texto": "¿cuánto ganamos con la Gallo esta semana?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "Ganancia de un producto o una categoría (003 T28): un producto.",
+      "esperado": {"herramienta":"ventas","productos":["gallo"],"busqueda":"gallo","periodo":{"tipo":"esta_semana"},"periodo_resuelto":{"desde":"2026-11-23","hasta":"2026-11-25"}}
+    },
+    {
+      "id": "C03-m",
+      "texto": "¿cuánto se ganó con esas?",
+      "tipo": "seguimiento",
+      "origen": "adicional",
+      "conjunto": "nucleo",
+      "anterior": "V11-a",
+      "nota": "Ganancia de un producto o una categoría (003 T28): sigue la consulta anterior, con su período.",
+      "esperado": {"herramienta":"ventas","parametros":{"categorias":["Cervezas","Cubetazos"]},"periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
+    },
+    {
+      "id": "C03-n",
+      "texto": "¿Cuánto se ha ganado por la venta de esas cervezas?",
+      "tipo": "seguimiento",
+      "origen": "adicional",
+      "conjunto": "nucleo",
+      "anterior": "V11-a",
+      "nota": "Ganancia de un producto o una categoría (003 T28): la pregunta del uso real del 4/12. Nombra la categoría, pero el período es el de antes.",
+      "esperado": {"herramienta":"ventas","parametros":{"categorias":["Cervezas","Cubetazos"]},"periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
     }
   ]
 }

@@ -208,3 +208,35 @@ def test_categorias_cuenta_activos_y_omite_las_vacias(dueno):
     assert vacia not in filas
     assert (filas[dormida]["categoria_busqueda"], filas[dormida]["productos"], filas[dormida]["productos_activos"]) == (
         "licores anejos", 1, 0)
+
+
+# ------------------------------------------------------------------ ganancia
+
+
+def test_una_venta_sin_costo_no_entra_en_la_ganancia(dueno):
+    """Hoy Audit App siempre guarda el costo; si la columna llega a admitir nulos, la ganancia no se infla."""
+    def por_producto(filas):
+        return {f["producto"]: f for f in filas}
+
+    dueno.execute("ALTER TABLE public.inventario_movimientosalida ALTER COLUMN costo_unitario_snapshot DROP NOT NULL")
+    ayuda.salida(dueno, GALLO, D, "venta", 2, precio="20.00", costo=None)
+    ayuda.salida(dueno, MICHELADA, D, "venta", 1, precio="30.00", costo=None)
+
+    bases = por_producto(ejecutar(dueno, "ventas_unidades_base", desde=D, hasta=D, producto_base_ids=[GALLO, MICHELADA]))
+    gallo, michelada = bases["Gallo"], bases["Michelada"]
+    assert (gallo["importe"], gallo["costo"], gallo["ganancia"], gallo["lineas_sin_costo"]) == (
+        Q("240.00"), Q("120.00"), Q("80.00"), 1)
+    assert (gallo["base_ganancia"], gallo["base_lineas_sin_costo"]) == (Q("236.00"), 1)
+    # Ninguna de sus ventas tiene costo: no se sabe la ganancia, y no es Q0.
+    assert (michelada["ganancia"], michelada["base_ganancia"], michelada["lineas_sin_costo"]) == (None, None, 1)
+
+    for orden in ("mas", "menos"):
+        productos = por_producto(ejecutar(dueno, "ventas_por_producto", desde=D, hasta=D, orden=orden, limite=None))
+        assert (productos["Michelada"]["ganancia"], productos["Gallo"]["ganancia"]) == (None, Q("80.00"))
+        assert (productos["Gallo"]["total_ganancia"], productos["Gallo"]["total_lineas_sin_costo"]) == (Q("266.00"), 2)
+
+    filas = por_producto(ejecutar(dueno, "ventas_por_categoria", desde=D, hasta=D, categoria_ids=[CERVEZAS, PREPARADAS],
+                                limite=None))
+    assert (filas["Michelada"]["categoria_ganancia"], filas["Michelada"]["categoria_lineas_sin_costo"]) == (None, 1)
+    assert (filas["Gallo"]["categoria_ganancia"], filas["Gallo"]["total_ganancia"], filas["Gallo"]["total_lineas_sin_costo"]) == (
+        Q("110.00"), Q("110.00"), 2)

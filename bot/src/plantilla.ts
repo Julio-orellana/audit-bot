@@ -50,6 +50,8 @@ export interface Detalle {
   lista?: boolean;
   /** Pregunta por dinero: las ventas de un producto llevan también su importe. */
   dinero?: boolean;
+  /** Pregunta por la ganancia: las ventas de un producto o una categoría contestan con ella. */
+  ganancia?: boolean;
   /** Compara con otro período: el resumen lleva también el anterior. */
   comparar?: boolean;
   /** Pidió «el reporte»: el resumen dice a qué hora llega el PDF. */
@@ -143,6 +145,52 @@ function formasDeVenta(base: Objeto): string[] {
     });
 }
 
+/** Lo vendido y lo que dejó un producto o un grupo de categorías, copiado de los resultados. */
+interface Ganancia {
+  nombre: string;
+  plural: boolean;
+  importe: unknown;
+  ganancia: unknown;
+  sinCosto: unknown;
+  conPerdidas: boolean;
+}
+
+/** «Cervezas» → «las cervezas». El catálogo no trae el género: sale de la terminación. */
+function conArticulo(categoria: string): string {
+  const nombre = categoria.toLowerCase();
+  if (!nombre.endsWith("s")) return categoria;
+  return `${/(?:as|ciones|carnes)$/.test(nombre) ? "las" : "los"} ${nombre}`;
+}
+
+/** «vendieron Q410 y dejaron Q120 de ganancia». Nula: no hay costo con qué saberla, y no es Q0. */
+function loQueDejo(x: Ganancia, aclaracion = ""): string {
+  const vendio = `${x.nombre} ${x.plural ? "vendieron" : "vendió"} ${dinero(x.importe)}`;
+  const gano = dinero(x.ganancia);
+  if (gano === null) return `${vendio}, pero no hay costo registrado para saber la ganancia`;
+  if (String(x.ganancia).trim().startsWith("-")) return `${vendio} y la ganancia fue ${gano}${aclaracion}`;
+  return `${vendio} y ${x.plural ? "dejaron" : "dejó"} ${gano} de ganancia${aclaracion}`;
+}
+
+const ANTES_DE_GASTOS = " (antes de gastos fijos)";
+
+/** La ganancia de lo vendido, con sus avisos. Cada cifra ya viene de la consulta: aquí no se resta ni se suma. */
+function ganancias(r: Objeto, c: Contexto, cosas: readonly Ganancia[]): string[] {
+  const cuando = periodoCorto(r.periodo_resuelto, c.hoy);
+  const sinCosto = (x: Ganancia) => (dinero(x.ganancia) !== null && positivo(x.sinCosto)
+    ? `(${numero(x.sinCosto)} ${x.sinCosto === 1 ? "venta sin costo registrado no entra" : "ventas sin costo registrado no entran"} en la ganancia)` : "");
+  const perdidas = cosas.some((x) => x.conPerdidas && dinero(x.ganancia) !== null)
+    ? [cosas.length === 1 && !cosas[0]!.plural ? "No resta las pérdidas de ese producto." : "No resta las pérdidas de esos productos."] : [];
+  if (cosas.length === 1) {
+    const x = cosas[0]!;
+    return [`${mayuscula(unir(", ", cuando, loQueDejo(x, ANTES_DE_GASTOS)))}.`, sinCosto(x), ...perdidas].filter((l) => l !== "");
+  }
+  return [
+    `${mayuscula(unir(", ", cuando, `la ganancia de cada uno${ANTES_DE_GASTOS}`))}:`,
+    ...cosas.map((x) => punto(unir(" ", `${loQueDejo(x)}.`, sinCosto(x)))),
+    ...perdidas,
+  ];
+}
+
 const vendieron = (cantidad: unknown) => (cantidad === 1 ? "se vendió" : "se vendieron");
 
 function ventasDeProductos(r: Objeto, c: Contexto): string[] {
@@ -151,8 +199,16 @@ function ventasDeProductos(r: Objeto, c: Contexto): string[] {
   // Si se preguntó por una forma de venderlo (un cubetazo), su cifra y no la del producto.
   const cosas = bases.flatMap((b) => {
     const pedidas = lista(b.presentaciones).filter((p) => p.pedida === true);
-    if (pedidas.length > 0) return pedidas.map((p) => ({ nombre: texto(p.producto), cantidad: p.cantidad, importe: p.importe, formas: [] as string[] }));
-    return [{ nombre: texto(b.producto_base), cantidad: b.base_unidades, importe: b.base_importe, formas: formasDeVenta(b) }];
+    if (pedidas.length > 0) {
+      return pedidas.map((p) => ({
+        nombre: texto(p.producto), cantidad: p.cantidad, importe: p.importe, formas: [] as string[],
+        ganancia: p.ganancia, sinCosto: p.lineas_sin_costo, conPerdidas: p.con_perdidas === true,
+      }));
+    }
+    return [{
+      nombre: texto(b.producto_base), cantidad: b.base_unidades, importe: b.base_importe, formas: formasDeVenta(b),
+      ganancia: b.base_ganancia, sinCosto: b.base_lineas_sin_costo, conPerdidas: b.con_perdidas === true,
+    }];
   }).filter((x) => x.nombre !== null && numero(x.cantidad) !== null);
   const vendidas = cosas.filter((x) => positivo(x.cantidad));
   const nombres = (de: typeof cosas) => de.map((x) => x.nombre!);
@@ -162,17 +218,19 @@ function ventasDeProductos(r: Objeto, c: Contexto): string[] {
   ];
   if (cosas.length === 0) return [];
   if (vendidas.length === 0) return [`${conPeriodo(r, c, `no se vendió ${nombres(cosas).join(" ni ")}`)}.`, ...mas];
+  const nada = cosas.filter((x) => !positivo(x.cantidad));
+  const sinVentas = nada.length > 0 ? [`No se vendió ${nombres(nada).join(" ni ")}.`] : [];
+  if (c.ganancia) return [...ganancias(r, c, vendidas.map((x) => ({ ...x, nombre: x.nombre!, plural: false }))), ...sinVentas, ...mas];
   if (cosas.length === 1) {
     const { nombre, cantidad, importe, formas } = cosas[0]!;
     const plata = c.dinero && dinero(importe) ? ` por ${dinero(importe)}` : "";
     const primera = conPeriodo(r, c, `${vendieron(cantidad)} ${numero(cantidad)} ${nombre}${plata}`);
     return [...conDesglose(primera, formas.length > 1 ? formas : [], c), ...mas];
   }
-  const nada = cosas.filter((x) => !positivo(x.cantidad));
   return [
     `${conPeriodo(r, c, "se vendieron")}:`,
     ...vendidas.map((x) => punto(unir(" | ", `${numero(x.cantidad)} ${x.nombre}`, c.dinero && dinero(x.importe)))),
-    ...(nada.length > 0 ? [`No se vendió ${nombres(nada).join(" ni ")}.`] : []),
+    ...sinVentas,
     ...mas,
   ];
 }
@@ -182,6 +240,14 @@ function ventasDeCategorias(r: Objeto, c: Contexto): string[] {
   const sinVentas = (Array.isArray(r.categorias_sin_ventas) ? r.categorias_sin_ventas : []).map(texto).filter((x): x is string => x !== null);
   if (categorias.length === 0) {
     return [`${conPeriodo(r, c, sinVentas.length > 0 ? `no se vendió nada de ${unirNombres(sinVentas)}` : "no se vendió nada de eso")}.`];
+  }
+  if (c.ganancia) {
+    // Los total_* son de todas las pedidas: lo que no vendió suma cero.
+    return ganancias(r, c, [{
+      nombre: unirNombres(categorias.map((x) => conArticulo(texto(x.categoria)!))),
+      plural: categorias.length > 1 || texto(categorias[0]!.categoria)!.toLowerCase().endsWith("s"),
+      importe: r.total_importe, ganancia: r.total_ganancia, sinCosto: r.total_lineas_sin_costo, conPerdidas: r.con_perdidas === true,
+    }]);
   }
   const una = categorias.length === 1 ? categorias[0]! : null;
   const unidades = una ? una.categoria_unidades_base : r.total_unidades_base;

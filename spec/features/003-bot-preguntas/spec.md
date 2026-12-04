@@ -21,6 +21,7 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
 - Usa los mismos términos y las mismas palabras prohibidas que el PDF (002 §5).
 - **Estilo (2/12/2026).** La primera línea es la respuesta, con su cifra («Ayer se vendieron 115 Gallo.»). Como máximo 4 renglones, salvo las listas que pidió el dueño; el desglose, solo con lo mayor que cero. Para separar datos en un renglón se usa « | ».
 - **Trato:** siempre de usted («Ayer vendió Q575 y ganó Q146 (antes de gastos fijos).»), en plantillas, textos fijos y lo que redacta el modelo. Junto a la ganancia va siempre «(antes de gastos fijos)».
+- **Ganancia de un producto o una categoría** (4/12/2026). Es lo vendido menos lo que costó lo vendido: «Hoy, las cervezas y los cubetazos vendieron Q410 y dejaron Q120 de ganancia (antes de gastos fijos).» La del negocio (`resumen`) resta además las pérdidas. Las pérdidas no se reparten por producto ni por categoría: solo si el período tiene pérdidas de lo que se preguntó, un renglón lo dice («No resta las pérdidas de esos productos.»). Una venta sin costo registrado no entra en la ganancia, y se dice cuántas son; si ninguna lo tiene, se dice que no se puede saber.
 - Cada respuesta con cifras dice el período con palabras cortas («hoy», «ayer», «el lunes 30», «esta semana»), sin el año si es el actual. Solo si el período incluye hoy agrega «Datos hasta las 7:30 p. m.».
 - **Un día sin ninguna venta ni pérdida** no sale en ceros (decisión de Julio, 3/12/2026). Si es hoy: «Todavía no hay ventas de hoy registradas en Audit App. Lo último llegó a las 9:05 p. m.», con la hora de `corte_datos` y su día si no es hoy. Si ya pasó: «No hay movimientos registrados el lunes 16.» Lo escribe el servidor, aunque el modelo haya redactado otra cosa.
 - **Pedidos de archivos** (PDF, Excel, archivo, imagen o gráfica): «No tengo la capacidad de generar PDF con el plan mensual adquirido para este bot.», con el nombre de lo que pidió, sin datos y sin llamar a ninguna función ni al modelo.
@@ -47,7 +48,7 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
 | --- | --- | --- |
 | `buscar_productos` | `texto` | Hasta 10 productos: nombre, categoría, si es derivado y su producto base |
 | `existencias` | `producto_ids` **o** `categoria` | Por producto base: existencias del sistema y último conteo (fecha y cantidad). En un derivado: «usa las de X, alcanza para N». |
-| `ventas` | `producto_ids` **o** `categoria`, `periodo` | Por producto base: **unidades base** (incluye derivados) con desglose por presentación, importe, total y período resuelto |
+| `ventas` | `producto_ids` **o** `categoria`, `periodo` | Por producto base: **unidades base** (incluye derivados) con desglose por presentación, importe, costo, ganancia, total y período resuelto |
 | `perdidas` | `periodo` | Total, mermas y faltantes confirmados, con detalle de hasta 10 |
 | `resumen` | `periodo` | Vendió, costo, pérdida, ganancia y productos vendidos, más el período anterior equivalente y la diferencia (calculada en SQL) |
 | `pendientes_revision` | — | Elementos abiertos y los de los últimos 7 días de `reportes.para_revisar` |

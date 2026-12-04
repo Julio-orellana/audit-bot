@@ -14,7 +14,7 @@ import { estadoDelChat } from "../src/estado";
 import { procesar } from "../src/index";
 import { hashChat } from "../src/registro";
 import { claveUltima, consultasParaRecordar, guardarUltima, leerUltima, TTL_ULTIMA_S } from "../src/seguimiento";
-import { PREVIA_HECHA, TEXTOS } from "../src/textos";
+import { NOTA_GANANCIA_DE_LO_ANTERIOR, PREVIA_HECHA, TEXTOS } from "../src/textos";
 import { gastoDelDia, gastoDelDiaMicro } from "../src/topes";
 import {
   DUENO, PROVEEDORES, SECRETO, TOKEN, URL_OPENAI, env, envCon, interceptarRed, llamar, periodo, solicitud, update,
@@ -31,6 +31,10 @@ const BUSCAR_GALLO = { nombre: "buscar_productos", argumentos: { texto: "gallos"
 const VENTAS_GALLO = {
   nombre: "ventas",
   argumentos: { producto_ids: [1], categorias: null, periodo: periodo("ayer"), orden: null, limite: null },
+};
+const VENTAS_CERVEZAS = {
+  nombre: "ventas",
+  argumentos: { producto_ids: null, categorias: ["Cervezas", "Cubetazos"], periodo: periodo("ayer"), orden: null, limite: null },
 };
 const RESUMEN_AYER = { nombre: "resumen", argumentos: { periodo: periodo("ayer") } };
 const EXISTENCIAS_GALLO = { nombre: "existencias", argumentos: { producto_ids: [1], categorias: null, orden: null, limite: null } };
@@ -865,6 +869,10 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("respuesta directa, sin segunda pet
     ["¿cuántos gallos se vendieron ayer?", VENTAS_GALLO, "Ayer se vendieron 22 Gallo:\n• 10 normales\n• 12 en cubetazo (2 vendidos)"],
     ["¿cuánto se vendió de gallo ayer?", VENTAS_GALLO, "Ayer se vendieron 22 Gallo por Q500:\n• 10 normales\n• 12 en cubetazo (2 vendidos)"],
     ["¿cuántos gallos quedan?", EXISTENCIAS_GALLO, "Quedan 70 Gallo."],
+    ["¿cuánto ganamos con la gallo ayer?", VENTAS_GALLO,
+      "Ayer, Gallo vendió Q500 y dejó Q236 de ganancia (antes de gastos fijos).\nNo resta las pérdidas de ese producto."],
+    ["¿Cuánto se ha ganado por la venta de esas cervezas?", VENTAS_CERVEZAS,
+      "Ayer, los cubetazos y las cervezas vendieron Q575 y dejaron Q266 de ganancia (antes de gastos fijos).\nNo resta las pérdidas de esos productos."],
     ["hola, ¿cómo nos fue ayer?", RESUMEN_AYER, "Ayer vendió Q575 y ganó Q146 (antes de gastos fijos).\nCosto: Q309 | Pérdidas: Q120"],
     ["mandame el reporte de ayer", RESUMEN_AYER,
       "Ayer vendió Q575 y ganó Q146 (antes de gastos fijos).\nCosto: Q309 | Pérdidas: Q120\nEl reporte en PDF llega cada mañana a las 6:47."],
@@ -891,6 +899,17 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("respuesta directa, sin segunda pet
     expect(textos).toEqual(["El martes 17 no se vendió Gallo."]);
   });
 
+  test("«¿cuánto se ganó con esas?» sigue la consulta anterior y se contesta directo (CA-15, uso real del 4/12)", async () => {
+    await directa("¿cuántas cervezas se vendieron ayer?", [{ llamadas: [VENTAS_CERVEZAS] }]);
+    vi.restoreAllMocks();
+    const { textos, peticiones } = await directa("¿cuánto se ganó con esas?", [{ llamadas: [VENTAS_CERVEZAS] }], { ahora: new Date(AHORA.getTime() + 60_000) });
+    const mensaje = mensajeRecibido(peticiones[0]!);
+    expect(mensaje).toContain('- ventas {"producto_ids":null,"categorias":["Cubetazos","Cervezas"]');
+    expect(mensaje).toContain(NOTA_GANANCIA_DE_LO_ANTERIOR);
+    expect(mensaje).not.toContain("→ resumen");
+    expect(textos[0]).toMatch(/^Ayer, .* dejaron Q266 de ganancia \(antes de gastos fijos\)\./);
+  });
+
   test("la opción elegida en una aclaración se contesta sin llamar al modelo", async () => {
     await guardarAclaracion(env, await hashChat(DUENO, SECRETO), OPCIONES, AHORA);
     const { textos, peticiones } = await directa("los que quedan", []);
@@ -905,7 +924,8 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("respuesta directa, sin segunda pet
     ["una condición", "¿cuántos gallos se vendieron ayer sin los cubetazos?", VENTAS_GALLO],
     ["otro dato", "¿cuándo fue el último conteo de gallo?", EXISTENCIAS_GALLO],
     ["un promedio", "¿cuál es el promedio de gallos por día?", VENTAS_GALLO],
-    ["la ganancia de un producto", "¿cuánto ganamos con la gallo ayer?", VENTAS_GALLO],
+    ["la ganancia de lo anterior, con el resumen de todo", "¿cuánto se ganó con esas?", RESUMEN_AYER],
+    ["la ganancia en una lista por ventas", "¿cuánta ganancia dejó lo más vendido ayer?", { nombre: "ventas", argumentos: { producto_ids: null, categorias: null, periodo: periodo("ayer"), orden: "mas", limite: null } }],
     ["un nombre que no es el consultado", "¿cuántas gallo negra se vendieron ayer?", VENTAS_GALLO],
     ["pérdidas de un producto", "¿cuántos gallos se quebraron ayer?", { nombre: "perdidas", argumentos: { periodo: periodo("ayer") } }],
     ["la consulta no es la que entiende el diccionario", "¿cuántos gallos quedan?", VENTAS_GALLO],

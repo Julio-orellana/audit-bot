@@ -13,24 +13,26 @@
  *       <opciones>[{"herramienta":"existencias","parametros":{…},"producto_id":1},{…,"producto_id":2}]</opciones>
  *
  * El servidor quita el bloque del texto (el dueño nunca lo ve), lo valida y guarda las
- * opciones en KV, `aclaracion:<hash del chat>`, 10 minutos. Si el siguiente mensaje del
+ * opciones 10 minutos en el objeto del chat (`estado.ts`). Si el siguiente mensaje del
  * chat es corto y nombra una sola opción con las palabras clave de abajo, el servidor
  * ejecuta esa llamada sin pasarle el texto al modelo.
  *
- * En KV queda SOLO la herramienta y sus parámetros: ids, valores enumerados, números y
+ * Ahí queda SOLO la herramienta y sus parámetros: ids, valores enumerados, números y
  * nombres de categoría tal como están en el catálogo; en una aclaración entre productos,
  * además el `producto_id` y el nombre normalizado de cada uno, tomado de los resultados de
  * buscar_productos (dato del catálogo). Nunca el texto del dueño ni el de la respuesta.
  * Las palabras clave no se guardan: están aquí, fijas.
  */
 import type { Env } from "./env";
+import { aTiempo, estadoDelChat } from "./estado";
 import { HERRAMIENTAS, type Contexto } from "./herramientas";
 import { errorDeEsquema, idsDeCategorias, type Definicion } from "./herramientas/comun";
 import * as existencias from "./herramientas/existencias";
 import * as ventas from "./herramientas/ventas";
 import { normalizar, sinPlural } from "./normalizar";
+import type { Plazo } from "./telegram";
 
-export const TTL_ACLARACION_S = 10 * 60;
+export const VIGENCIA_ACLARACION_MS = 10 * 60_000;
 /** Un mensaje más largo que esto no es la respuesta a una aclaración: va como pregunta nueva. */
 export const MAX_PALABRAS = 4;
 /** Opciones de «vendido o lo que queda»: dos. */
@@ -39,8 +41,6 @@ export const MAX_OPCIONES = 2;
 export const MAX_OPCIONES_PRODUCTO = 4;
 /** Tope del valor guardado; cuatro llamadas completas ocupan unos 1200 caracteres. */
 const MAX_CARACTERES = 4000;
-
-export const claveAclaracion = (chat: string) => `aclaracion:${chat}`;
 
 /**
  * Las herramientas que pueden ser una opción y las palabras con que el dueño las nombra.
@@ -116,7 +116,7 @@ const MAX_NOMBRE = 80;
 export const esEntreProductos = (opciones: readonly Opcion[]) => opciones.length > 0 && opciones[0]!.producto_id !== undefined;
 
 interface Guardado {
-  /** Cuándo se guardó, en milisegundos. KV puede tardar en vencer una clave: la edad se comprueba al leer. */
+  /** Cuándo se guardó, en milisegundos: la edad se comprueba al leer. */
   en: number;
   opciones: Opcion[];
 }
@@ -197,7 +197,7 @@ export function leerOpciones(bloque: string): Opcion[] | null {
  * La opción tal como se va a ejecutar, o `null` si no se puede (A2-07). Usa la MISMA
  * preparación que la herramienta (`preparar`: ids, límite y período) y deja en `null` lo
  * que el servidor ignoraría; los nombres de categoría se cambian por los del catálogo
- * (`categorias.sql`). Así en KV nunca queda una llamada que vaya a fallar ni un texto que
+ * (`categorias.sql`). Así nunca queda guardada una llamada que vaya a fallar ni un texto que
  * no sea del catálogo.
  */
 async function opcionEjecutable(opcion: Opcion, contexto: Contexto): Promise<Opcion | null> {
@@ -272,29 +272,29 @@ export async function opcionesParaGuardar(
   return limpias;
 }
 
-// ------------------------------------------------------------------ KV
+// ------------------------------------------------------------------ guardar y tomar
 
-export async function guardarAclaracion(env: Env, chat: string, opciones: readonly Opcion[], ahora: Date): Promise<boolean> {
+/** Con `updateId`, se guarda solo si ese sigue siendo el último mensaje del chat (A2-08). */
+export async function guardarAclaracion(
+  env: Env, chat: string, opciones: readonly Opcion[], ahora: Date, updateId: number | null = null, plazo?: Plazo,
+): Promise<boolean> {
   const valor = JSON.stringify({ en: ahora.getTime(), opciones: [...opciones] } satisfies Guardado);
   if (valor.length > MAX_CARACTERES) return false;
-  await env.ESTADO.put(claveAclaracion(chat), valor, { expirationTtl: TTL_ACLARACION_S });
-  return true;
+  return aTiempo<boolean>(estadoDelChat(env, chat).guardarAclaracion(valor, updateId), plazo);
 }
 
 /**
  * La aclaración pendiente del chat, si tiene menos de 10 minutos. Leerla la gasta: solo
- * vale para el siguiente mensaje, coincida o no, así que se borra aquí mismo. Algo mal
- * guardado cuenta como nada (lo guardado se vuelve a validar entero).
+ * vale para el siguiente mensaje, coincida o no, y de dos mensajes simultáneos la recibe
+ * uno. Algo mal guardado cuenta como nada (lo guardado se vuelve a validar entero).
  */
-export async function tomarAclaracion(env: Env, chat: string, ahora: Date): Promise<Opcion[] | null> {
-  const clave = claveAclaracion(chat);
-  const crudo = await env.ESTADO.get(clave);
+export async function tomarAclaracion(env: Env, chat: string, ahora: Date, plazo?: Plazo): Promise<Opcion[] | null> {
+  const crudo = await aTiempo<string | null>(estadoDelChat(env, chat).tomarAclaracion(), plazo);
   if (crudo === null) return null;
-  await env.ESTADO.delete(clave);
   try {
     const guardado = JSON.parse(crudo) as Partial<Guardado>;
     const edad = ahora.getTime() - Number(guardado.en);
-    if (!(edad >= 0 && edad < TTL_ACLARACION_S * 1000) || !Array.isArray(guardado.opciones)) return null;
+    if (!(edad >= 0 && edad < VIGENCIA_ACLARACION_MS) || !Array.isArray(guardado.opciones)) return null;
     // Entre productos, cada opción guardada trae además su nombre: se valida aparte y el
     // resto, como si viniera del modelo.
     const nombres = guardado.opciones.map((o) => (esObjeto(o) ? o.nombre : undefined));

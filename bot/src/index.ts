@@ -6,9 +6,9 @@
  *        El cuerpo se lee con un tope de bytes (`MAX_CUERPO_BYTES`) antes de interpretarlo.
  *     2. Solo chats privados y de la lista blanca (TELEGRAM_CHAT_IDS + TELEGRAM_CHAT_ID_ADMIN) → si no, 200 sin hacer nada.
  *     3. 200 inmediato; el resto corre en ctx.waitUntil (003 plan §2):
- *        admisión: duplicado por update_id (KV `upd:<id>`, 24 h) y topes del chat, leídos a la
- *        vez; con el cupo ya cerrado no se escribe nada → «escribiendo…» →
- *        ¿respuesta a una aclaración? (KV `aclaracion:<chat>`, 10 min) → modelo con
+ *        admisión: duplicado por update_id (24 h) y topes del chat, en una sola operación
+ *        atómica (`estado.ts`); con el cupo ya cerrado no se escribe nada → «escribiendo…» →
+ *        ¿respuesta a una aclaración pendiente? (10 min) → modelo con
  *        herramientas → guarda de cifras → envío (partido si pasa de 4096) → gasto y registro.
  *        Si se acaba el tiempo con resultados en mano (no solo de buscar_productos), se
  *        envía la plantilla con ellos y un aviso de que puede faltar información.
@@ -24,6 +24,7 @@
 import { guardarAclaracion, type Opcion } from "./aclaracion";
 import { CRON_REPORTE, despacharReporte } from "./despachar";
 import type { Env } from "./env";
+import { aTiempo, estadoDelChat } from "./estado";
 import { revisarInventario } from "./inventario_bajo";
 import { LIMITES } from "./modelo";
 import { estadoDelPdf, pedirPdf } from "./pdf";
@@ -32,13 +33,13 @@ import { hashChat, registrar, type Evento, type Registro } from "./registro";
 import { formatoPedido } from "./sinonimos";
 import { enviarMensaje, esUpdate, mostrarEscribiendo, type Mensaje, type Plazo } from "./telegram";
 import { noDisponible, TEXTOS } from "./textos";
-import { anotarMensaje, cotaDePregunta, cupoCerrado, leerCupo, leerTopes, mensajesDelDia, reservarGasto } from "./topes";
+import { admitirMensaje, cotaDePregunta, leerTopes, reservarGasto } from "./topes";
+
+// Las clases de los Durable Objects salen del archivo principal del Worker (wrangler.toml).
+export { EstadoChat, EstadoGlobal } from "./estado";
 
 export const RUTA_WEBHOOK = "/telegram";
 export const ENCABEZADO_SECRETO = "X-Telegram-Bot-Api-Secret-Token";
-/** Telegram reintenta un update durante horas como mucho; 24 h cubre de sobra (003 plan §6). */
-export const TTL_DUPLICADO_S = 86_400;
-export const claveDuplicado = (updateId: number) => `upd:${updateId}`;
 
 const codificador = new TextEncoder();
 
@@ -151,15 +152,16 @@ async function responder(env: Env, chatId: number, texto: string, chat: string, 
 /**
  * Activa una aclaración (A2-08). Se llama solo cuando su pregunta YA se le entregó al
  * dueño: una pregunta que nunca vio no puede quedar esperando su «vendidos». Y solo si
- * este sigue siendo el último mensaje del chat: si mientras se contestaba llegó otro
- * (`secuencia` ya no es el contador del día), la respuesta corta siguiente sería a ese otro.
+ * este sigue siendo el último mensaje del chat: si mientras se contestaba llegó otro,
+ * la respuesta corta siguiente sería a ese otro.
  */
-async function activarAclaracion(env: Env, chat: string, opciones: Opcion[], ahora: Date, secuencia: number): Promise<boolean> {
+async function activarAclaracion(
+  env: Env, chat: string, opciones: Opcion[], ahora: Date, updateId: number, plazo: Plazo,
+): Promise<boolean> {
   try {
-    if ((await mensajesDelDia(env, chat, ahora)) !== secuencia) return false;
-    return await guardarAclaracion(env, chat, opciones, ahora);
+    return await guardarAclaracion(env, chat, opciones, ahora, updateId, plazo);
   } catch {
-    registrar({ evento: "error", chat, codigo_error: "kv" });
+    registrar({ evento: "error", chat, codigo_error: "estado" });
     return false;
   }
 }
@@ -176,58 +178,58 @@ export async function procesar(
   const reloj = opciones.reloj ?? Date.now;
   const inicio = reloj();
   const chatId = mensaje.chat.id;
+  const limites = { ...LIMITES, ...opciones.limites };
+  // Un solo vencimiento por mensaje (A2-11), en dos tramos: hasta `trabajo` se consulta el
+  // estado, la base y el modelo; lo que queda hasta `plazo` es para enviar, aunque sea el
+  // texto de respaldo.
+  const trabajo: Plazo = { vence: inicio + limites.totalMs, reloj };
   const plazo: Plazo = { vence: inicio + PLAZO_ENTREGA_MS, reloj };
   let chat: string | undefined;
   let dejarDeEscribir = () => {};
+  /** Envía la respuesta y, a la vez, anota que el mensaje ya la tiene: si vuelve a llegar, no se retoma. */
+  const contestar = async (texto: string): Promise<boolean> => {
+    const [entregado] = await Promise.all([
+      responder(env, chatId, texto, chat!, plazo),
+      aTiempo<void>(estadoDelChat(env, chat!).terminar(updateId), plazo)
+        .catch(() => registrar({ evento: "error", chat: chat!, codigo_error: "estado" })),
+    ]);
+    return entregado;
+  };
   try {
     chat = await hashChat(chatId, env.TELEGRAM_WEBHOOK_SECRET);
 
-    // Admisión (A2-04 y A2-15). Una sola ida a KV para leer la marca del update y los
-    // contadores del chat; después, y solo si el mensaje se va a contar, una sola ida para
-    // escribir, con la marca del update entre lo primero que se escribe. Antes de esa
-    // escritura no se llama a Telegram ni al modelo.
-    const clave = claveDuplicado(updateId);
-    const [marca, cupo] = await Promise.all([env.ESTADO.get(clave), leerCupo(env, chat, ahora)]);
-    if (marca !== null) {
+    const topes = leerTopes(env);
+
+    // Admisión (A2-04 y A2-15): reconocer el update, contar el mensaje y decidir si cabe es
+    // una sola operación del objeto del chat. Antes no se llama a Telegram ni al modelo.
+    const admision = await admitirMensaje(env, chat, updateId, ahora, topes, trabajo);
+    if (admision.tipo === "duplicado") {
       registrar({ evento: "duplicado", chat });
       return;
     }
-
-    const topes = leerTopes(env);
     if (topes.configInvalida) registrar({ evento: "error", codigo_error: "config_invalida" });
-
-    // Cupo ya cerrado y aviso ya dado: se descarta sin escribir nada, ni la marca del update.
-    const cerrado = cupoCerrado(cupo, topes);
-    if (cerrado !== null) {
-      registrar({ evento: cerrado === "dia" ? "tope_mensajes_dia" : "tope_mensajes_minuto", chat });
-      return;
-    }
-
-    const [, admision] = await Promise.all([
-      env.ESTADO.put(clave, "1", { expirationTtl: TTL_DUPLICADO_S }),
-      anotarMensaje(env, cupo, topes),
-    ]);
-    if (!admision.permitido) {
+    if (topes.precioDudoso) registrar({ evento: "error", codigo_error: "precio_modelo" });
+    if (admision.tipo === "tope") {
       registrar({ evento: admision.motivo === "dia" ? "tope_mensajes_dia" : "tope_mensajes_minuto", chat });
-      await responder(env, chatId, admision.motivo === "dia" ? TEXTOS.topeDia : TEXTOS.topeMinuto, chat, plazo);
+      if (admision.avisar) await responder(env, chatId, admision.motivo === "dia" ? TEXTOS.topeDia : TEXTOS.topeMinuto, chat, plazo);
       return;
     }
 
     // «¿ya está mi pdf?» tampoco pasa por el modelo: no pide otro.
-    const fija = respuestaFija(mensaje) ?? await estadoDelPdf(env, chat, mensaje.text!, ahora);
+    const fija = respuestaFija(mensaje) ?? await estadoDelPdf(env, chat, mensaje.text!, ahora, trabajo);
     if (fija !== null) {
-      await responder(env, chatId, fija.texto, chat, plazo);
+      await contestar(fija.texto);
       registrar({ evento: "mensaje", chat, funcion: fija.funcion, duracion_ms: reloj() - inicio });
       return;
     }
 
     // Es una pregunta: se va a llamar al modelo. Antes se RESERVA su gasto (A2-05): lo que
     // queda del presupuesto del día, hasta la cota de una pregunta. Sin saldo, no se llama.
-    const limites = { ...LIMITES, ...opciones.limites };
-    const reserva = { id: String(updateId), micro: 0 };
-    reserva.micro = await reservarGasto(env, ahora, topes, reserva.id, cotaDePregunta(topes, limites));
+    // Un mensaje retomado lleva otro cargo: lo que gastó el primer intento sigue contando.
+    const reserva = { id: admision.intento === 1 ? String(updateId) : `${updateId}-${admision.intento}`, micro: 0 };
+    reserva.micro = await reservarGasto(env, ahora, topes, reserva.id, cotaDePregunta(topes, limites), trabajo);
     if (reserva.micro === 0) {
-      await responder(env, chatId, TEXTOS.topeDia, chat, plazo);
+      await contestar(TEXTOS.topeDia);
       registrar({ evento: "tope_gasto", chat, funcion: "tope", duracion_ms: reloj() - inicio });
       return;
     }
@@ -236,15 +238,15 @@ export async function procesar(
     // «escribiendo…»: el primero se espera (800 ms como mucho) antes de consultar; después se repite hasta enviar.
     dejarDeEscribir = await mostrarEscribiendo(env, chatId, chat, ctx);
     const { texto, registro, aclaracion, pdf, cierre } = await responderPregunta(
-      env, chat, mensaje.text!, ahora, inicio + limites.totalMs, topes, reserva, opciones,
+      env, chat, mensaje.text!, ahora, { trabajo, entrega: plazo }, topes, reserva, opciones,
     );
     const delPdf = pdf && await pedirPdf(env, { chatId, chat, id: String(updateId), pedido: pdf, ahora, plazo });
     dejarDeEscribir();
     const antesDeEnviar = reloj();
-    const entregado = await responder(env, chatId, delPdf?.texto ?? texto, chat, plazo);
+    const entregado = await contestar(delPdf?.texto ?? texto);
     const listo = reloj();
     if (aclaracion !== undefined) {
-      const guardada = entregado && await activarAclaracion(env, chat, aclaracion, ahora, admision.secuencia);
+      const guardada = entregado && await activarAclaracion(env, chat, aclaracion, ahora, updateId, plazo);
       registrar({ evento: guardada ? "aclaracion_guardada" : "aclaracion_no_entregada", chat, funcion: registro.funcion });
     }
     // `duracion_ms` es lo que esperó el dueño: hasta que su respuesta quedó enviada.
@@ -256,7 +258,7 @@ export async function procesar(
   } catch {
     dejarDeEscribir();
     registrar({ evento: "error", chat, codigo_error: "inesperado", duracion_ms: reloj() - inicio });
-    if (chat) await responder(env, chatId, TEXTOS.falla, chat, plazo).catch(() => undefined);
+    if (chat) await contestar(TEXTOS.falla).catch(() => undefined);
   }
 }
 

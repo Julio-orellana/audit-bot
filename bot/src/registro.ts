@@ -42,7 +42,12 @@ export type Evento =
 
 export type CodigoError =
   | "config_invalida"
+  /** El seguimiento no se pudo leer o escribir en KV. */
   | "kv"
+  /** Un Durable Object falló o no contestó a tiempo. */
+  | "estado"
+  /** Los precios configurados no son los de `MODELO_ID`: el gasto se cuenta con el más alto conocido (A2-05). */
+  | "precio_modelo"
   | "telegram_http"
   | "telegram_red"
   /** No quedaba tiempo del plazo de entrega para enviar (o seguir enviando) la respuesta. */
@@ -89,7 +94,7 @@ const EVENTOS = new Set<string>([
   "aclaracion_guardada", "aclaracion_invalida", "aclaracion_no_entregada", "aclaracion_elegida", "error",
 ]);
 const CODIGOS = new Set<string>([
-  "config_invalida", "kv", "telegram_http", "telegram_red", "telegram_tiempo", "inesperado",
+  "config_invalida", "kv", "estado", "precio_modelo", "telegram_http", "telegram_red", "telegram_tiempo", "inesperado",
   ...CODIGOS_MODELO, "tiempo_total", "herramienta", "presupuesto",
 ]);
 /** Lo único que puede salir en `error_herramienta`: los códigos cerrados de las herramientas. */
@@ -174,7 +179,7 @@ function claveHash(secreto: string): Promise<CryptoKey> {
 }
 
 /**
- * Identificador del chat para registros y claves de KV: HMAC-SHA-256 con una clave
+ * Identificador del chat para registros y estado: HMAC-SHA-256 con una clave
  * derivada del secreto del webhook, recortado a 16 caracteres hexadecimales.
  * Con un SHA-256 sin clave, los ids de Telegram (números de unos 10 dígitos) se
  * podrían recuperar probando todos.

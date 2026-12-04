@@ -3,7 +3,7 @@
 # Dos entornos (decisión de Julio, 29/11/2026; cómo desplegar cada uno: README.md):
 #   - desarrollo (por defecto, `wrangler deploy`): modelo mayor y topes amplios, para probar.
 #   - produccion (`wrangler deploy --env produccion`): el modelo y los topes de los dueños.
-# Wrangler NO hereda `vars` ni bindings entre entornos: KV, Hyperdrive y todas las
+# Wrangler NO hereda `vars` ni bindings entre entornos: KV, Durable Objects, Hyperdrive y todas las
 # variables se repiten en [env.produccion]. Los secretos también son por entorno.
 #
 # Secretos (wrangler secret put [--env produccion], nunca aquí ni en .dev.vars del repositorio):
@@ -17,9 +17,27 @@ compatibility_date = "2026-11-20"
 # pg necesita las APIs de Node (003 plan §1).
 compatibility_flags = ["nodejs_compat"]
 
+# ------------------------------------------------------------------ Durable Objects (los dos entornos)
+
+# Crea las clases de src/estado.ts con almacenamiento SQLite, el único del plan gratuito. A
+# diferencia de los bindings, `migrations` sí se hereda: cada entorno la aplica en su primer
+# `wrangler deploy`. Una migración ya desplegada no se edita: se agrega otra con su `tag`.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["EstadoChat", "EstadoGlobal"]
+
 # ------------------------------------------------------------------ desarrollo (por defecto)
 
-# Estado del bot: duplicados, topes, última consulta y, en 004, apodos y propuestas.
+# Duplicados, topes, gasto, aclaraciones y PDF pedidos (003 plan §6).
+[[durable_objects.bindings]]
+name = "CHATS"
+class_name = "EstadoChat"
+
+[[durable_objects.bindings]]
+name = "GLOBAL"
+class_name = "EstadoGlobal"
+
+# Última consulta de cada chat y avisos de inventario.
 [[kv_namespaces]]
 binding = "ESTADO"
 id = "MARCADOR_ID_KV_ESTADO"
@@ -59,6 +77,14 @@ head_sampling_rate = 1
 # encabezados, y en uno viaja TELEGRAM_WEBHOOK_SECRET.
 [env.produccion.observability.logs]
 invocation_logs = false
+
+[[env.produccion.durable_objects.bindings]]
+name = "CHATS"
+class_name = "EstadoChat"
+
+[[env.produccion.durable_objects.bindings]]
+name = "GLOBAL"
+class_name = "EstadoGlobal"
 
 [[env.produccion.kv_namespaces]]
 binding = "ESTADO"

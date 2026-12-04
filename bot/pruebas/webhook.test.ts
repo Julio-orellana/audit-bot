@@ -1,9 +1,9 @@
 import { createExecutionContext, reset, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import worker, { chatsAutorizados, claveDuplicado, secretoValido } from "../src/index";
+import worker, { chatsAutorizados, secretoValido } from "../src/index";
 import { TEXTOS } from "../src/textos";
 import { sumarGasto } from "../src/topes";
-import { ADMIN, DUENO, EXTRANO, TOKEN, clavesKv, interceptarTelegram, llamar, solicitud, update, env } from "./utiles";
+import { ADMIN, DUENO, EXTRANO, TOKEN, clavesKv, interceptarTelegram, llamar, solicitud, update, env, vigilarObjetos } from "./utiles";
 
 /**
  * Lo que recibe el dueño cuando la prueba no le da un guion al modelo simulado: el modelo
@@ -25,11 +25,13 @@ describe("secreto del webhook (CA-1)", () => {
     ["de otro largo", "x"],
     ["vacío", ""],
   ])("%s → 401 y nada se procesa", async (_caso, secreto) => {
+    const { usos, entorno } = vigilarObjetos();
     const { espia } = interceptarTelegram();
-    const respuesta = await llamar(solicitud(update(), { secreto }));
+    const respuesta = await llamar(solicitud(update(), { secreto }), entorno);
     expect(respuesta.status).toBe(401);
     expect(espia).not.toHaveBeenCalled();
     expect(await clavesKv()).toEqual([]);
+    expect(usos).toEqual([]);
   });
 
   test("si el Worker no tiene secreto configurado, rechaza todo", async () => {
@@ -105,12 +107,14 @@ describe("respuestas", () => {
   });
 
   test("updates sin mensaje o mal formados → 200 sin hacer nada", async () => {
+    const { usos, entorno } = vigilarObjetos();
     const { espia } = interceptarTelegram();
     for (const cuerpo of [{ update_id: 7, edited_message: {} }, { update_id: "7" }, { nada: true }, null]) {
-      expect((await llamar(solicitud(cuerpo))).status).toBe(200);
+      expect((await llamar(solicitud(cuerpo), entorno)).status).toBe(200);
     }
     expect(espia).not.toHaveBeenCalled();
     expect(await clavesKv()).toEqual([]);
+    expect(usos).toEqual([]);
   });
 });
 
@@ -118,10 +122,11 @@ describe("duplicados (R6)", () => {
   test("el mismo update_id se procesa una sola vez", async () => {
     const { enviados } = interceptarTelegram();
     const u = update();
-    expect((await llamar(solicitud(u))).status).toBe(200);
-    expect((await llamar(solicitud(u))).status).toBe(200);
+    const { usos, entorno } = vigilarObjetos();
+    expect((await llamar(solicitud(u), entorno)).status).toBe(200);
+    expect((await llamar(solicitud(u), entorno)).status).toBe(200);
     expect(enviados).toHaveLength(1);
-    expect(await env.ESTADO.get(claveDuplicado(u.update_id))).toBe("1");
+    expect(usos).toContain("getByName");
   });
 
   test("updates distintos sí se procesan", async () => {
@@ -133,22 +138,25 @@ describe("duplicados (R6)", () => {
 });
 
 describe("lista blanca y chats privados (CA-2)", () => {
-  test("chat no autorizado → 200, sin respuesta y sin tocar KV", async () => {
+  test("chat no autorizado → 200, sin respuesta y sin tocar el estado", async () => {
     const { espia } = interceptarTelegram();
-    const respuesta = await llamar(solicitud(update({ chat: EXTRANO, texto: "/start" })));
+    const { usos, entorno } = vigilarObjetos();
+    const respuesta = await llamar(solicitud(update({ chat: EXTRANO, texto: "/start" })), entorno);
     expect(respuesta.status).toBe(200);
     expect(espia).not.toHaveBeenCalled();
     expect(await clavesKv()).toEqual([]);
+    expect(usos).toEqual([]);
   });
 
   test.each(["group", "supergroup"] as const)("%s → 200 sin respuesta, aunque el id esté autorizado", async (tipo) => {
     const { espia } = interceptarTelegram();
-    const entorno = { ...env, TELEGRAM_CHAT_IDS: "-100123" };
+    const { usos, entorno } = vigilarObjetos({ ...env, TELEGRAM_CHAT_IDS: "-100123" });
     for (const chat of [-100123, DUENO]) {
       expect((await llamar(solicitud(update({ chat, tipo })), entorno)).status).toBe(200);
     }
     expect(espia).not.toHaveBeenCalled();
     expect(await clavesKv()).toEqual([]);
+    expect(usos).toEqual([]);
   });
 
   test("la lista acepta comas y espacios, e incluye al administrador", () => {

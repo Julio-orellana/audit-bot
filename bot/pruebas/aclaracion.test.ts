@@ -1,18 +1,19 @@
 /**
  * Aclaraciones estructuradas (`src/aclaracion.ts`, plan §6): el bloque `<opciones>` del
- * modelo, lo que queda en KV y cómo se reconoce la respuesta corta del dueño. Sin base y
+ * modelo, lo que queda guardado y cómo se reconoce la respuesta corta del dueño. Sin base y
  * sin modelo; el flujo completo está en `pregunta.test.ts`.
  */
 import { reset } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
-  claveAclaracion, FRASES_DE_TODAS, guardarAclaracion, leerOpciones, MAX_OPCIONES_PRODUCTO, MAX_PALABRAS, opcionesElegidas,
-  opcionesParaGuardar, PALABRAS_CLAVE, PALABRAS_NORMAL, separarOpciones, tomarAclaracion, TTL_ACLARACION_S, type Opcion,
+  FRASES_DE_TODAS, guardarAclaracion, leerOpciones, MAX_OPCIONES_PRODUCTO, MAX_PALABRAS, opcionesElegidas,
+  opcionesParaGuardar, PALABRAS_CLAVE, PALABRAS_NORMAL, separarOpciones, tomarAclaracion, VIGENCIA_ACLARACION_MS, type Opcion,
 } from "../src/aclaracion";
 import type { Consultor, Fila } from "../src/consultas";
+import { estadoDelChat } from "../src/estado";
 import { crearContexto, HERRAMIENTAS } from "../src/herramientas";
 import { hashChat } from "../src/registro";
-import { DUENO, SECRETO, env, periodo } from "./utiles";
+import { aclaracionGuardada, DUENO, SECRETO, env, periodo } from "./utiles";
 
 const AHORA = new Date("2026-11-19T12:00:00-06:00");
 
@@ -101,15 +102,12 @@ function contextoConCategorias() {
   return { consultas, contexto: crearContexto(consultor, AHORA) };
 }
 
-describe("lo que queda en KV: aclaracion:<hash>", () => {
-  test("solo la herramienta y los parámetros de cada opción, con TTL de 10 minutos", async () => {
+describe("lo que queda guardado en el objeto del chat", () => {
+  test("solo la herramienta y los parámetros de cada opción, por 10 minutos", async () => {
     const chat = await hashChat(DUENO, SECRETO);
-    const espia = vi.spyOn(env.ESTADO, "put");
     expect(await guardarAclaracion(env, chat, OPCIONES, AHORA)).toBe(true);
-    expect(TTL_ACLARACION_S).toBe(600);
-    expect(espia).toHaveBeenCalledWith(claveAclaracion(chat), expect.any(String), { expirationTtl: 600 });
-    expect(claveAclaracion(chat)).toBe(`aclaracion:${chat}`);
-    expect(JSON.parse((await env.ESTADO.get(claveAclaracion(chat)))!)).toEqual({ en: AHORA.getTime(), opciones: OPCIONES });
+    expect(VIGENCIA_ACLARACION_MS).toBe(600_000);
+    expect(JSON.parse((await aclaracionGuardada(chat))!)).toEqual({ en: AHORA.getTime(), opciones: OPCIONES });
   });
 
   test("las categorías se guardan con el nombre del catálogo; sin categorías no se toca la base", async () => {
@@ -145,18 +143,18 @@ describe("lo que queda en KV: aclaracion:<hash>", () => {
     const chat = await hashChat(DUENO, SECRETO);
     await guardarAclaracion(env, chat, OPCIONES, AHORA);
     expect(await tomarAclaracion(env, chat, new Date(AHORA.getTime() + 60_000))).toEqual(OPCIONES);
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
     expect(await tomarAclaracion(env, chat, new Date(AHORA.getTime() + 61_000))).toBeNull();
   });
 
-  test("vence a los 10 minutos, aunque KV todavía tenga la clave", async () => {
+  test("vence a los 10 minutos", async () => {
     const chat = await hashChat(DUENO, SECRETO);
     await guardarAclaracion(env, chat, OPCIONES, AHORA);
     expect(await tomarAclaracion(env, chat, new Date(AHORA.getTime() + 9 * 60_000 + 59_000))).toEqual(OPCIONES);
     await guardarAclaracion(env, chat, OPCIONES, AHORA);
     expect(await tomarAclaracion(env, chat, new Date(AHORA.getTime() + 10 * 60_000))).toBeNull();
     // Vencida también se borra.
-    expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+    expect(await aclaracionGuardada(chat)).toBeNull();
   });
 
   test("cada chat tiene la suya, y algo mal guardado cuenta como nada", async () => {
@@ -167,7 +165,7 @@ describe("lo que queda en KV: aclaracion:<hash>", () => {
       "no es json", "{}", JSON.stringify({ en: AHORA.getTime() }), JSON.stringify({ en: "x", opciones: OPCIONES }),
       JSON.stringify({ en: AHORA.getTime(), opciones: [VENTAS, { herramienta: "existencias", parametros: { texto: "¿cuántos quedan?" } }] }),
     ]) {
-      await env.ESTADO.put(claveAclaracion(otro), valor);
+      await estadoDelChat(env, otro).guardarAclaracion(valor, null);
       expect(await tomarAclaracion(env, otro, AHORA), valor).toBeNull();
     }
   });
@@ -292,17 +290,17 @@ describe("aclaración entre productos («¿Gallo o Gallo lata?»)", () => {
     });
   });
 
-  describe("en KV", () => {
+  describe("lo guardado", () => {
     test("solo llamadas, ids y nombres del catálogo; nunca el texto del dueño", async () => {
       const chat = await hashChat(DUENO, SECRETO);
       await guardarAclaracion(env, chat, (await conNombres(DOS))!, AHORA);
-      const crudo = (await env.ESTADO.get(claveAclaracion(chat)))!;
+      const crudo = (await aclaracionGuardada(chat))!;
       expect(JSON.parse(crudo)).toEqual({ en: AHORA.getTime(), opciones: [{ ...DOS[0], nombre: "gallo" }, { ...DOS[1], nombre: "gallo lata" }] });
       // El dueño contesta; lo guardado no cambia y su texto no queda en ningún lado.
       const opciones = await tomarAclaracion(env, chat, new Date(AHORA.getTime() + 30_000));
       expect(opcionesElegidas("¿la latita, porfa?", opciones!)).toBeNull();
       expect(crudo).not.toMatch(/latita|porfa/);
-      expect(await env.ESTADO.get(claveAclaracion(chat))).toBeNull();
+      expect(await aclaracionGuardada(chat)).toBeNull();
     });
 
     test("vence a los 10 minutos, igual que la otra clase", async () => {
@@ -322,7 +320,7 @@ describe("aclaración entre productos («¿Gallo o Gallo lata?»)", () => {
         [{ ...DOS[0], nombre: "gallo" }, { ...DOS[1], nombre: "la lata, que dijo el dueño" }],
         [{ ...VENTAS, nombre: "gallo" }, EXISTENCIAS],
       ]) {
-        await env.ESTADO.put(claveAclaracion(chat), JSON.stringify({ en: AHORA.getTime(), opciones }));
+        await estadoDelChat(env, chat).guardarAclaracion(JSON.stringify({ en: AHORA.getTime(), opciones }), null);
         expect(await tomarAclaracion(env, chat, AHORA), JSON.stringify(opciones)).toBeNull();
       }
     });

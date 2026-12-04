@@ -11,13 +11,13 @@ import { escribirEmitido, firmar, referencia, secretoDeFirma, type Entradas } fr
 import { crearContexto, ejecutarHerramienta, HERRAMIENTAS, herramientasPara } from "../src/herramientas";
 import type { Resultado } from "../src/herramientas/pedir_pdf";
 import { procesar } from "../src/index";
-import { AVISO_PDF, claveEnCurso, pedirPdf } from "../src/pdf";
+import { AVISO_PDF, pedirPdf } from "../src/pdf";
 import { pideTodo, preguntaPorSuPdf, respondeDeQue, respondeTodo } from "../src/pedido_pdf";
 import { hashChat } from "../src/registro";
 import { claveUltima } from "../src/seguimiento";
 import { pidePdf } from "../src/sinonimos";
 import { confirmacionPdf, estadoPdf, mensajeParaModelo, TEXTOS } from "../src/textos";
-import { ADMIN, clavesKv, cuerpoDelProveedor, DUENO, env, periodo, SECRETO, TUTEO, URL_OPENAI, type Paso } from "./utiles";
+import { ADMIN, clavesKv, cuerpoDelProveedor, DUENO, env, filasGlobales, periodo, SECRETO, TUTEO, URL_OPENAI, type Paso } from "./utiles";
 
 const CON_BASE = (env as unknown as { PRUEBAS_CON_BASE: string }).PRUEBAS_CON_BASE === "1";
 /** El secreto de los vectores de plan §1.1 (`reporte/firma.py` da los mismos valores). */
@@ -259,7 +259,7 @@ async function pedir(opciones: { chatId?: number; pedido?: Resultado; entorno?: 
 }
 const CONFIRMACION = "Listo, le preparo el PDF de Gallo y Corona de ayer. Le llega en uno o dos minutos.";
 /** Como si el PDF ya hubiera llegado o hubieran pasado los 5 minutos. */
-const liberar = async (chatId = DUENO) => env.ESTADO.delete(claveEnCurso(await hashChat(chatId, SECRETO)));
+const liberar = async (chatId = DUENO) => filasGlobales("UPDATE pdf SET en = 0 WHERE chat = ?", await hashChat(chatId, SECRETO));
 
 // ------------------------------------------------------------------ el disparo
 
@@ -290,13 +290,26 @@ describe("el disparo (T8)", () => {
     expect((await pedir()).texto).toBe(CONFIRMACION);
   });
 
-  test("la marca de «en preparación» vence a los 5 minutos y dice qué es y cuándo se pidió", async () => {
+  test("«en preparación» vence a los 5 minutos exactos; de lo pedido quedan los nombres y las fechas", async () => {
     simular();
-    const put = vi.spyOn(entorno.ESTADO, "put");
     await pedir();
-    expect(put).toHaveBeenCalledWith(expect.stringMatching(/^pdf_en_curso:/), JSON.stringify({
-      en: AHORA.getTime(), nombres: ["Gallo", "Corona"], desde: "2026-11-18", hasta: "2026-11-18",
-    }), { expirationTtl: 300 });
+    expect(await filasGlobales("SELECT en, nombres, desde, hasta FROM pdf")).toEqual([
+      { en: AHORA.getTime(), nombres: '["Gallo","Corona"]', desde: "2026-11-18", hasta: "2026-11-18" },
+    ]);
+    expect((await pedir({ ahora: new Date(AHORA.getTime() + 299_999) })).texto).toBe(TEXTOS.pdfEnCurso);
+    expect((await pedir({ ahora: new Date(AHORA.getTime() + 300_000) })).texto).toBe(CONFIRMACION);
+  });
+
+  test("A2-04: pedidos simultáneos no pasan de ningún tope", async () => {
+    const red = simular();
+    const textos = async (pedidos: ReturnType<typeof pedir>[]) => (await Promise.all(pedidos)).map((r) => r.texto);
+    // Dos del mismo chat: uno sale y el otro espera.
+    expect((await textos([pedir(), pedir()])).sort()).toEqual([CONFIRMACION, TEXTOS.pdfEnCurso].sort());
+    // Doce chats a la vez, con 9 plazas libres.
+    const doce = await textos(Array.from({ length: 12 }, (_, i) => pedir({ chatId: 8000 + i })));
+    expect(doce.filter((t) => t === CONFIRMACION)).toHaveLength(9);
+    expect(doce.filter((t) => t === TEXTOS.pdfTopeTodos)).toHaveLength(3);
+    expect(red.disparos).toHaveLength(10);
   });
 
   test("CA-5: el cuarto del día recibe el tope y no dispara; al otro día puede", async () => {
@@ -340,7 +353,7 @@ describe("el disparo (T8)", () => {
     expect(await pedir()).toEqual({ texto: TEXTOS.pdfFalla, funcion: "pdf_fallido" });
     expect(red.disparos).toHaveLength(2);
     expect(red.textos).toEqual([{ chat: ADMIN, texto: AVISO_PDF }]);
-    expect(await clavesKv()).toEqual([]);
+    expect(await filasGlobales("SELECT id FROM pdf")).toEqual([]);
     expect((await pedir()).texto).toBe(CONFIRMACION);
   });
 
@@ -478,11 +491,6 @@ describe("de punta a punta, sin base", () => {
     }
     vi.restoreAllMocks();
     expect((await preguntar("¿a qué hora llega el PDF?", [{ texto: "AYUDA" }])).peticiones).toHaveLength(1);
-  });
-
-  test("CA-14: la marca de la versión anterior («1») también cuenta como en preparación", async () => {
-    await env.ESTADO.put(claveEnCurso(await hashChat(DUENO, SECRETO)), "1");
-    expect((await preguntar("¿ya está mi pdf?", [])).respuesta).toEqual([TEXTOS.pdfEnCurso]);
   });
 
   test("dos pedir_pdf en el mismo mensaje disparan uno solo", async () => {

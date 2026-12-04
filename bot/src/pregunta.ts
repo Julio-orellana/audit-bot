@@ -6,7 +6,7 @@
  * Lo que sale del modelo solo se envía si ejecutó alguna herramienta (y pasa la guarda).
  * Sin ninguna, el modelo elige una intención cerrada —saludo, ayuda, solo consulta,
  * aclarar…— y el texto lo pone el servidor; cualquier otra cosa se cambia por una respuesta
- * fija (A2-16). La pregunta de una aclaración con opciones también la escribe el servidor.
+ * fija (A2-16). Si todas las consultas dieron error, el texto sale del código del error. La pregunta de una aclaración con opciones también la escribe el servidor.
  *
  * y, de paso, el gasto del día, la última consulta del chat y las aclaraciones:
  *
@@ -31,6 +31,7 @@ import {
 } from "./aclaracion";
 import { abrirLector, type Consultor, type Lector } from "./consultas";
 import type { Env } from "./env";
+import { aTiempo } from "./estado";
 import { ahoraEnGuatemala, datosHasta, periodoCorto } from "./formato";
 import { revisarCifras } from "./guarda_cifras";
 import { crearContexto, ejecutarHerramienta, herramientasPara } from "./herramientas";
@@ -45,6 +46,7 @@ import { registrar, type Registro } from "./registro";
 import { detallePedido, respuestaDirecta } from "./respuesta_directa";
 import { guardarUltima, insistirPdf, leerUltima } from "./seguimiento";
 import { buscarSinonimos, formatoPedido, pidePdf } from "./sinonimos";
+import type { Plazo } from "./telegram";
 import {
   busquedasDelDiccionario, instrucciones, INTENCIONES, intencionCerrada, mensajeDeOpcionElegida, mensajeParaModelo,
   noDisponible, preguntaEntreProductos, sinMarkdown, sinPalabrasProhibidas, TEXTOS,
@@ -205,6 +207,16 @@ export function finDePdf(ejecuciones: readonly Ejecucion[]): { pdf: PedidoPdf } 
   return { texto, funcion: "pdf_rechazado" };
 }
 
+/**
+ * Los errores de una conversación en la que NINGUNA consulta respondió; vacío si alguna sí.
+ * `buscar_productos` es un paso intermedio: solo cuenta cuando no se consultó nada más.
+ */
+function errores(ejecuciones: readonly Ejecucion[]): Resultado[] {
+  const consultas = ejecuciones.filter((e) => e.nombre !== "buscar_productos");
+  const revisadas = consultas.length > 0 ? consultas : ejecuciones;
+  return revisadas.every((e) => codigoDeError(e.resultado) !== undefined) ? revisadas.map((e) => e.resultado.error as Resultado) : [];
+}
+
 /** La herramienta con datos que respondió la pregunta (la última), para el registro. */
 function funcionPrincipal(conversacion: Conversacion): string {
   const nombres = conversacion.ejecuciones.map((e) => e.nombre);
@@ -216,21 +228,23 @@ export async function responderPregunta(
   chat: string,
   pregunta: string,
   ahora: Date,
-  /** Instante (ms) en que se acaba el presupuesto total de 25 s. */
-  vence: number,
+  /** `trabajo`: hasta cuándo se consulta (25 s). `entrega`: hasta cuándo se puede cerrar lo que el dueño no espera. */
+  { trabajo, entrega }: { trabajo: Plazo; entrega: Plazo },
   topes: Topes,
   /** Lo reservado para esta pregunta al admitirla (`reservarGasto`): aquí se liquida. */
   reserva: Reserva,
   opciones: OpcionesPregunta = {},
 ): Promise<RespuestaPregunta> {
+  const { vence } = trabajo;
   const fallaDeKv = () => registrar({ evento: "error", chat, codigo_error: "kv" });
+  const fallaDeEstado = () => registrar({ evento: "error", chat, codigo_error: "estado" });
   let adaptador: Adaptador;
   try {
     adaptador = crearAdaptador(env);
   } catch (error) {
     const codigo = error instanceof ErrorModelo ? error.codigo : "modelo_config";
     // No se llamó al modelo: la reserva se suelta.
-    await liquidarGasto(env, ahora, reserva.id, 0).catch(fallaDeKv);
+    await liquidarGasto(env, ahora, reserva.id, 0, trabajo).catch(fallaDeEstado);
     return { texto: TEXTOS.falla, registro: { evento: "error", funcion: "modelo", codigo_error: codigo }, cierre: Promise.resolve() };
   }
 
@@ -239,7 +253,7 @@ export async function responderPregunta(
   let lector: Promise<Lector> | null = null;
   const consultor: Consultor = {
     async consulta(nombre, valores) {
-      lector ??= abrirLector(env.HYPERDRIVE.connectionString);
+      lector ??= abrirLector(env.HYPERDRIVE.connectionString, { plazo: trabajo });
       return (await lector).consulta(nombre, valores);
     },
   };
@@ -255,11 +269,11 @@ export async function responderPregunta(
   // ¿Es la respuesta corta a una aclaración pendiente? Leerla la gasta: si el mensaje no
   // elige una opción, va como pregunta nueva y la aclaración ya no existe.
   const [pendientes, ultimas] = await Promise.all([
-    tomarAclaracion(env, chat, ahora).catch(() => {
-      fallaDeKv();
+    tomarAclaracion(env, chat, ahora, trabajo).catch(() => {
+      fallaDeEstado();
       return null;
     }),
-    leerUltima(env, chat, ahora).catch(() => []),
+    aTiempo(leerUltima(env, chat, ahora), trabajo).catch(() => []),
   ]);
   const elegidas = pendientes === null ? null : opcionesElegidas(pregunta, pendientes);
   if (elegidas !== null) {
@@ -368,7 +382,7 @@ export async function responderPregunta(
   // La reserva se cambia por el costo real, también si la pregunta terminó en falla: los
   // tokens ya se cobraron. Si esta escritura falla, queda la reserva, que es mayor (A2-05).
   const costo = costoUsd(conversacion.uso.entrada, conversacion.uso.salida, topes);
-  const tareas: Promise<unknown>[] = [cerrada, liquidarGasto(env, ahora, reserva.id, costo).catch(fallaDeKv)];
+  const tareas: Promise<unknown>[] = [cerrada, liquidarGasto(env, ahora, reserva.id, costo, entrega).catch(fallaDeEstado)];
 
   const registro: Registro = {
     evento: "mensaje",
@@ -391,7 +405,7 @@ export async function responderPregunta(
   function redactarRespuesta(): Omit<RespuestaPregunta, "cierre"> {
     const resultados = conversacion.ejecuciones.map((e) => ({ nombre: e.nombre, resultado: e.resultado }));
     const detalle = detallePedido(pregunta);
-    const recordar = () => void tareas.push(guardarUltima(env, chat, conversacion.ejecuciones, ahora).catch(fallaDeKv));
+    const recordar = () => void tareas.push(aTiempo(guardarUltima(env, chat, conversacion.ejecuciones, ahora), entrega).catch(fallaDeKv));
     /** Lo que pidió el modelo; sin la búsqueda previa del servidor (ronda 0). */
     const propias = conversacion.ejecuciones.filter((e) => e.ronda > 0);
 
@@ -428,7 +442,7 @@ export async function responderPregunta(
       && finDePdf(conversacion.ejecuciones) === null) {
       const intencion = intencionCerrada(textoVisible(texto));
       if (intencion === null || intencion === "ACLARAR" || intencion === "NO_DISPONIBLE" || intencion === "SIN_DATO") {
-        tareas.push(insistirPdf(env, chat, pdfPendiente, ahora).catch(fallaDeKv));
+        tareas.push(aTiempo(insistirPdf(env, chat, pdfPendiente, ahora), entrega).catch(fallaDeKv));
         return pdfPendiente.insistido
           ? { texto: TEXTOS.pdfRepetir, registro: { ...registro, funcion: "pdf_repetir" } }
           : { texto: TEXTOS.pdfDeQue, registro: { ...registro, funcion: "pdf_de_que" } };
@@ -478,6 +492,12 @@ export async function responderPregunta(
     // cifras («1`2» → «12») y lo revisado no puede ser distinto de lo enviado (A2-02).
     const visible = textoVisible(texto);
 
+    // ---- Todas las consultas dieron error (A2-16): no hay ningún dato, así que el modelo no
+    // redacta. El texto sale del código del error; el último es el que el modelo no pudo corregir.
+    const fallidas = errores(conversacion.ejecuciones);
+    const delError = fallidas.map(deError).findLast((t) => t !== null);
+    if (delError) return { texto: sinPalabrasProhibidas(delError), registro };
+
     // ---- Intención cerrada (A2-16): el modelo eligió una clave y el texto es del servidor.
     // Una clave nunca se envía tal cual, se haya consultado o no.
     const intencion = intencionCerrada(visible);
@@ -486,6 +506,9 @@ export async function responderPregunta(
       const formato = intencion === "NO_DISPONIBLE" ? formatoPedido(pregunta) : null;
       return { texto: formato === null ? TEXTOS[clave] : noDisponible(formato), registro: { ...registro, funcion } };
     }
+
+    // Un error sin texto propio (argumentos que el modelo armó mal): que el dueño lo pregunte de nuevo.
+    if (fallidas.length > 0) return { texto: TEXTOS.repetir, registro };
 
     // ---- Sin ninguna herramienta ejecutada, el modelo no tiene datos: lo que haya redactado
     // (aunque no traiga cifras: «ya no hay existencias») no se envía (A2-16). Si solo está la

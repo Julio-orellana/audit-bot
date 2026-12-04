@@ -11,6 +11,8 @@
  */
 import { Client, types as tiposPg, type CustomTypesConfig } from "pg";
 
+import type { Plazo } from "./telegram";
+
 import buscar_productos from "../../db/consultas/buscar_productos.sql";
 import categorias from "../../db/consultas/categorias.sql";
 import compras_desde from "../../db/consultas/compras_desde.sql";
@@ -214,7 +216,17 @@ export interface OpcionesLector {
   tiempoConexionMs?: number;
   /** Intentos de conexión (el segundo es el reintento del plan §9). */
   intentos?: number;
+  /** El vencimiento del mensaje (A2-11): ni la conexión ni las consultas siguen mucho después. */
+  plazo?: Plazo;
 }
+
+/** El `statement_timeout` del rol: con más tiempo que este por delante, no hace falta otro. */
+const TIEMPO_DEL_ROL_MS = 15_000;
+/**
+ * Lo que se le deja a la base después del vencimiento. Quien corta la pregunta es
+ * `conversar`, que conserva lo ya consultado; esto es para que el SQL no siga corriendo.
+ */
+const GRACIA_BASE_MS = 1_000;
 
 /** SQLSTATE de un error de `pg`, si lo trae. Solo el código: nunca el mensaje. */
 function sqlstate(error: unknown): string | undefined {
@@ -231,13 +243,18 @@ function aErrorBase(error: unknown): ErrorBase {
   return new ErrorBase("base_error", estado);
 }
 
+/** Milisegundos enteros hasta el vencimiento; sin plazo, infinito. */
+const restante = (plazo?: Plazo) => (plazo === undefined ? Infinity : Math.floor(plazo.vence - (plazo.reloj ?? Date.now)()));
+
 async function conectar(cadena: string, opciones: OpcionesLector): Promise<Client> {
   const intentos = Math.max(1, opciones.intentos ?? 2);
   for (let intento = 1; ; intento++) {
+    const queda = restante(opciones.plazo);
+    if (queda <= 0) throw new ErrorBase("base_no_disponible");
     const cliente = new Client({
       connectionString: cadena,
       types: TIPOS,
-      connectionTimeoutMillis: opciones.tiempoConexionMs ?? 5_000,
+      connectionTimeoutMillis: Math.min(opciones.tiempoConexionMs ?? 5_000, queda),
     });
     // `pg-cloudflare` avisa «socket cerrado» como evento `error` al terminar una
     // conexión. Sin este manejador el aviso queda como rechazo sin atender. Una
@@ -277,6 +294,17 @@ export async function abrirLector(cadena: string, opciones: OpcionesLector = {})
   let rechazada: ErrorBase | null = null;
   let cerrado = false;
 
+  /**
+   * Con poco tiempo por delante, la consulta siguiente recibe solo el que queda. Cuesta un
+   * viaje a la base, así que no se hace mientras el límite del rol baste. Vale hasta el
+   * final de la transacción: es lo que admite Hyperdrive.
+   */
+  async function acotar(): Promise<void> {
+    const queda = restante(opciones.plazo) + GRACIA_BASE_MS;
+    if (queda <= 0) throw new ErrorBase("base_tiempo_agotado");
+    if (queda < TIEMPO_DEL_ROL_MS) await cliente.query("SELECT set_config('statement_timeout', $1, true)", [String(queda)]);
+  }
+
   async function verificar(): Promise<void> {
     const quien = await cliente.query("SELECT current_user::text AS usuario", []);
     if (quien.rows[0]?.usuario !== ROL_LECTOR) throw new ErrorBase("base_rol_incorrecto");
@@ -306,6 +334,7 @@ export async function abrirLector(cadena: string, opciones: OpcionesLector = {})
         });
       }
       while ((actual = cola.shift()) !== undefined) {
+        await acotar();
         actual.resolver((await cliente.query(actual.sql, actual.valores)).rows as Fila[]);
       }
       await cliente.query("COMMIT");

@@ -3,7 +3,7 @@
  *
  * Secretos (`wrangler secret put`, nunca en el repositorio): TELEGRAM_BOT_TOKEN,
  * TELEGRAM_WEBHOOK_SECRET, TELEGRAM_CHAT_IDS, TELEGRAM_CHAT_ID_ADMIN,
- * OPENAI_API_KEY, ANTHROPIC_API_KEY, INTERNO_SECRETO y, solo en producción,
+ * OPENAI_API_KEY, ANTHROPIC_API_KEY, INTERNO_SECRETO, APRENDIZAJE_SECRETO y, solo en producción,
  * GITHUB_DISPATCH_TOKEN y PDF_FIRMA_SECRETO.
  * Variables (`[vars]` de wrangler.toml): el resto de los textos.
  */
@@ -50,6 +50,11 @@ export interface Env {
   PRECIO_AUDIO_USD_MIN: string;
   LIMITE_MENSAJES_DIA: string;
   LIMITE_MENSAJES_MINUTO: string;
+
+  /** Último día del modo aprendizaje (008), `AAAA-MM-DD` en Guatemala. Vacía: apagado. */
+  APRENDIZAJE_HASTA: string;
+  /** Cifra lo que guarda el modo aprendizaje: 32 caracteres o más. Sin él, está apagado. */
+  APRENDIZAJE_SECRETO?: string;
 
   /** Encabezado X-Interno-Secreto de /interno/proponer (004): el mismo valor que el secreto de GitHub. */
   INTERNO_SECRETO: string;

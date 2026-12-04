@@ -6,6 +6,7 @@
  * El texto espera en el objeto del chat (`estado.ts`), 10 minutos y para un solo toque. Aquí no
  * se contesta ninguna pregunta: con «Correcto», `index.ts` sigue igual que con una escrita.
  */
+import { aprenderVoz } from "./aprendizaje";
 import { leerAprobados } from "./catalogo/aprobados";
 import { abrirLector } from "./consultas";
 import type { Env } from "./env";
@@ -149,5 +150,6 @@ export async function atenderBoton(turno: Turno, boton: Boton): Promise<string |
     // Más largo no cabe en un botón: en letra de código, se copia al tocarlo.
     : { entities: [{ type: "code", offset: 0, length: nota.texto.length }] });
   registrar({ evento: "mensaje", chat, funcion: "voz_corregir" });
+  await aprenderVoz(turno, nota.texto);
   return null;
 }

@@ -8,7 +8,8 @@
 #
 # Secretos (wrangler secret put [--env produccion], nunca aquí ni en .dev.vars del repositorio):
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_CHAT_IDS, TELEGRAM_CHAT_ID_ADMIN,
-#   OPENAI_API_KEY o ANTHROPIC_API_KEY (según MODELO_PROVEEDOR), INTERNO_SECRETO (004).
+#   OPENAI_API_KEY o ANTHROPIC_API_KEY (según MODELO_PROVEEDOR), INTERNO_SECRETO (004) y, solo
+#   durante la prueba, APRENDIZAJE_SECRETO (008).
 # Opcional: MODELO_PROPUESTA en [vars], el modelo de las propuestas de apodos (004).
 #   TELEGRAM_CHAT_IDS es la única lista de chats que reciben datos del negocio (respuestas, PDF y
 #   avisos de inventario). TELEGRAM_CHAT_ID_ADMIN recibe solo avisos técnicos de texto fijo.
@@ -63,6 +64,8 @@ PRECIO_AUDIO_USD_MIN = "0.0045"
 # Mensajes por chat (003 plan §7).
 LIMITE_MENSAJES_DIA = "200"
 LIMITE_MENSAJES_MINUTO = "20"
+# Modo aprendizaje (008): último día, AAAA-MM-DD en Guatemala. Vacía: apagado.
+APRENDIZAJE_HASTA = ""
 
 # ------------------------------------------------------------------ producción
 
@@ -110,6 +113,8 @@ PRECIO_SALIDA_USD_MTOK = "0.50"
 PRECIO_AUDIO_USD_MIN = "0.0045"
 LIMITE_MENSAJES_DIA = "40"
 LIMITE_MENSAJES_MINUTO = "6"
+# Modo aprendizaje (008): último día, AAAA-MM-DD en Guatemala. Vacía: apagado.
+APRENDIZAJE_HASTA = ""
 
 # Reporte diario en PDF (002): a las 6:47 a. m. de Guatemala (12:47 UTC) el Worker lanza
 # `reporte-diario.yml` con workflow_dispatch (src/despachar.ts). Solo en producción: el

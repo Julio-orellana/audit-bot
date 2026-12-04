@@ -17,7 +17,7 @@ Dar a los dueños de un bar que usa **Audit App** una forma simple de saber, des
   - Lo que no escribe el código (un nombre o un motivo escrito en Audit App, o lo que redacte el modelo) pasa por una última protección al enviar por Telegram, que las cambia por comillas rectas: `comillasRectas` en `bot/src/telegram.ts` y `rectas` en `reporte/comillas.py`. En el PDF se quitan (`reporte/textos.py`, 005).
   - La regla es de lo que se le muestra a alguien: los comentarios del código pueden usarlas.
 - **Un solo origen de los números.** El PDF y el bot leen las mismas vistas.
-- **Privacidad.** Solo los chats autorizados de los dueños. Sin texto de conversaciones en los registros técnicos. No se guarda el texto de las conversaciones, con una excepción temporal y con permiso de los dueños: el modo aprendizaje (008), que guarda cifradas las preguntas que salieron mal y las borra a los 7 días.
+- **Privacidad.** Solo los chats autorizados de los dueños. Sin texto de conversaciones en los registros técnicos. No se guarda el texto de las conversaciones, con dos excepciones: una nota de voz mientras el dueño la confirma (007) y, durante la prueba y con permiso de los dueños, el modo aprendizaje (008), que guarda cifradas las preguntas que salieron mal y las borra a los 7 días.
 - **Costo de operación casi cero.** Planes gratuitos donde alcancen y tope de gasto en OpenAI.
 
 ## Fuera de alcance

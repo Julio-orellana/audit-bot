@@ -14,14 +14,14 @@ Durante la semana de prueba, y con permiso de los dueños, el bot guarda las pre
 
   | Caso | Qué entra |
   | --- | --- |
-  | No la entendió | La respuesta fue "No me quedó claro…", "No entendí las fechas…" o "No conozco esa categoría…" |
+  | No la entendió | La respuesta empezó con "No me quedó claro", "No entendí", "No conozco", "No encontré" o "No encuentro", o le pidió de qué producto quería el PDF |
   | Aclaración sin resolver | El bot preguntó "¿vendidos o los que quedan?" o "¿de cuál?" y el dueño no eligió |
   | Nombre sugerido que no eligió | El bot preguntó "¿Quiso decir…?" y el dueño no eligió |
   | Error | El dueño recibió el texto de falla |
   | Nota de voz corregida | Tocó Corregir: lo transcrito y la siguiente pregunta que envió, si llegó en 10 minutos |
   | Repetida con otras palabras | La misma pregunta, escrita de otra forma en menos de 60 segundos: las dos |
 
-- **R4. De cada entrada:** fecha y hora, un identificador corto del dueño (6 letras del HMAC de su chat), el texto de la pregunta, las herramientas con los parámetros que eligió el bot, y el caso. Si el dueño volvió a preguntar, también esa segunda pregunta.
+- **R4. De cada entrada:** fecha y hora, un identificador corto del dueño (6 caracteres del HMAC de su chat), el texto de la pregunta, las herramientas con los parámetros que eligió el bot, y el caso. Si el dueño volvió a preguntar, también esa segunda pregunta.
 - **R5. Nunca:** la respuesta del bot, los nombres que sugirió, las cifras de la base, el audio ni el chat id.
 - **R6. La última pregunta, 60 segundos.** Para reconocer una repetida hay que recordar la anterior, aunque se haya contestado bien. Queda cifrada 60 segundos y se borra; no sale en la copia.
 - **R7. Dónde.** Cifrado en el Durable Object global, 500 entradas como máximo (se descartan las más viejas). Nada en KV ni en los registros.

@@ -182,12 +182,15 @@ describe("wrangler.toml: desarrollo y producción (decisión del 29/11/2026)", (
   }
   const tablas = secciones();
   const unica = (nombre: string) => tablas.get(nombre)![0]!;
+  /** Se enciende y se apaga sin tocar esta prueba (008). */
+  const FECHA_O_VACIA = expect.stringMatching(/^(?:\d{4}-\d{2}-\d{2})?$/);
 
   test("desarrollo (por defecto): modelo mayor y topes amplios", () => {
     expect(unica("vars")).toEqual({
       MODELO_PROVEEDOR: "openai", MODELO_ID: "gpt-6.2-sol",
       PRESUPUESTO_DIARIO_USD: "10.00", PRECIO_ENTRADA_USD_MTOK: "2.00", PRECIO_SALIDA_USD_MTOK: "10.00",
       PRECIO_AUDIO_USD_MIN: "0.0045", LIMITE_MENSAJES_DIA: "200", LIMITE_MENSAJES_MINUTO: "20",
+      APRENDIZAJE_HASTA: FECHA_O_VACIA,
     });
   });
 
@@ -196,6 +199,7 @@ describe("wrangler.toml: desarrollo y producción (decisión del 29/11/2026)", (
       MODELO_PROVEEDOR: "openai", MODELO_ID: "gpt-6-luna",
       PRESUPUESTO_DIARIO_USD: "0.50", PRECIO_ENTRADA_USD_MTOK: "0.10", PRECIO_SALIDA_USD_MTOK: "0.50",
       PRECIO_AUDIO_USD_MIN: "0.0045", LIMITE_MENSAJES_DIA: "40", LIMITE_MENSAJES_MINUTO: "6",
+      APRENDIZAJE_HASTA: FECHA_O_VACIA,
     });
   });
 

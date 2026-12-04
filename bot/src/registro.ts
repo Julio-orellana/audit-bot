@@ -181,6 +181,8 @@ export const FUNCIONES_INTERNAS = [
   "voz_entendi", "voz_larga", "voz_no_entendida", "voz_corregir", "voz_usada", "voz_vencida",
   // Un botón o un comando de los apodos (004).
   "apodos",
+  // Un comando o un botón del modo aprendizaje (008).
+  "aprendizaje",
 ] as const;
 
 /**

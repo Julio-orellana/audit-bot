@@ -45,7 +45,7 @@ Ninguna hora de un lote pasa por un `Date` de JavaScript: se guardan y se devuel
 
 **Operaciones por revisión** (A4b-05): 2 lecturas (`get` de las dos claves) y, como mucho, 2 escrituras (`put` de la tanda, si hay algo que enviar, y `put` del estado, si cambió). Es lo mismo con 0, con 50 o con 500 productos: no hay `list` (y por eso nada que paginar) ni una clave por producto. El diseño anterior hacía un `get` por producto y un `put` por cada cambio: con 500 productos que se agotaban pasaba de las 1.000 operaciones que Cloudflare deja por invocación, y el plan gratuito de KV da 1.000 escrituras al día para todo el bot. La auditoría proponía paginar el `list` y repartir el trabajo entre revisiones; con todo el estado en una clave no hace falta ninguna de las dos cosas, y además el estado se guarda entero o no se guarda.
 
-Lo que sí se reparte son los **envíos**: como mucho 30 mensajes por revisión entre todos los destinatarios. Cada mensaje cabe en un mensaje de Telegram (4.096 caracteres, unos 50 productos). Si un día se agotaran cientos de productos a la vez, los que no quepan salen en la revisión siguiente.
+Lo que sí se reparte son los **envíos**: como mucho 30 mensajes por revisión entre todos los destinatarios. Con los textos fijos para Julio quedan por debajo de las 50 peticiones a servicios de fuera que el plan gratuito de Workers deja por invocación. Las dos claves se escriben una vez cada una por revisión, lejos del límite de una escritura por segundo a la misma clave. Cada mensaje cabe en un mensaje de Telegram (4.096 caracteres, unos 50 productos). Si un día se agotaran cientos de productos a la vez, los que no quepan salen en la revisión siguiente.
 
 ### 2.3 Cada revisión
 

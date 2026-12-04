@@ -5,6 +5,9 @@
   pedido (con el domingo, esa misma semana), contra la semana previa.
 * **mensual:** el último mes **completo** hasta el día pedido (con el último
   día del mes, ese mismo mes), contra el mes previo.
+* **general** (005, solo a pedido): de dos días en adelante, los que pidió el
+  dueño, contra los mismos días justo antes. No es un tipo de `TIPOS`: nunca
+  sale solo.
 
 Así, con `--tipo auto` el lunes (día pedido = domingo) sale la semana que
 acaba de terminar, y el día 1 (día pedido = último del mes) el mes que acaba
@@ -21,6 +24,7 @@ from datetime import date, timedelta
 from reporte.fechas import DIA
 
 TIPOS = ("diario", "semanal", "mensual")
+MAX_DIAS_POR_DIA = 31  # el general más largo lleva las ventas por semana
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,15 @@ class Periodo:
     def dia(self) -> date:
         """El último día del período: la referencia para nombrar otros días."""
         return self.hasta
+
+    @property
+    def dias(self) -> int:
+        return (self.hasta - self.desde).days + 1
+
+    @property
+    def por_semana(self) -> bool:
+        """Si el gráfico suma las ventas por semana (`resumen_por_semana.sql`) en vez de ir por día."""
+        return self.tipo == "general" and self.dias > MAX_DIAS_POR_DIA
 
 
 def _primero_del_mes(dia: date) -> date:
@@ -66,6 +79,13 @@ def periodo(tipo: str, dia: date) -> Periodo:
     raise ValueError(f"tipo de reporte no válido: {tipo!r} (use {', '.join(TIPOS)})")
 
 
+def periodo_general(desde: date, hasta: date) -> Periodo:
+    """Los días que pidió el dueño, contra el período anterior del mismo largo (005)."""
+    dias = (hasta - desde).days + 1
+    return Periodo("general", desde, hasta, desde - dias * DIA, desde - DIA, desde, hasta,
+                   f"{desde.isoformat()}-a-{hasta.isoformat()}")
+
+
 def tipos_del_dia(dia: date) -> list[str]:
     """Qué reportes salen la mañana siguiente a `dia` (spec §1, CA-7).
 
@@ -82,6 +102,9 @@ def tipos_del_dia(dia: date) -> list[str]:
 
 
 def nombre_archivo(p: Periodo) -> str:
-    """`reporte-AAAA-MM-DD.pdf`, `semana-AAAA-MM-DD.pdf` (el lunes) o `mes-AAAA-MM.pdf` (spec §2)."""
-    prefijo = {"diario": "reporte", "semanal": "semana", "mensual": "mes"}[p.tipo]
+    """`reporte-AAAA-MM-DD.pdf`, `semana-AAAA-MM-DD.pdf` (el lunes) o `mes-AAAA-MM.pdf` (spec §2).
+
+    El general: `general-AAAA-MM-DD-a-AAAA-MM-DD.pdf`.
+    """
+    prefijo = {"diario": "reporte", "semanal": "semana", "mensual": "mes", "general": "general"}[p.tipo]
     return f"{prefijo}-{p.clave}.pdf"

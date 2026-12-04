@@ -50,6 +50,7 @@ COLUMNAS = {
         "perdida_faltantes": DINERO, "perdida": DINERO, "ganancia": DINERO,
         "productos_vendidos": BIGINT, "lineas_venta": BIGINT,
     },
+    "resumen_por_semana": {"desde": DATE, "hasta": DATE, "vendio": DINERO, "lineas_venta": BIGINT},
     "ventas_por_producto": {
         "puesto": BIGINT, "producto_id": BIGINT, "producto": TEXT, "categoria": TEXT, "activo": BOOL,
         "es_derivado": BOOL, "producto_base_id": BIGINT, "producto_base": TEXT, "factor": INT,
@@ -123,6 +124,7 @@ EJEMPLO = {
     "resumen": {"desde": D, "hasta": D},
     "resumen_comparado": {"desde": D, "hasta": D, "desde_ant": D - dt.timedelta(7), "hasta_ant": D - dt.timedelta(7)},
     "resumen_por_dia": {"desde": D, "hasta": D},
+    "resumen_por_semana": {"desde": D, "hasta": D},
     "ventas_por_producto": {"desde": D, "hasta": D, "orden": "mas", "limite": None},
     "ventas_unidades_base": {"desde": D, "hasta": D, "producto_base_ids": [1, 2]},
     "ventas_por_categoria": {"desde": D, "hasta": D, "categoria_ids": [1, 2], "limite": None},

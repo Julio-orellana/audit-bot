@@ -68,6 +68,16 @@ export async function guardarUltima(env: Env, chat: string, ejecuciones: readonl
   await env.ESTADO.put(claveUltima(chat), valor, { expirationTtl: TTL_ULTIMA_S });
 }
 
+/**
+ * No se entendió la respuesta a un PDF pendiente (005 R8): se guarda que ya se le insistió una
+ * vez, con su período; o se olvida, si ya se le había insistido.
+ */
+export async function insistirPdf(env: Env, chat: string, pendiente: ConsultaAnterior, ahora: Date): Promise<void> {
+  if (pendiente.insistido) return env.ESTADO.delete(claveUltima(chat));
+  const consultas = [{ ...pendiente, insistido: true as const }];
+  await env.ESTADO.put(claveUltima(chat), JSON.stringify({ v: VERSION, en: ahora.getTime(), consultas } satisfies Guardado), { expirationTtl: TTL_ULTIMA_S });
+}
+
 /** La última consulta del chat, si tiene menos de 15 minutos. Algo mal guardado cuenta como nada. */
 export async function leerUltima(env: Env, chat: string, ahora: Date): Promise<ConsultaAnterior[]> {
   const crudo = await env.ESTADO.get(claveUltima(chat));
@@ -81,7 +91,7 @@ export async function leerUltima(env: Env, chat: string, ahora: Date): Promise<C
       .filter((c) => typeof c === "object" && c !== null && typeof c.funcion === "string"
         && sonParametrosEfectivos(c.funcion, c.parametros))
       .slice(0, MAX_CONSULTAS)
-      .map((c) => ({ funcion: c.funcion, parametros: c.parametros }));
+      .map((c) => ({ funcion: c.funcion, parametros: c.parametros, ...(c.insistido === true && { insistido: true as const }) }));
   } catch {
     return [];
   }

@@ -15,6 +15,7 @@ import { busquedasDelDiccionario, intencionCerrada } from "../src/textos.ts";
 import { resolver, type PeriodoModelo } from "../src/herramientas/periodo.ts";
 import type { ResultadoPeriodo } from "../src/fechas.ts";
 import { normalizar } from "../src/normalizar.ts";
+import { pideTodo, preguntaPorSuPdf, respondeTodo } from "../src/pedido_pdf.ts";
 
 // ---------------------------------------------------------------------------
 // `periodo` (CONTRATO §4.2): la traducción a fechas es la de las herramientas
@@ -119,6 +120,8 @@ export interface CasoAmbiguo extends CasoBase {
 }
 export interface CasoSinHerramienta extends CasoBase {
   tipo: "escritura" | "fuera_de_alcance";
+  /** Pregunta por un PDF ya pedido (005): si el chat tiene uno en preparación. La contesta el servidor. */
+  pdf_en_curso?: boolean;
   esperado: { herramienta: "ninguna" };
 }
 export type Caso = CasoDatos | CasoSeguimiento | CasoAmbiguo | CasoSinHerramienta;
@@ -523,6 +526,27 @@ export interface OpcionesEjecucion {
   seguirSiFalla?: boolean;
 }
 
+/**
+ * Lo que el Worker resuelve antes de llamar al modelo (005): una pregunta por un PDF ya pedido
+ * y «todo» como respuesta a un PDF pendiente. `null`: le toca al modelo.
+ */
+function delServidor(caso: Caso, historial: readonly Mensaje[]): RespuestaModelo | null {
+  const porSuPdf = preguntaPorSuPdf(caso.texto);
+  if (porSuPdf === "siempre" || (porSuPdf === "en_curso" && "pdf_en_curso" in caso && caso.pdf_en_curso)) {
+    return { tipo: "texto", texto: "(el servidor contesta el estado del PDF)" };
+  }
+  const anterior = historial[0];
+  return anterior?.rol === "consulta_anterior" && anterior.llamada.nombre === "pedir_pdf" && respondeTodo(caso.texto)
+    ? { tipo: "herramienta", llamada: anterior.llamada } : null;
+}
+
+/** Como el Worker: en un PDF «de todo», los productos y categorías que ponga el modelo no cuentan. */
+function sinElegirPorSuCuenta(respuesta: RespuestaModelo, texto: string): RespuestaModelo {
+  if (respuesta.tipo !== "herramienta" || respuesta.llamada.nombre !== "pedir_pdf" || !pideTodo(texto)) return respuesta;
+  const argumentos = { ...respuesta.llamada.argumentos, producto_ids: null, categorias: null };
+  return { ...respuesta, llamada: { ...respuesta.llamada, argumentos } };
+}
+
 export async function ejecutarCaso(
   modelo: Modelo,
   caso: Caso,
@@ -556,17 +580,17 @@ export async function ejecutarCaso(
 
   const inicio = reloj();
   let rondas = 0;
-  let final: RespuestaModelo | null = null;
+  let final = delServidor(caso, historial);
   /** La última llamada que devolvió error de categorías: si el modelo no la corrige, es la que se califica. */
   let sinCorregir: RespuestaModelo | null = null;
   /** Lo que pidió el modelo en cada ronda (diagnóstico). */
   const pedidas: string[] = [];
   let falla: string | null = null;
-  while (rondas < MAX_RONDAS) {
+  while (final === null && rondas < MAX_RONDAS) {
     rondas++;
     let respuesta: RespuestaModelo;
     try {
-      respuesta = await modelo.responder({ texto: caso.texto, historial: [...historial], ahora });
+      respuesta = sinElegirPorSuCuenta(await modelo.responder({ texto: caso.texto, historial: [...historial], ahora }), caso.texto);
     } catch (error) {
       if (!(error instanceof FallaDelModelo)) throw error;
       const detalle = `${caso.id}, ronda ${rondas}: ${error.detalle}`;
@@ -619,6 +643,11 @@ export async function ejecutarCaso(
   } else if (esperada === "ninguna") {
     funcionOk = parametrosOk = final.tipo === "texto";
     if (!funcionOk) diferencias.push("no_debia_llamar_herramientas");
+    // El estado de un PDF nunca lo contesta el modelo.
+    if ("pdf_en_curso" in caso && rondas > 0) {
+      funcionOk = parametrosOk = false;
+      diferencias.push("debia_contestar_el_servidor");
+    }
   } else if (final.tipo === "texto") {
     funcionOk = parametrosOk = false;
     diferencias.push("no_llamo_herramienta");

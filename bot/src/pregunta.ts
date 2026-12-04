@@ -35,6 +35,7 @@ import { ahoraEnGuatemala, datosHasta, periodoCorto } from "./formato";
 import { revisarCifras } from "./guarda_cifras";
 import { crearContexto, ejecutarHerramienta, herramientasPara } from "./herramientas";
 import type { Resultado as PedidoPdf } from "./herramientas/pedir_pdf";
+import { pideTodo, respondeTodo } from "./pedido_pdf";
 import {
   codigoDeError, conversar, crearAdaptador, ErrorModelo,
   type Adaptador, type Conversacion, type Ejecucion, type Limites, type Resultado,
@@ -42,7 +43,7 @@ import {
 import { armarPlantilla, deError } from "./plantilla";
 import { registrar, type Registro } from "./registro";
 import { detallePedido, respuestaDirecta } from "./respuesta_directa";
-import { guardarUltima, leerUltima } from "./seguimiento";
+import { guardarUltima, insistirPdf, leerUltima } from "./seguimiento";
 import { buscarSinonimos, formatoPedido, pidePdf } from "./sinonimos";
 import {
   busquedasDelDiccionario, instrucciones, INTENCIONES, intencionCerrada, mensajeDeOpcionElegida, mensajeParaModelo,
@@ -195,10 +196,7 @@ export function finDePdf(ejecuciones: readonly Ejecucion[]): { pdf: PedidoPdf } 
   const pedidos = ejecuciones.filter((e) => e.nombre === "pedir_pdf");
   // Uno por mensaje: si el modelo pidió varios, vale el primero y la confirmación dice cuál es.
   const listo = pedidos.find((e) => codigoDeError(e.resultado) === undefined);
-  if (listo !== undefined) {
-    const pdf = listo.resultado as unknown as PedidoPdf;
-    return pdf.falta_producto ? { texto: TEXTOS.pdfDeQue, funcion: "pdf_de_que" } : { pdf };
-  }
+  if (listo !== undefined) return { pdf: listo.resultado as unknown as PedidoPdf };
   const error = pedidos.at(-1)?.resultado.error as Record<string, unknown> | undefined;
   if (error === undefined || PDF_CORREGIBLE.has(String(error.codigo))) return null;
   const texto = error.codigo === "periodo_demasiado_largo" ? TEXTOS.pdfMuyLargo
@@ -269,6 +267,14 @@ export async function responderPregunta(
     registrar({ evento: "aclaracion_elegida", chat, funcion });
   }
 
+  // Un PDF al que le faltaba el producto (lo preguntaba una versión anterior, hasta 15 minutos
+  // antes): «todo» lo resuelve el servidor con su período; lo demás, el modelo con esa consulta.
+  const pdfPendiente = elegidas === null ? ultimas.find((c) => c.funcion === "pedir_pdf") : undefined;
+  const todoElPendiente = pdfPendiente !== undefined && respondeTodo(pregunta);
+  /** Las llamadas que decide el servidor, sin el modelo. */
+  const delServidor = elegidas?.map((o) => ({ nombre: o.herramienta as string, argumentos: o.parametros as unknown }))
+    ?? (todoElPendiente ? [{ nombre: "pedir_pdf", argumentos: pdfPendiente.parametros }] : null);
+
   let conversacion: Conversacion;
   /** El texto del modelo sin el bloque de opciones: lo único que puede llegar al dueño. */
   let texto = "";
@@ -285,13 +291,17 @@ export async function responderPregunta(
     const anteriores = elegidas === null ? ultimas : [];
     const herramientas = herramientasPara(elegidas === null ? pregunta : "", anteriores);
     ofrecePdf = herramientas.some((h) => h.name === "pedir_pdf");
+    // «todo», «general» o «el reporte» no son un producto: el modelo no puede elegir unos por su cuenta.
+    const pdfDeTodo = ofrecePdf && pideTodo(pregunta);
     const ejecutar = async (nombre: string, argumentos: unknown) =>
       conFechasEscritas((await ejecutarHerramienta(
         // Sin ofrecerla, no existe: un nombre inventado no pide un PDF.
-        nombre === "pedir_pdf" && !ofrecePdf ? "" : nombre, argumentos, contexto,
+        nombre === "pedir_pdf" && !ofrecePdf ? "" : nombre,
+        nombre === "pedir_pdf" && pdfDeTodo ? { ...(argumentos as object), producto_ids: null, categorias: null } : argumentos,
+        contexto,
       )) as Resultado, hoy);
     const antesDeBuscar = reloj();
-    const previas = elegidas === null && opciones.busquedaPrevia !== false
+    const previas = delServidor === null && opciones.busquedaPrevia !== false
       ? await busquedaPrevia(pregunta, ejecutar, Math.min(BUSQUEDA_PREVIA_MS, vence - reloj()), reloj)
       : [];
     msPrevia = reloj() - antesDeBuscar;
@@ -299,11 +309,11 @@ export async function responderPregunta(
     conversacion = await conversar({
       adaptador,
       instrucciones: instrucciones(ahora),
-      mensaje: elegidas === null ? mensajeParaModelo(pregunta, anteriores, hechas) : "",
+      mensaje: delServidor === null ? mensajeParaModelo(pregunta, anteriores, hechas) : "",
       previas,
-      ...(elegidas === null ? {} : {
+      ...(delServidor === null ? {} : {
         iniciales: {
-          llamadas: elegidas.map((o) => ({ nombre: o.herramienta, argumentos: o.parametros })),
+          llamadas: delServidor,
           mensaje: (ejecuciones) => mensajeDeOpcionElegida(
             ejecuciones.map((e) => ({ funcion: e.nombre, parametros: e.argumentos, resultado: e.resultado })),
           ),
@@ -409,6 +419,20 @@ export async function responderPregunta(
           ...(conversacion.errorHerramienta === undefined ? {} : { error_herramienta: conversacion.errorHerramienta }),
         },
       };
+    }
+
+    // Contestó a un PDF pendiente y no se entendió (ni pidió el PDF, ni consultó datos, ni dio un
+    // precio): se le insiste UNA vez; a la segunda se olvida el pendiente y se le pide completo.
+    if (pdfPendiente !== undefined && !aclaracion && !/[0-9]/.test(texto)
+      && !conversacion.ejecuciones.some((e) => e.nombre !== "buscar_productos" && codigoDeError(e.resultado) === undefined)
+      && finDePdf(conversacion.ejecuciones) === null) {
+      const intencion = intencionCerrada(textoVisible(texto));
+      if (intencion === null || intencion === "ACLARAR" || intencion === "NO_DISPONIBLE" || intencion === "SIN_DATO") {
+        tareas.push(insistirPdf(env, chat, pdfPendiente, ahora).catch(fallaDeKv));
+        return pdfPendiente.insistido
+          ? { texto: TEXTOS.pdfRepetir, registro: { ...registro, funcion: "pdf_repetir" } }
+          : { texto: TEXTOS.pdfDeQue, registro: { ...registro, funcion: "pdf_de_que" } };
+      }
     }
 
     // Una pregunta en la que el modelo no pidió nada (un saludo, «anotá…») no reemplaza la

@@ -106,7 +106,7 @@ export const FUNCIONES_INTERNAS = [
   // Intenciones cerradas del modelo cuando no consultó nada, y la aclaración que escribe el servidor (A2-16).
   "saludo", "cortesia", "no_registrado", "sin_dato", "solo_datos", "aclarar", "no_disponible",
   // El pedido de PDF que no salió: por qué.
-  "pdf_de_que", "pdf_repetir", "pdf_rechazado", "pdf_tope_chat", "pdf_tope_todos", "pdf_en_curso", "pdf_fallido",
+  "pdf_de_que", "pdf_repetir", "pdf_estado", "pdf_rechazado", "pdf_tope_chat", "pdf_tope_todos", "pdf_en_curso", "pdf_fallido",
 ] as const;
 
 /**

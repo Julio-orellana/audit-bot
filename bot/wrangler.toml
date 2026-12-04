@@ -50,6 +50,16 @@ LIMITE_MENSAJES_MINUTO = "20"
 workers_dev = true
 preview_urls = false
 
+# Workers Logs: los registros se ven en el panel de Cloudflare, sin `wrangler tail` (README.md).
+[env.produccion.observability]
+enabled = true
+head_sampling_rate = 1
+
+# Solo lo que escribe `registrar()`. Cloudflare también guardaría cada petición con sus
+# encabezados, y en uno viaja TELEGRAM_WEBHOOK_SECRET.
+[env.produccion.observability.logs]
+invocation_logs = false
+
 [[env.produccion.kv_namespaces]]
 binding = "ESTADO"
 id = "4d5b00192b6c4288bb543a00aa8647b5"

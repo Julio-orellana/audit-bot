@@ -10,7 +10,7 @@
    - Pone en `emitido` la hora de ese momento, en UTC (§1.1).
    - Firma todas las entradas: `firma = HMAC(PDF_FIRMA_SECRETO, entradas ordenadas)`.
    - Dispara `pdf-a-pedido.yml` con workflow_dispatch, con el mismo token y la misma lógica de reintento que `despachar.ts`.
-   - Responde al chat con el texto fijo «Listo, te preparo el PDF de <qué> de <cuándo>. Llega en uno o dos minutos.» El servidor lo redacta con nombres del resultado de la herramienta.
+   - Responde al chat con el texto fijo «Listo, le preparo el PDF de <qué> de <cuándo>. Le llega en uno o dos minutos.» o «Listo, le preparo el reporte general de <cuándo>. …» El servidor lo redacta con nombres del resultado de la herramienta.
 3. **Flujo `pdf-a-pedido.yml`:**
    - entradas: `productos`, `categorias`, `desde`, `hasta`, `emitido`, `destino_ref`, `firma`;
    - primer paso, antes del checkout: un script mínimo lee las entradas del evento y comprueba su forma (ids, fechas, hora y los dos textos en base64url). Si alguna no pasa, el flujo termina ahí, en rojo, sin escribirlas en el registro y sin avisarle a nadie (auditoría A4a-02);
@@ -18,7 +18,7 @@
    - con `concurrency: pdf-a-pedido-${{ github.run_id }}` (un grupo por pedido, para que GitHub nunca cancele uno; decisión de Julio, 3/12/2026) y `timeout-minutes: 12`. Los pasos suman menos, para que siempre quede tiempo de avisar.
 4. **`reporte/a_pedido.py`:**
    - verifica la firma; si no coincide, termina con código 0 sin enviar nada y registra solo «firma inválida»;
-   - comprueba que el pedido sea reciente (`emitido`, §1.1); si no, termina igual y registra «pedido vencido»;
+   - comprueba que el pedido sea reciente (`emitido`, §1.1); si no, termina con código 0, registra «pedido vencido» y le manda a Julio un aviso fijo; al chat, nada;
    - resuelve `destino_ref` contra `TELEGRAM_CHAT_IDS` y `TELEGRAM_CHAT_ID_ADMIN`; si no coincide ninguno, termina igual;
    - si el período tiene un día futuro o empieza antes del primer día con datos, no arma el PDF: le manda al chat el texto fijo de R7 y termina con código 0;
    - consulta y arma el PDF; si pasa de 50 MB no lo transmite (R5); si no, lo manda con `sendDocument` a ese chat;
@@ -33,8 +33,8 @@ El bot y `reporte/firma.py` calculan lo mismo. `HMAC` es HMAC-SHA256, y su resul
 - **`emitido`** = la hora en que el bot firma el pedido, en UTC, ISO 8601 al segundo y con `Z`: `AAAA-MM-DDTHH:MM:SSZ` (20 caracteres). Sin milisegundos y sin `+00:00`. En JavaScript: `new Date().toISOString().slice(0, 19) + "Z"`.
 - **`firma`** = `HMAC(secreto, mensaje)` completo. El mensaje tiene las seis entradas en orden alfabético, una por línea como `clave=valor`, unidas con `\n` y sin salto al final. Las vacías también van (`categorias=`). `firma` no se firma a sí misma.
 - **Valores:** `productos` y `categorias` son ids numéricos separados por comas, sin espacios. `desde` y `hasta` son `AAAA-MM-DD`. Se firma el mismo texto que se manda en `inputs`, sin cambiarle nada.
-- **Qué se acepta:** de 1 a 5 productos o de 1 a 3 categorías, nunca las dos cosas, y hasta 92 días. Las dos listas vacías con `desde` = `hasta` piden el reporte diario de ese día.
-- **Cuánto vale un pedido** (auditoría A4a-01; decisión de Julio, 3/12/2026): el flujo compara `emitido` con su propio reloj y no atiende un pedido de **más de 15 minutos**, ni uno con la hora **más de 2 minutos en el futuro**. Tampoco uno con `emitido` en otro formato. En los tres casos termina como con una firma inválida: código 0, sin leer la base y sin escribirle a nadie. No hay un identificador de un solo uso: dentro de esos 15 minutos, los topes del bot (R3) son el límite.
+- **Qué se acepta:** de 1 a 5 productos o de 1 a 3 categorías, nunca las dos cosas, y hasta 92 días. Las dos listas vacías con `desde` = `hasta` piden el reporte diario de ese día; con varios días, el reporte general del período (spec R8). La firma y las entradas son las mismas.
+- **Cuánto vale un pedido** (auditoría A4a-01; decisión de Julio, 3/12/2026): el flujo compara `emitido` con su propio reloj y no atiende un pedido de **más de 15 minutos**, ni uno con la hora **más de 2 minutos en el futuro**. Tampoco uno con `emitido` en otro formato. En los tres casos termina con código 0, sin leer la base y sin escribirle al chat. Si está vencido o adelantado, Julio recibe un aviso fijo (decisión de A4a, #38); con otro formato o con una firma inválida, nadie. No hay un identificador de un solo uso: dentro de esos 15 minutos, los topes del bot (R3) son el límite.
 - **El aviso de respaldo** (R5) corre al final del flujo, cuando el pedido ya se aceptó: admite hasta 15 minutos más los 12 que puede durar el flujo.
 
 Vectores de prueba (datos inventados). Los comprueba `reporte/pruebas/test_firma.py`, y el bot debe dar lo mismo:
@@ -69,7 +69,7 @@ Con el vector 1, el flujo acepta el pedido desde las 15:02:05 hasta las 15:19:05
 Cada aviso se lleva por destinatario (auditoría A4a-04 y A4a-06): `enviado` solo si Telegram respondió un JSON con `ok: true`; si no, `pendiente` después de un reintento.
 
 1. **`Generar y enviar`** (`reporte/a_pedido.py`) avisa él mismo si falla, y escribe en `GITHUB_OUTPUT`: `aviso_julio`, `aviso_chat` (`enviado`, `pendiente` o `sin-chat` si falta el secreto y no se sabe qué chat fue) y `avisos` (`completos` o `pendientes`).
-2. **`Avisar si falló`** (`reporte/aviso_pedido.py`, solo la biblioteca estándar) corre si el flujo falló y `avisos` no es `completos`: porque algo falló antes de Python (instalación, tiempo límite) o porque quedó un aviso pendiente. Vuelve a comprobar la firma y reintenta **solo** lo que no consta como enviado. Escribe las mismas tres salidas; con una firma inválida o un pedido vencido escribe `no-corresponde` y no le avisa a nadie.
+2. **`Avisar si falló`** (`reporte/aviso_pedido.py`, solo la biblioteca estándar) corre si el flujo falló y `avisos` no es `completos`: porque algo falló antes de Python (instalación, tiempo límite) o porque quedó un aviso pendiente. Vuelve a comprobar la firma y reintenta **solo** lo que no consta como enviado. Escribe las mismas tres salidas; con una firma inválida o un pedido vencido escribe `no-corresponde` y no le avisa a nadie (del pedido vencido ya avisó el paso 1).
 3. **`Avisar a Julio sin Python`** (auditoría A4a-05) corre si el flujo falló y a Julio no le consta ningún aviso, por ejemplo si falló el checkout y el paso 2 no encontró su módulo. Es `curl` con el texto fijo, solo para Julio; no usa el repositorio ni las entradas.
 
 Si las entradas no pasaron el primer paso del flujo, ninguno de los tres corre.
@@ -78,7 +78,14 @@ Si las entradas no pasaron el primer paso del flujo, ninguno de los tres corre.
 
 - Se reusan `ventas_unidades_base.sql`, `ventas_por_categoria.sql`, `existencias.sql` y `perdidas.sql`.
 - **El primer día con datos** (R7) no es una cifra del PDF sino un límite de lo que se puede pedir: `reporte/datos.py` lo lee con `min(fecha)` sobre `reportes.resumen_diario()`, el mismo criterio de `con_datos` en `resumen_por_dia.sql`. Si el bot llega a necesitarlo, pasa a ser una consulta de `db/consultas/` con su sección en el CONTRATO.
+- **El reporte general** usa las consultas del diario (`resumen_comparado.sql`, `resumen_por_dia.sql`, `ventas_por_producto.sql`…) y una nueva para más de 31 días: `resumen_por_semana.sql` (CONTRATO §3.18).
 - **Nueva:** `ventas_por_dia.sql`, con `:desde`, `:hasta`, `:producto_base_ids` o `:categoria_ids`. Da una fila por día calendario con unidades e importe, sobre `reportes.ventas()`. Es solo un archivo de consulta: no cambia la base ni la versión de `reportes`. Va en CONTRATO §3 con su número de cambio.
+
+### 2.1 Cómo decide el bot (spec R8 y R9)
+
+1. **¿Pregunta por un PDF ya pedido?** (`preguntaPorSuPdf`, en `bot/src/pedido_pdf.ts`.) Lo contesta el servidor con la marca `pdf_en_curso:<hash chat>`, que guarda qué PDF es y a qué hora se pidió, y vence a los 5 minutos. Algunas frases («¿a qué hora llega el PDF?») solo cuentan si hay uno en preparación; si no, son por el reporte de cada mañana.
+2. **¿Hay un PDF pendiente y contestó «todo»?** El servidor lo pide con su período, sin el modelo. Cualquier otra respuesta va al modelo con el pendiente. Si es solo un producto o una categoría («de cervezas»), lleva las mismas pistas que «PDF de cervezas» (`respondeDeQue`). Desde esta versión no quedan pendientes nuevos: el caso se acaba 15 minutos después de desplegar.
+3. **Lo demás** va al modelo, que llama a `pedir_pdf`. Si el mensaje dice «todo», «general» o parecido y no nombra nada más, el servidor descarta los productos y categorías que el modelo haya puesto.
 
 ## 3. Secretos nuevos
 
@@ -92,10 +99,10 @@ Si las entradas no pasaron el primer paso del flujo, ninguno de los tres corre.
 - **Varios pedidos seguidos del mismo chat:** el flujo no los limita ni los cancela. El límite de uno en curso por chat lo pone el bot (decisión de Julio, 3/12/2026).
 - **Fallas fuera de Python** (instalación o tiempo límite): las avisa el paso «Avisar si falló» (`reporte/aviso_pedido.py`), que solo usa la biblioteca estándar y vuelve a comprobar la firma. Si ni ese paso puede (falló el checkout), «Avisar a Julio sin Python» le escribe a Julio con `curl` (§1.2).
 - **Un pedido repetido:** volver a ejecutar un pedido viejo desde GitHub no manda nada, porque la hora del pedido va firmada y vence a los 15 minutos (§1.1). Dentro de esos 15 minutos sí se puede repetir; lo limitan los topes del bot.
-- **Relojes:** el flujo compara `emitido` con el reloj del equipo de GitHub. Si el bot fuera más de 2 minutos adelantado, o GitHub tardara más de 15 minutos en arrancar el flujo, el pedido termina en «pedido vencido», en verde y sin avisar a nadie: el usuario lo vuelve a pedir.
+- **Relojes:** el flujo compara `emitido` con el reloj del equipo de GitHub. Si el bot fuera más de 2 minutos adelantado, o GitHub tardara más de 15 minutos en arrancar el flujo, el pedido termina en «pedido vencido», en verde: Julio recibe un aviso fijo, el chat no recibe nada y el usuario lo vuelve a pedir.
 - **Una entrada con otra forma:** el flujo termina en rojo en su primer paso y no le avisa a nadie por Telegram. Solo puede pasar con un disparo a mano o con un error del bot, que valida antes de disparar.
 - **`PDF_FIRMA_SECRETO` distinto en el Worker y en GitHub:** todos los pedidos terminan en «firma inválida», en verde y sin avisar a nadie (CA-4). Si no llega ningún PDF, es lo primero que hay que revisar.
-- **Retrasos de GitHub:** workflow_dispatch suele arrancar enseguida, a diferencia de schedule. Si a los 10 minutos no llegó, el usuario puede volver a pedirlo; el tope cuenta solo los envíos que sí salieron.
+- **Retrasos de GitHub:** workflow_dispatch suele arrancar enseguida, a diferencia de schedule. Si a los 5 minutos no llegó, el usuario puede volver a pedirlo (si el primero solo venía atrasado, le llegan los dos); el tope cuenta solo los envíos que sí salieron.
 
 ## 5. Orden
 

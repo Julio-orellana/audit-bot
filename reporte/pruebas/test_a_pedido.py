@@ -23,6 +23,7 @@ import pytest
 from reporte import a_pedido, aviso_pedido, firma, generar, pdf, pdf_pedido, telegram, textos_pedido
 from reporte import datos as modulo_datos
 from reporte.a_pedido import ErrorPedido, validar
+from reporte.periodos import periodo_general
 from reporte.pruebas import datos_prueba as dp
 from reporte.pruebas.ayudas_texto import (
     afirmar, afirmar_contiene, afirmar_dentro_de_margenes, afirmar_igual, afirmar_sin_comillas_angulares,
@@ -216,7 +217,7 @@ def test_solo_un_pedido_bien_firmado_y_con_hora_valida_avisa(corrida, entorno, e
     {"productos": "", "categorias": "1,2,3,4"}, {"productos": "1", "categorias": "7"},
     {"productos": "", "categorias": "7 OR 1=1"}, {"desde": "2026-13-01"}, {"desde": "2026-11-1"},
     {"desde": "20261118"}, {"desde": "2026-11-18\n"}, {"desde": "ayer"}, {"desde": ""}, {"hasta": "2026-W47-3"},
-    {"desde": "2026-11-19"}, {"desde": "2026-08-18"}, {"productos": "", "desde": "2026-11-17"},
+    {"desde": "2026-11-19"}, {"desde": "2026-08-18"}, {"productos": "", "desde": "2026-08-18"},
 ], ids=repr)
 def test_entradas_que_no_pasan(corrida, entradas):
     with pytest.raises(ErrorPedido):
@@ -302,6 +303,88 @@ def test_varios_dias_llevan_una_barra_por_dia(corrida):
     corrida(desde="2026-11-16", hasta="2026-11-19", ahora=JUEVES)
     afirmar_contiene(corrida.texto(), {"período": "Esta semana, del lunes 16 al jueves 19", "barras":
                                        "VENTAS POR DÍA Lun 16 Q0.00 Mar 17 Q0.00 Mié 18 Q500.50 Jue 19 Q0.00"})
+
+
+# ------------------------------------------------------------------ el reporte general (R8)
+
+VARIOS_DIAS = {"productos": "", "desde": "2026-11-16", "hasta": "2026-11-19"}
+VIERNES = JUEVES + timedelta(days=1)  # esos días ya terminaron
+
+
+def _con_anterior(corrida) -> None:
+    corrida.datos = DatosFalsos(dp.referencia())
+    corrida.datos.leido["comparado"] |= {
+        "vendio_ant": Q("500.00"), "vendio_dif": Q("75.00"), "vendio_pct": 15, "costo_ant": Q("280.00"),
+        "perdida_ant": Q("30.00"), "ganancia_ant": Q("190.00"), "dias_con_datos_ant": 4}
+
+
+def test_r8_varios_dias_sin_producto_es_el_reporte_general(corrida):
+    _con_anterior(corrida)
+    afirmar(corrida(**VARIOS_DIAS, ahora=VIERNES) == 0, "termina bien")
+    afirmar_igual(corrida.enviados, [("sendDocument", DUENOS[0], "")], "un documento, solo a ese chat")
+    texto = corrida.texto()
+    afirmar_contiene(texto, {
+        "título": "REPORTE GENERAL DEL LUNES 16 AL JUEVES 19 DE NOVIEMBRE DE 2026",
+        "comparación": "que en los 4 días anteriores (+15%)",
+        "las cuatro cifras de antes": "Antes Q500 Antes Q280 Antes Q30 Antes Q190",
+        "cuáles son": "Antes: del jueves 12 al domingo 15 de noviembre de 2026.",
+        "por día": "VENTAS DE CADA DÍA", "categorías": "VENTAS POR CATEGORÍA", "más vendido": "LO QUE MÁS SE VENDIÓ",
+        "inventario": "SE ESTÁ ACABANDO", "pérdidas": "LO QUE SE PERDIÓ", "revisar": "PARA REVISAR (4)"})
+    afirmar_sin_comillas_angulares(texto, "general")
+    afirmar_sin_prohibidas(texto, "general")
+    comparado = dict(corrida.datos.pedidas)["resumen_comparado"]
+    afirmar_igual((comparado["desde_ant"], comparado["hasta_ant"]), (date(2026, 11, 12), date(2026, 11, 15)),
+                  "contra los mismos días, justo antes")
+    afirmar("resumen_por_semana" not in dict(corrida.datos.pedidas), "hasta 31 días, por día")
+    cuerpo = corrida.telegram.llamadas[0].read()
+    afirmar(b"general-2026-11-16-a-2026-11-19.pdf" in cuerpo, "el nombre del archivo")
+    afirmar("Del lunes 16 al jueves 19 de noviembre de 2026: ganancia".encode() in cuerpo, "el mensaje de Telegram")
+
+
+def test_r8_un_periodo_anterior_sin_datos_completos_no_se_compara(corrida):
+    _con_anterior(corrida)
+    corrida.datos.primer = date(2026, 11, 13)  # el período anterior empieza el 12
+    afirmar(corrida(**VARIOS_DIAS, ahora=VIERNES) == 0, "termina bien")
+    texto = corrida.texto()
+    afirmar_contiene(texto, {"lo dice": "no hay datos completos de los 4 días anteriores"})
+    afirmar("Antes" not in texto and "(+15%)" not in texto, "sin cifras de un período a medias")
+
+
+@pytest.mark.parametrize("ahora", [JUEVES, CASI_MEDIANOCHE], ids=["hoy", "hoy, un minuto antes de la medianoche"])
+def test_r8_un_periodo_que_incluye_hoy_no_se_compara(corrida, ahora):
+    _con_anterior(corrida)
+    afirmar(corrida(**VARIOS_DIAS, ahora=ahora) == 0, "termina bien")
+    texto = corrida.texto()
+    linea = "Sin comparación: el período incluye hoy, que todavía no termina."
+    afirmar_igual(texto.count(linea), 1, "lo dice una vez")
+    afirmar(all(s not in texto for s in ("Antes", "(+15%)", "días anteriores", "▲", "▼")), "sin ninguna comparación")
+
+
+@pytest.mark.parametrize(("desde", "puntos", "en_columnas"), [
+    (date(2026, 11, 5), 14, False), (date(2026, 11, 4), 15, True), (date(2026, 10, 19), 31, True),
+    (date(2026, 10, 18), 6, False), (date(2026, 8, 19), 14, False),
+], ids=["14 días", "15 días", "31 días", "32 días", "92 días"])
+def test_r8_por_dia_hasta_31_dias_y_por_semana_si_es_mas_largo(desde, puntos, en_columnas):
+    p = periodo_general(desde, D)
+    leido = {**dp.extremo(40, 30), "por_dia": dp.resumen("", desde, D)["por_dia"], "por_semana": []}
+    leido["comparado"] = {**dp.comparado("1234567.50", "1500000.00", "98000.25", "-363432.75", vendio_ant="1300.00",
+                                         productos=48000, lineas=20, dia=D),
+                          "costo_ant": Q("1500.00"), "perdida_ant": Q("0.00"), "ganancia_ant": Q("-200.00"),
+                          "dias_con_datos_ant": 9}
+    lunes = desde - timedelta(desde.weekday())
+    while p.por_semana and lunes <= D:
+        leido["por_semana"].append({"desde": max(lunes, desde), "hasta": min(lunes + timedelta(6), D),
+                                    "vendio": Q("12345.50"), "lineas_venta": 3})
+        lunes += timedelta(7)
+    contenido, documento = generar.armar_pdf(leido, p)
+    afirmar_igual((len(contenido.grafico), contenido.en_columnas), (puntos, en_columnas), "el gráfico")
+    afirmar_dentro_de_margenes(documento, f"{p.dias} días")
+    texto = texto_pdf(documento)
+    afirmar_contiene(texto, {"título del gráfico": "VENTAS DE CADA SEMANA" if p.por_semana else "VENTAS DE CADA DÍA",
+                             "negativo completo": "Antes −Q200.00"})
+    afirmar("Reporte general · del " in texto and f"{D.day}/{D.month}/{D.year}" in texto, "el encabezado, completo")
+    if p.por_semana:
+        afirmar_igual(texto.count("Q12,345.50"), puntos, "cada semana con su monto")
 
 
 def test_varios_productos_no_suman_sus_unidades(corrida):

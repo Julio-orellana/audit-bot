@@ -26,7 +26,7 @@ import { CRON_REPORTE, despacharReporte } from "./despachar";
 import type { Env } from "./env";
 import { revisarInventario } from "./inventario_bajo";
 import { LIMITES } from "./modelo";
-import { pedirPdf } from "./pdf";
+import { estadoDelPdf, pedirPdf } from "./pdf";
 import { responderPregunta, type OpcionesPregunta } from "./pregunta";
 import { hashChat, registrar, type Evento, type Registro } from "./registro";
 import { formatoPedido } from "./sinonimos";
@@ -213,7 +213,8 @@ export async function procesar(
       return;
     }
 
-    const fija = respuestaFija(mensaje);
+    // «¿ya está mi pdf?» tampoco pasa por el modelo: no pide otro.
+    const fija = respuestaFija(mensaje) ?? await estadoDelPdf(env, chat, mensaje.text!, ahora);
     if (fija !== null) {
       await responder(env, chatId, fija.texto, chat, plazo);
       registrar({ evento: "mensaje", chat, funcion: fija.funcion, duracion_ms: reloj() - inicio });

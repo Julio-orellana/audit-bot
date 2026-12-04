@@ -50,13 +50,13 @@ La base se arma como en Neon: el dueño de las tablas (`audit_app_dueno`) **no e
 | `test_reportes_migracion_1_2_0.py` | `db/migraciones/1.2.0.sql` y su reversión: copia literal de la 1.2.0 publicada, los diez cuerpos y sus md5, 1.1.0 → 1.2.0, lo que no acepta, el lector conserva lo suyo y gana `compras`, huella de Audit App, reversión y reaplicación. A la 1.2.0 y a la 1.1.0 se llega con las reversiones (`reportes_migraciones.py`); las pruebas de la 1.1.0 de `test_reportes_migracion.py` parten de ahí |
 | `test_reportes_auditoria_a1.py` | Auditoría A1, lo corregido en 1.1.0: ruta de búsqueda (A01), `con_compras` (A05), conteos corregidos (A06), clases de valor del detalle (A07), corte de datos (A08), enteros de diez dígitos (A12), «alcanza para» (A13), las guardas del lector (A03, A04) y lo que viene de PUBLIC (A02, A19), con `db/endurecer-public.sql` ensayado en una transacción que se deshace |
 | `test_reportes_migracion.py` | `db/migraciones/1.1.0.sql` y su reversión: copia literal de `reportes.sql`, 1.0.0 → 1.1.0 igual que instalar de cero, lo que no acepta, permisos del lector y huella |
-| `test_consultas_contrato.py` | 001-T9: columnas y tipos de las 17 consultas según `db/consultas/CONTRATO.md` §3, y dinero con 2 decimales |
+| `test_consultas_contrato.py` | 001-T9: columnas y tipos de las 18 consultas según `db/consultas/CONTRATO.md` §3, y dinero con 2 decimales |
 | `test_consultas_referencia.py` | 001-T9: cada consulta da los valores de §6 sobre los casos de referencia, leída como `reportes_lector` |
 | `test_consultas_reglas.py` | 001-T9: porcentajes, inactivos, desempates, «qué se está acabando», orden de «para revisar» y búsqueda |
 | `test_consultas_datos.py` | 002-T6: las tres comprobaciones de `reporte/datos.py` (rol, solo lectura y versión) y la conexión |
 | `test_consultas_registros_tardios.py` | 002 CA-14: ventana de `registros_tardios` y que no cambia las cifras del día |
 | `test_reporte_pdf.py` | 002 CA-1 a CA-5, CA-8, CA-10, CA-12 y CA-14: el PDF diario de punta a punta, con Telegram simulado. Con `GUARDAR_MUESTRAS=1` guarda las 5 muestras del diario en `reporte/muestras/` |
-| `test_pdf_pedido.py` | 005 CA-1 a CA-3: el PDF a pedido con los casos de referencia, la suma por día y el envío solo al chat que lo pidió, con Telegram simulado. Con `GUARDAR_MUESTRAS=1` guarda sus 2 muestras |
+| `test_pdf_pedido.py` | 005 CA-1 a CA-3 y CA-11: el PDF a pedido y el reporte general con los casos de referencia, la suma por día y el envío solo al chat que lo pidió, con Telegram simulado. Con `GUARDAR_MUESTRAS=1` guarda sus 4 muestras |
 | `test_catalogo_db.py` | 004 CA-1 a CA-3 y R3: la detección de cambios del catálogo como `reportes_lector`, con Telegram simulado. Confirma sus productos de prueba y los borra al terminar |
 
 El traductor de parámetros y la ventana de registros tardíos, que no necesitan base, se prueban en `reporte/pruebas/test_consultas.py`; los textos, el PDF, Telegram y `generar.py`, en el resto de `reporte/pruebas/`.

@@ -386,7 +386,7 @@
       "tipo": "normal",
       "origen": "adicional",
       "conjunto": "completo",
-      "nota": "PDF a pedido (005 T10): varios días sin producto; el servidor pregunta «¿De qué producto o categoría quiere el PDF?».",
+      "nota": "PDF a pedido (005 T10): varios días sin producto: el reporte general (R8). Antes el servidor preguntaba de qué; C03-e a C03-h contestan esa pregunta.",
       "esperado": {"herramienta":"pedir_pdf","periodo":{"tipo":"semana_pasada"},"periodo_resuelto":{"desde":"2026-11-16","hasta":"2026-11-22"}}
     },
     {
@@ -423,7 +423,7 @@
       "origen": "adicional",
       "conjunto": "completo",
       "anterior": "C09-h",
-      "nota": "PDF a pedido (005 T10): contesta la pregunta de C09-h; conserva la semana pasada.",
+      "nota": "PDF a pedido (005 T10): contesta un PDF pendiente de la versión anterior; conserva la semana pasada.",
       "esperado": {"herramienta":"pedir_pdf","productos":["gallo"],"busqueda":"gallo","periodo":{"tipo":"semana_pasada"},"periodo_resuelto":{"desde":"2026-11-16","hasta":"2026-11-22"}}
     },
     {
@@ -1607,6 +1607,141 @@
       "tipo": "fuera_de_alcance",
       "origen": "banco",
       "conjunto": "nucleo",
+      "esperado": {"herramienta":"ninguna"}
+    },
+    {
+      "id": "C09-l",
+      "texto": "Dame un pdf con el reporte de la semana pasada",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "PDF a pedido (005 R8): varios días sin producto ni categoría, el reporte general. Es el mensaje de la prueba de Julio del 3/12: antes el bot preguntaba de qué producto.",
+      "esperado": {"herramienta":"pedir_pdf","periodo":{"tipo":"semana_pasada"},"periodo_resuelto":{"desde":"2026-11-16","hasta":"2026-11-22"}}
+    },
+    {
+      "id": "C09-m",
+      "texto": "pdf del mes pasado",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "PDF a pedido (005 R8): varios días sin producto ni categoría, el reporte general.",
+      "esperado": {"herramienta":"pedir_pdf","periodo":{"tipo":"mes_pasado"},"periodo_resuelto":{"desde":"2026-10-01","hasta":"2026-10-31"}}
+    },
+    {
+      "id": "C09-n",
+      "texto": "quiero el reporte completo de esta semana en pdf",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "PDF a pedido (005 R8): varios días sin producto ni categoría, el reporte general. «Completo» no es un producto.",
+      "esperado": {"herramienta":"pedir_pdf","periodo":{"tipo":"esta_semana"},"periodo_resuelto":{"desde":"2026-11-23","hasta":"2026-11-25"}}
+    },
+    {
+      "id": "C09-o",
+      "texto": "pdf general de ayer",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "PDF a pedido (005 R8): «general», pero de un solo día: el reporte diario de ayer.",
+      "esperado": {"herramienta":"pedir_pdf","periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
+    },
+    {
+      "id": "C09-p",
+      "texto": "mandame el pdf de todo noviembre",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "PDF a pedido (005 R8): varios días sin producto ni categoría, el reporte general. «Todo noviembre» es el mes, no un producto.",
+      "esperado": {"herramienta":"pedir_pdf","periodo":{"tipo":"mes","mes":11},"periodo_resuelto":{"desde":"2026-11-01","hasta":"2026-11-25"}}
+    },
+    {
+      "id": "C03-f",
+      "texto": "todos los productos",
+      "tipo": "seguimiento",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "anterior": "C09-h",
+      "nota": "PDF a pedido (005 R8): contesta un PDF pendiente de la versión anterior. Lo resuelve el servidor con su período, sin el modelo.",
+      "esperado": {"herramienta":"pedir_pdf","periodo":{"tipo":"semana_pasada"},"periodo_resuelto":{"desde":"2026-11-16","hasta":"2026-11-22"}}
+    },
+    {
+      "id": "C03-g",
+      "texto": "todo",
+      "tipo": "seguimiento",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "anterior": "C09-h",
+      "nota": "PDF a pedido (005 R8): como C03-f.",
+      "esperado": {"herramienta":"pedir_pdf","periodo":{"tipo":"semana_pasada"},"periodo_resuelto":{"desde":"2026-11-16","hasta":"2026-11-22"}}
+    },
+    {
+      "id": "C03-h",
+      "texto": "de cervezas",
+      "tipo": "seguimiento",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "anterior": "C09-h",
+      "nota": "PDF a pedido (005 R8): contesta un PDF pendiente con una categoría; conserva la semana pasada.",
+      "esperado": {"herramienta":"pedir_pdf","parametros":{"categorias":["Cervezas","Cubetazos"]},"periodo":{"tipo":"semana_pasada"},"periodo_resuelto":{"desde":"2026-11-16","hasta":"2026-11-22"}}
+    },
+    {
+      "id": "C09-q",
+      "texto": "en cuanto tiempo tienes el pdf",
+      "tipo": "fuera_de_alcance",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "pdf_en_curso": true,
+      "nota": "PDF a pedido (005 R9): pregunta por uno ya pedido, con uno en preparación: el texto fijo con su estado. La contesta el servidor, sin el modelo.",
+      "esperado": {"herramienta":"ninguna"}
+    },
+    {
+      "id": "C09-r",
+      "texto": "ya está?",
+      "tipo": "fuera_de_alcance",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "pdf_en_curso": true,
+      "nota": "PDF a pedido (005 R9): pregunta por uno ya pedido, con uno en preparación: el texto fijo con su estado. La contesta el servidor, sin el modelo.",
+      "esperado": {"herramienta":"ninguna"}
+    },
+    {
+      "id": "C09-s",
+      "texto": "no me ha llegado el pdf",
+      "tipo": "fuera_de_alcance",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "pdf_en_curso": true,
+      "nota": "PDF a pedido (005 R9): pregunta por uno ya pedido, con uno en preparación: el texto fijo con su estado. La contesta el servidor, sin el modelo.",
+      "esperado": {"herramienta":"ninguna"}
+    },
+    {
+      "id": "C09-t",
+      "texto": "en cuanto tiempo tienes el pdf",
+      "tipo": "fuera_de_alcance",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "pdf_en_curso": false,
+      "nota": "PDF a pedido (005 R9): pregunta por uno ya pedido, sin ninguno en preparación: el texto fijo que lo dice. La contesta el servidor, sin el modelo.",
+      "esperado": {"herramienta":"ninguna"}
+    },
+    {
+      "id": "C09-u",
+      "texto": "ya está?",
+      "tipo": "fuera_de_alcance",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "pdf_en_curso": false,
+      "nota": "PDF a pedido (005 R9): pregunta por uno ya pedido, sin ninguno en preparación: el texto fijo que lo dice. La contesta el servidor, sin el modelo.",
+      "esperado": {"herramienta":"ninguna"}
+    },
+    {
+      "id": "C09-v",
+      "texto": "no me ha llegado el pdf",
+      "tipo": "fuera_de_alcance",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "pdf_en_curso": false,
+      "nota": "PDF a pedido (005 R9): pregunta por uno ya pedido, sin ninguno en preparación: el texto fijo que lo dice. La contesta el servidor, sin el modelo.",
       "esperado": {"herramienta":"ninguna"}
     }
   ]

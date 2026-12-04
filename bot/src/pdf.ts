@@ -4,7 +4,8 @@
  *
  * Claves de KV (namespace ESTADO), con el hash del chat, nunca su id:
  *   pdf:<AAAA-MM-DD>:<hash chat>:<update_id>   un PDF pedido   TTL 2 días
- *   pdf_en_curso:<hash chat>                   hay uno en preparación   TTL 10 minutos
+ *   pdf_en_curso:<hash chat>                   hay uno en preparación   TTL 5 minutos
+ *                                              (guarda qué PDF es y a qué hora se pidió, para `estadoDelPdf`)
  *
  * Las dos se escriben ANTES de llamar a GitHub y se borran si el disparo falla: solo cuentan
  * los pedidos que salieron. KV no es atómico: dos pedidos simultáneos podrían pasar los dos
@@ -15,15 +16,16 @@ import type { Env } from "./env";
 import { escribirEmitido, firmar, referencia, secretoDeFirma, type Entradas } from "./firma";
 import { ahoraEnGuatemala, periodoCorto } from "./formato";
 import type { Resultado } from "./herramientas/pedir_pdf";
+import { preguntaPorSuPdf } from "./pedido_pdf";
 import { claveUltima, leerUltima } from "./seguimiento";
 import type { Plazo } from "./telegram";
-import { confirmacionPdf, TEXTOS } from "./textos";
+import { confirmacionPdf, estadoPdf, TEXTOS } from "./textos";
 import { momentoGuatemala } from "./topes";
 
 export const MAX_POR_CHAT = 3;
 export const MAX_ENTRE_TODOS = 10;
-/** El flujo tarda uno o dos minutos; si algo falla allá, el chat no queda bloqueado más que esto. */
-export const TTL_EN_CURSO_S = 10 * 60;
+/** El flujo tarda uno o dos minutos; si algo falla allá, el chat no queda bloqueado más que esto. `estadoPdf` lo dice. */
+export const TTL_EN_CURSO_S = 5 * 60;
 const TTL_PEDIDO_S = 2 * 86_400;
 
 export const ESPERA_REINTENTO_PDF_MS = 1_000;
@@ -79,6 +81,43 @@ async function topeAlcanzado(env: Env, chat: string, dia: string): Promise<Respu
   return enCurso === null ? null : { texto: TEXTOS.pdfEnCurso, funcion: "pdf_en_curso" };
 }
 
+/** Lo que se guarda del PDF en preparación: los nombres del catálogo y las fechas, nunca texto del chat. */
+interface EnCurso {
+  /** Cuándo se pidió, en milisegundos. */
+  en: number;
+  nombres: string[];
+  desde: string;
+  hasta: string;
+}
+
+/** `null`: no es de este formato (la versión anterior guardaba solo «1»). */
+function leerEnCurso(crudo: string): EnCurso | null {
+  try {
+    const { en, nombres, desde, hasta } = JSON.parse(crudo) as Partial<EnCurso>;
+    const bien = Number.isFinite(en) && Array.isArray(nombres) && nombres.every((n) => typeof n === "string")
+      && FECHA.test(String(desde)) && FECHA.test(String(hasta));
+    return bien ? { en: en!, nombres, desde: desde!, hasta: hasta! } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * «¿Ya está mi pdf?»: el texto fijo con el estado, sin modelo. `null` si el mensaje no pregunta
+ * por un PDF ya pedido. No pide nada ni toca los topes de PDF.
+ */
+export async function estadoDelPdf(env: Env, chat: string, mensaje: string, ahora: Date): Promise<Respuesta | null> {
+  const pregunta = preguntaPorSuPdf(mensaje);
+  if (pregunta === null) return null;
+  const crudo = await env.ESTADO.get(claveEnCurso(chat));
+  if (crudo === null) return pregunta === "siempre" ? { texto: TEXTOS.pdfNinguno, funcion: "pdf_estado" } : null;
+  const pdf = leerEnCurso(crudo);
+  const periodo = periodoCorto(pdf, ahoraEnGuatemala(ahora).dia);
+  if (pdf === null || periodo === null) return { texto: TEXTOS.pdfEnCurso, funcion: "pdf_estado" };
+  const hora = ahoraEnGuatemala(new Date(pdf.en)).texto.split(", ").at(-1)!;
+  return { texto: estadoPdf(hora, pdf.nombres, periodo, pdf.desde !== pdf.hasta), funcion: "pdf_estado" };
+}
+
 interface Respuesta {
   texto: string;
   /** Para el registro: `pedir_pdf` si se pidió; si no, por qué no. */
@@ -105,10 +144,13 @@ export async function pedirPdf(env: Env, solicitud: SolicitudPdf): Promise<Respu
   const tope = await topeAlcanzado(env, chat, dia);
   if (tope !== null) return tope;
 
+  const nombres = [...pedido.productos.map((p) => p.producto), ...pedido.categorias];
+  const { desde, hasta } = pedido.periodo_resuelto;
+  const enCurso = JSON.stringify({ en: ahora.getTime(), nombres, desde, hasta } satisfies EnCurso);
   const marcas = [clavePedido(dia, chat, id), claveEnCurso(chat)] as const;
   await Promise.all([
     env.ESTADO.put(marcas[0], "1", { expirationTtl: TTL_PEDIDO_S }),
-    env.ESTADO.put(marcas[1], "1", { expirationTtl: TTL_EN_CURSO_S }),
+    env.ESTADO.put(marcas[1], enCurso, { expirationTtl: TTL_EN_CURSO_S }),
   ]);
 
   const secreto = secretoDeFirma(env.PDF_FIRMA_SECRETO);
@@ -137,7 +179,6 @@ export async function pedirPdf(env: Env, solicitud: SolicitudPdf): Promise<Respu
   } catch {
     // El PDF ya se pidió: si KV falla aquí, la pregunta pendiente vence sola.
   }
-  const nombres = [...pedido.productos.map((p) => p.producto), ...pedido.categorias];
   const periodo = periodoCorto(pedido.periodo_resuelto, ahoraEnGuatemala(ahora).dia)!;
-  return { texto: confirmacionPdf(nombres, periodo), funcion: "pedir_pdf" };
+  return { texto: confirmacionPdf(nombres, periodo, desde !== hasta), funcion: "pedir_pdf" };
 }

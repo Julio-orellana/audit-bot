@@ -1,5 +1,5 @@
 /**
- * Un producto o una categoría que no existe: los 3 nombres del catálogo que más se le parecen,
+ * Un producto o una categoría que no existe: hasta 3 nombres del catálogo que de verdad se le parezcan,
  * como aclaración que el dueño contesta con el nombre («¿Quiso decir Gallo, Gallo litro o Gallo
  * lata?»). El texto y las opciones son del servidor; el modelo no elige por su cuenta.
  */
@@ -12,8 +12,11 @@ import { SIN_PARTES } from "./pedido_pdf";
 import { buscarSinonimos, diceCuando, palabrasDe, palabrasSueltas } from "./sinonimos";
 
 export const MAX_SUGERENCIAS = 3;
-/** De 0 a 1. Si ni el más parecido llega a esto, no se sugiere nada. */
-const PARECIDO_MINIMO = 0.5;
+/**
+ * De 0 a 1: lo que tiene que parecerse cada nombre para sugerirlo. Con el catálogo del banco, los
+ * errores de escritura dan 0.6 o más («tekate» → Tecate) y lo que no se parece, 0.53 o menos.
+ */
+const PARECIDO_MINIMO = 0.6;
 
 export interface Sugerencia {
   nombres: string[];
@@ -70,7 +73,7 @@ export function masParecidos<T extends { nombre: string }>(terminos: readonly st
     porPalabra: Math.max(...terminos.map((t) => parecidoPorPalabra(t, nombre))),
     entero: Math.max(...terminos.map((t) => parecido(t, nombre))),
   })).sort((a, b) => b.porPalabra - a.porPalabra || b.entero - a.entero || a.c.nombre.localeCompare(b.c.nombre));
-  return (puntos[0]?.porPalabra ?? 0) < PARECIDO_MINIMO ? [] : puntos.slice(0, MAX_SUGERENCIAS).map((p) => p.c);
+  return puntos.filter((p) => p.porPalabra >= PARECIDO_MINIMO).slice(0, MAX_SUGERENCIAS).map((p) => p.c);
 }
 
 // ------------------------------------------------------------------ qué se le preguntó
@@ -120,6 +123,6 @@ export async function sugerir(pregunta: string, ejecuciones: readonly Ejecucion[
   const encontrados = new Map(parecidos.flatMap((p) => ("producto_id" in p ? [[p.producto_id, p.nombre] as const] : [])));
   return {
     nombres: parecidos.map((p) => p.nombre),
-    opciones: opciones && opciones.length > 1 ? await opcionesParaGuardar(opciones, contexto, encontrados) : null,
+    opciones: opciones ? await opcionesParaGuardar(opciones, contexto, encontrados) : null,
   };
 }

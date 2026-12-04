@@ -165,10 +165,12 @@ export function separarOpciones(textoDelModelo: string): TextoConOpciones {
  *     `categoria`, con sus `categorias` y sin productos. Que el id haya salido en esa
  *     conversación lo comprueba `opcionesParaGuardar`.
  *
+ * Lo guardado puede tener una sola opción entre productos (`minimo` = 1): «¿Quiso decir Gallo?».
+ *
  * En las dos, `parametros` debe cumplir el esquema estricto de su herramienta (todas las
  * propiedades, ninguna de más), y no se mezclan las dos clases.
  */
-export function leerOpciones(bloque: string): Opcion[] | null {
+export function leerOpciones(bloque: string, minimo = 2): Opcion[] | null {
   let json: unknown;
   try {
     json = JSON.parse(bloque);
@@ -177,7 +179,7 @@ export function leerOpciones(bloque: string): Opcion[] | null {
   }
   if (!Array.isArray(json) || json.length === 0) return null;
   const entreProductos = esObjeto(json[0]) && (Object.hasOwn(json[0], "producto_id") || Object.hasOwn(json[0], "categoria"));
-  if (entreProductos ? json.length < 2 || json.length > MAX_OPCIONES_PRODUCTO : json.length !== MAX_OPCIONES) return null;
+  if (entreProductos ? json.length < minimo || json.length > MAX_OPCIONES_PRODUCTO : json.length !== MAX_OPCIONES) return null;
   const opciones: Opcion[] = [];
   for (const elemento of json) {
     if (!esObjeto(elemento) || Object.keys(elemento).length !== (entreProductos ? 3 : 2)) return null;
@@ -212,7 +214,9 @@ export function leerOpciones(bloque: string): Opcion[] | null {
  * (`categorias.sql`). Así nunca queda guardada una llamada que vaya a fallar ni un texto que
  * no sea del catálogo.
  */
-async function opcionEjecutable(opcion: Opcion, contexto: Contexto): Promise<Opcion | null> {
+async function opcionEjecutable(opcion: Opcion, general: Contexto): Promise<Opcion | null> {
+  // Una categoría lleva ya su grupo: el dueño puede elegirla con un «sí», que no lo nombra.
+  const contexto = opcion.categoria === undefined ? general : { ...general, pregunta: opcion.categoria };
   try {
     if (opcion.herramienta === "ventas") {
       const argumentos = opcion.parametros as unknown as ventas.Argumentos;
@@ -318,7 +322,7 @@ export async function tomarAclaracion(env: Env, chat: string, ahora: Date, plazo
       const { nombre: _nombre, ...resto } = o;
       return resto;
     });
-    const opciones = leerOpciones(JSON.stringify(sinNombre));
+    const opciones = leerOpciones(JSON.stringify(sinNombre), 1);
     if (opciones === null) return null;
     if (!esEntreProductos(opciones)) return nombres.every((n) => n === undefined) ? opciones : null;
     if (!nombres.every((n) => typeof n === "string" && NOMBRE_GUARDADO.test(n) && n.length <= MAX_NOMBRE)) return null;
@@ -383,6 +387,9 @@ export function opcionesElegidas(mensaje: string, opciones: readonly Opcion[]): 
   return elegida ? [elegida] : null;
 }
 
+/** Contestan una sugerencia de un solo nombre. */
+const AFIRMA: ReadonlySet<string> = new Set(["si", "ese", "esa", "eso", "correcto", "exacto", "claro"]);
+
 /**
  * Entre productos. Las palabras se comparan enteras y sin la «s» final («latas» → lata).
  * «normal», «sola»… eligen la opción cuyo nombre está contenido en el de todas las demás
@@ -394,6 +401,9 @@ function opcionesDeProducto(palabras: readonly string[], opciones: readonly Opci
   const herramienta = opciones[0]!.herramienta;
   const ignorar = (p: string) => RELLENO_PRODUCTO.has(p) || esClaveDe(herramienta, p);
   const nombres = opciones.map((o) => new Set(sinPlural(o.nombre ?? "").split(" ").filter(Boolean)));
+
+  // «¿Quiso decir Gallo?»: «sí», «sí, esa».
+  if (opciones.length === 1 && palabras.some((p) => AFIRMA.has(p)) && palabras.every((p) => AFIRMA.has(p) || ignorar(p))) return [...opciones];
 
   const todas = fraseDeTodas(palabras);
   if (todas) return todas.resto.every(ignorar) && valeParaTodas(todas.frase, opciones) ? [...opciones] : null;

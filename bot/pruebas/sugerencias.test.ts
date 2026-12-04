@@ -1,6 +1,7 @@
 /** Un producto o una categoría que no existe: los nombres parecidos y la respuesta con el nombre. */
 import { reset } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { opcionesElegidas, type Opcion } from "../src/aclaracion";
 import { procesar } from "../src/index";
 import type { Ejecucion } from "../src/modelo";
 import { hashChat } from "../src/registro";
@@ -21,15 +22,26 @@ describe("los más parecidos", () => {
     ["cervesa", ["Cervezas"]],
     ["ron sacapa", ["Ron zacapà edicion"]],
   ])("%s", (termino, primeros) => {
-    const nombres = masParecidos([termino], CATALOGO).map((c) => c.nombre);
-    expect(nombres).toHaveLength(3);
-    expect(nombres.slice(0, primeros.length)).toEqual(primeros);
+    expect(masParecidos([termino], CATALOGO).map((c) => c.nombre)).toEqual(primeros);
   });
 
   test("si nada se le parece, no se sugiere", () => {
     expect(masParecidos(["whisky"], CATALOGO)).toEqual([]);
     expect(masParecidos(["galo"], [])).toEqual([]);
   });
+});
+
+test("con una sola sugerencia, vale «sí» o el nombre; lo demás es una pregunta nueva", () => {
+  const una: Opcion[] = [{ herramienta: "existencias", parametros: {}, producto_id: 1, nombre: "gallo lata" }];
+  for (const si of ["sí", "Sí, esa", "correcto", "gallo lata", "la lata"]) expect(opcionesElegidas(si, una), si).toEqual(una);
+  for (const no of ["no", "no, esa no", "corona", "sí, la corona"]) expect(opcionesElegidas(no, una), no).toBeNull();
+  const dos = [...una, { ...una[0]!, producto_id: 2, nombre: "gallo litro" }];
+  expect(opcionesElegidas("sí", dos)).toBeNull();
+});
+
+test("un apodo aprobado (004) sí encontró su producto, aunque no se llame así", () => {
+  const resultado = { texto_buscado: "truenito", productos: [{ nombre: "Trueno Azul" }], sinonimos: [{ frase: "truenito", busquedas: ["trueno azul"] }] };
+  expect(sinEncontrar([{ ronda: 1, nombre: "buscar_productos", argumentos: {}, resultado, duracionMs: 0 } as unknown as Ejecucion])).toEqual([]);
 });
 
 test("solo cuenta como no encontrado si nada se encontró ni se consultó", () => {
@@ -74,10 +86,11 @@ describe.skipIf(!CON_BASE)("de punta a punta, contra Postgres", () => {
   test("una categoría mal escrita también: al contestarla, en ventas va el grupo completo", async () => {
     const ventas = { producto_ids: null, categorias: ["cervesas"], periodo: null, orden: null, limite: null };
     const { textos } = await preguntar("¿cuántas cervesas se vendieron?", [{ llamadas: [{ nombre: "ventas", argumentos: ventas }] }, { texto: "No la encontré." }]);
-    expect(textos[0]).toMatch(/^No encuentro ese nombre\. ¿Quiso decir Cervezas, .+ o .+\?$/);
-    expect((await guardada())[0]).toMatchObject({ categoria: "Cervezas", nombre: "cervezas", parametros: { producto_ids: null, categorias: ["Cervezas"] } });
+    expect(textos).toEqual(["No encuentro ese nombre. ¿Quiso decir Cervezas?"]);
+    expect(await guardada()).toHaveLength(1);
+    expect((await guardada())[0]).toMatchObject({ categoria: "Cervezas", nombre: "cervezas", parametros: { producto_ids: null, categorias: ["Cervezas", "Cubetazos"] } });
 
-    const segunda = await preguntar("cervezas", [{ texto: "no debería" }]);
+    const segunda = await preguntar("Sí", [{ texto: "no debería" }]);
     expect(segunda.peticiones).toHaveLength(0);
     const ultima = JSON.parse((await env.ESTADO.get(claveUltima(await hashChat(DUENO, SECRETO))))!);
     expect(ultima.consultas[0].parametros.categorias.sort()).toEqual(["Cervezas", "Cubetazos"]);

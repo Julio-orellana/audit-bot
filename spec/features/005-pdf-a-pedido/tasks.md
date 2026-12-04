@@ -30,15 +30,17 @@
 - [ ] T18. Julio: desplegar, y probar CA-12 a CA-14 desde Telegram.
 
 ## Auditoría y entrega
-- [ ] T11. A4 (Codex · Astra 6.2 · alto): R2, R3, R4, inyección en entradas e idempotencia.
+- [x] T11. A4 (Codex · Astra 6.2 · alto): R2, R3, R4, inyección en entradas e idempotencia.
   - [x] A4a, la parte de H1 (`reporte/` y el flujo), el 3/12/2026: 11 hallazgos, A4a-01 a A4a-11. El informe no se publica.
-  - [ ] La parte del bot, cuando exista H2.
-- [ ] T12. Correcciones de A4.
+  - [x] La parte del bot: A4b, 17 hallazgos. Evidencia: PR #40 y #41. El informe no se publica.
+- [x] T12. Correcciones de A4.
   - [x] A4a-01 a A4a-11 (3/12/2026): hora del pedido firmada y vigencia de 15 minutos (01); entradas validadas en el primer paso y fuera del entorno del trabajo (02); fechas sin datos (03); avisos por destinatario y solo con `ok: true` (04 y 06); aviso a Julio sin el repositorio (05); categoría sin ventas (07); tamaño del PDF antes de enviar (08); cifras completas (09); rojo por significado (10); registros de las bibliotecas en WARNING (11).
   - [x] Las dos decisiones que dejó A4a en `reporte/` (#38): un pedido vencido o con la hora adelantada le avisa a Julio, y al chat no; y el reporte diario también deja las bibliotecas en WARNING.
   - [x] A4b-07 a A4b-11 (3/12/2026): cupos atómicos y liberación por intento (07 y 08), sin reintento si se pierde la respuesta (09), preguntas por un PDF (10) e insistencia confirmada (11).
-  - [ ] Las demás de la parte del bot.
+  - [x] A4b-01 a 06 y 12 a 17 (3/12/2026). Evidencia: PR #41.
 - [ ] T13. Julio: `PDF_FIRMA_SECRETO` en el Worker y en GitHub, desplegar y probar CA-1 a CA-6 desde Telegram.
+  - [x] Secreto y despliegue. Evidencia: 4 ejecuciones correctas de `pdf-a-pedido.yml` el 3 y 4/12/2026; sin el mismo secreto en los dos lados, el flujo rechaza la firma.
+  - [ ] Comprobar CA-1 a CA-6, uno por uno.
 
 ## Del uso real (3/12/2026)
 

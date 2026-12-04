@@ -46,6 +46,8 @@ export interface Env {
   PRESUPUESTO_DIARIO_USD: string;
   PRECIO_ENTRADA_USD_MTOK: string;
   PRECIO_SALIDA_USD_MTOK: string;
+  /** USD por minuto de audio transcrito (007). */
+  PRECIO_AUDIO_USD_MIN: string;
   LIMITE_MENSAJES_DIA: string;
   LIMITE_MENSAJES_MINUTO: string;
 

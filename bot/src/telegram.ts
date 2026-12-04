@@ -10,21 +10,62 @@ export interface Chat {
   type: "private" | "group" | "supergroup" | "channel";
 }
 
+/** Una nota de voz (`voice`) o un archivo de audio (`audio`): de los dos se lee lo mismo. */
+export interface AudioRecibido {
+  file_id: string;
+  /** Segundos, según quien lo envió. */
+  duration: number;
+}
+
 export interface Mensaje {
   message_id: number;
   chat: Chat;
   text?: string;
+  voice?: AudioRecibido;
+  audio?: AudioRecibido;
+}
+
+/** El dueño tocó un botón de un mensaje del bot. */
+export interface Boton {
+  id: string;
+  data: string;
+  /** El mensaje que lleva el botón. */
+  message: Pick<Mensaje, "message_id" | "chat">;
 }
 
 export interface Update {
   update_id: number;
   message?: Mensaje;
+  callback_query?: Boton;
 }
 
 /** Límite de Telegram para un mensaje de texto (recibido o enviado), en unidades UTF-16 (lo que mide `String.length`). */
 export const LIMITE_MENSAJE = 4096;
 
 const TIPOS_DE_CHAT: ReadonlySet<string> = new Set(["private", "group", "supergroup", "channel"]);
+
+function esMensaje(valor: unknown): valor is Mensaje {
+  if (typeof valor !== "object" || valor === null) return false;
+  const m = valor as Record<string, unknown>;
+  if (!Number.isSafeInteger(m.message_id)) return false;
+  if (typeof m.chat !== "object" || m.chat === null) return false;
+  const c = m.chat as Record<string, unknown>;
+  return Number.isSafeInteger(c.id) && typeof c.type === "string" && TIPOS_DE_CHAT.has(c.type) &&
+    (m.text === undefined || (typeof m.text === "string" && m.text.length <= LIMITE_MENSAJE)) &&
+    [m.voice, m.audio].every((a) => a === undefined || esAudio(a));
+}
+
+function esAudio(valor: unknown): valor is AudioRecibido {
+  if (typeof valor !== "object" || valor === null) return false;
+  const a = valor as Record<string, unknown>;
+  return typeof a.file_id === "string" && typeof a.duration === "number" && a.duration >= 0;
+}
+
+function esBoton(valor: unknown): valor is Boton {
+  if (typeof valor !== "object" || valor === null) return false;
+  const b = valor as Record<string, unknown>;
+  return typeof b.id === "string" && typeof b.data === "string" && esMensaje(b.message);
+}
 
 /**
  * Valida la forma mínima de un update sin confiar en el resto del cuerpo. Un mensaje tiene
@@ -34,15 +75,9 @@ const TIPOS_DE_CHAT: ReadonlySet<string> = new Set(["private", "group", "supergr
 export function esUpdate(valor: unknown): valor is Update {
   if (typeof valor !== "object" || valor === null) return false;
   const u = valor as Record<string, unknown>;
-  if (!Number.isSafeInteger(u.update_id)) return false;
-  if (u.message === undefined) return true;
-  if (typeof u.message !== "object" || u.message === null) return false;
-  const m = u.message as Record<string, unknown>;
-  if (!Number.isSafeInteger(m.message_id)) return false;
-  if (typeof m.chat !== "object" || m.chat === null) return false;
-  const c = m.chat as Record<string, unknown>;
-  return Number.isSafeInteger(c.id) && typeof c.type === "string" && TIPOS_DE_CHAT.has(c.type) &&
-    (m.text === undefined || (typeof m.text === "string" && m.text.length <= LIMITE_MENSAJE));
+  return Number.isSafeInteger(u.update_id) &&
+    (u.message === undefined || esMensaje(u.message)) &&
+    (u.callback_query === undefined || esBoton(u.callback_query));
 }
 
 
@@ -121,33 +156,40 @@ export const TIEMPO_ENVIO_MS = 10_000;
 /** Bytes que se leen de la respuesta de Telegram: su JSON de un mensaje enviado es mucho más corto. */
 export const MAX_RESPUESTA_BYTES = 64 * 1024;
 
+/** Los bytes de un cuerpo, o `null` si no hay cuerpo o pasa de `maximo`: se cuentan al leerlos. Lanza si se corta. */
+export async function leerBytes(cuerpo: ReadableStream<Uint8Array> | null, maximo: number): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (cuerpo === null) return null;
+  const lector = cuerpo.getReader();
+  const trozos: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await lector.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maximo) {
+      await lector.cancel().catch(() => undefined);
+      return null;
+    }
+    trozos.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let lugar = 0;
+  for (const trozo of trozos) {
+    bytes.set(trozo, lugar);
+    lugar += trozo.byteLength;
+  }
+  return bytes;
+}
+
 /**
  * El `ok` del JSON de la respuesta: `true`, `false`, o `undefined` si no se pudo leer (vacía,
  * cortada, demasiado larga o sin un `ok` booleano). Nunca lanza, y no devuelve nada más del
  * cuerpo: la descripción de un error de Telegram no sale de aquí.
  */
 async function okDeLaRespuesta(respuesta: Response): Promise<boolean | undefined> {
-  const lector = respuesta.body?.getReader();
-  if (lector === undefined) return undefined;
   try {
-    const trozos: Uint8Array[] = [];
-    let total = 0;
-    for (;;) {
-      const { done, value } = await lector.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_RESPUESTA_BYTES) {
-        await lector.cancel().catch(() => undefined);
-        return undefined;
-      }
-      trozos.push(value);
-    }
-    const bytes = new Uint8Array(total);
-    let lugar = 0;
-    for (const trozo of trozos) {
-      bytes.set(trozo, lugar);
-      lugar += trozo.byteLength;
-    }
+    const bytes = await leerBytes(respuesta.body, MAX_RESPUESTA_BYTES);
+    if (bytes === null) return undefined;
     const datos = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
     const ok = typeof datos === "object" && datos !== null ? (datos as { ok?: unknown }).ok : undefined;
     return typeof ok === "boolean" ? ok : undefined;
@@ -174,8 +216,12 @@ export interface Plazo {
  *
  * Es el único lugar por donde el bot le escribe a alguien: aquí se cambian las comillas
  * angulares que pudiera traer el texto (`comillasRectas`).
+ *
+ * `extra` son otros campos de `sendMessage` (botones, formato), para textos que caben en un mensaje.
  */
-export async function enviarMensaje(env: Env, chatId: number, texto: string, plazo?: Plazo): Promise<ResultadoEnvio> {
+export async function enviarMensaje(
+  env: Env, chatId: number, texto: string, plazo?: Plazo, extra: Record<string, unknown> = {},
+): Promise<ResultadoEnvio> {
   const url = `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`;
   const reloj = plazo?.reloj ?? Date.now;
   for (const trozo of partirMensaje(comillasRectas(texto))) {
@@ -186,7 +232,7 @@ export async function enviarMensaje(env: Env, chatId: number, texto: string, pla
       respuesta = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId, text: trozo, link_preview_options: { is_disabled: true } }),
+        body: JSON.stringify({ chat_id: chatId, text: trozo, link_preview_options: { is_disabled: true }, ...extra }),
         signal: AbortSignal.timeout(tiempo),
       });
     } catch {
@@ -200,6 +246,54 @@ export async function enviarMensaje(env: Env, chatId: number, texto: string, pla
     return { ok: false, http: respuesta.status, ...(rechazado && { rechazado: true as const }) };
   }
   return { ok: true };
+}
+
+/** Lo más que espera cada paso de bajar un archivo o de contestar un botón. */
+const TIEMPO_METODO_MS = 8_000;
+
+const senalHasta = (plazo: Plazo) =>
+  AbortSignal.timeout(Math.max(0, Math.min(TIEMPO_METODO_MS, Math.floor(plazo.vence - (plazo.reloj ?? Date.now)()))));
+
+/** Un método de Telegram que no envía texto al chat. Nunca lanza: `null` si falló. */
+async function llamar(env: Env, metodo: string, cuerpo: unknown, plazo: Plazo): Promise<unknown> {
+  try {
+    const respuesta = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${metodo}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(cuerpo),
+      signal: senalHasta(plazo),
+    });
+    const bytes = await leerBytes(respuesta.body, MAX_RESPUESTA_BYTES);
+    return respuesta.ok && bytes !== null ? (JSON.parse(new TextDecoder().decode(bytes)) as { result?: unknown }).result ?? null : null;
+  } catch {
+    // El mensaje del error puede traer la URL con el token: no se propaga.
+    return null;
+  }
+}
+
+/** Descarga un archivo del chat, de `maximo` bytes o menos. Nunca lanza: `null` si no se pudo. */
+export async function bajarArchivo(
+  env: Env, fileId: string, maximo: number, plazo: Plazo,
+): Promise<{ ruta: string; bytes: Uint8Array<ArrayBuffer> } | null> {
+  const archivo = (await llamar(env, "getFile", { file_id: fileId }, plazo)) as { file_path?: unknown } | null;
+  const ruta = archivo?.file_path;
+  if (typeof ruta !== "string") return null;
+  try {
+    const respuesta = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${ruta}`, { signal: senalHasta(plazo) });
+    const bytes = await leerBytes(respuesta.body, maximo);
+    return respuesta.ok && bytes !== null ? { ruta, bytes } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Contesta el toque de un botón, con un aviso opcional, y le quita los botones a su mensaje. Nunca lanza. */
+export async function cerrarBotones(env: Env, boton: Boton, plazo: Plazo, aviso?: string): Promise<void> {
+  const { message_id, chat } = boton.message;
+  await Promise.all([
+    llamar(env, "answerCallbackQuery", { callback_query_id: boton.id, ...(aviso !== undefined && { text: aviso }) }, plazo),
+    llamar(env, "editMessageReplyMarkup", { chat_id: chat.id, message_id, reply_markup: { inline_keyboard: [] } }, plazo),
+  ]);
 }
 
 /** Lo más que dura una petición de `sendChatAction`, aunque ya nadie la espere. */

@@ -26,7 +26,7 @@ export const TEXTOS = {
     "Puede preguntarme por lo que se vendió, las existencias, lo que se perdió y lo que hay para revisar. " +
     'Por ejemplo: "¿cuántos Gallos se vendieron esta semana?" o "¿qué se está acabando?". ' +
     "Solo consulto: para registrar o corregir algo, use Audit App. El reporte llega cada mañana a las 6:47.",
-  soloTexto: "Por ahora solo entiendo mensajes de texto",
+  soloTexto: "Por ahora solo entiendo mensajes de texto y notas de voz",
   /** El mensaje pasa del largo de una pregunta: no se le entrega al modelo. */
   muyLargo: 'Ese mensaje es muy largo. Escríbame la pregunta en pocas palabras, por ejemplo: "¿cuánto se vendió ayer?".',
   topeDia: "Por hoy ya no puedo contestar más preguntas. Mañana a las 6:47 llega el reporte de siempre",
@@ -71,9 +71,20 @@ export const TEXTOS = {
   pdfFalla: "No pude pedir el PDF. Ya le avisé a Julio.",
   /** Si el aviso a Julio tampoco salió, no se promete (005 R5). */
   pdfFallaSinAviso: "No pude pedir el PDF.",
+  // ---- Notas de voz (007). Lo que se entendió sale con `entendi`.
+  vozLarga: "La nota de voz es muy larga. Mándeme una de menos de un minuto.",
+  vozNoEntendida: "No le entendí la nota de voz. ¿Me la manda otra vez o me lo escribe?",
+  vozVencida: "Esa nota ya venció. Mándemela otra vez.",
+  vozCorregir: "Cópielo, corríjalo y envíemelo.",
+  botonCorrecto: "✅ Correcto",
+  botonCorregir: "✏️ Corregir",
+  botonCopiar: "📋 Copiar",
   aclararVendidoOQueda:
     '¿Quiere saber cuántos se vendieron o cuántos quedan? Puede contestar "vendidos", "los que quedan" o "los dos".',
 } as const;
+
+/** Lo que el bot entendió de una nota de voz, para que el dueño lo confirme. */
+export const entendi = (texto: string) => `Entendí: "${texto}"`;
 
 const enLista = (nombres: readonly string[]) =>
   (nombres.length > 1 ? `${nombres.slice(0, -1).join(", ")} y ${nombres.at(-1)}` : nombres.join(""));

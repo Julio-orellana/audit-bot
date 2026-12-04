@@ -16,7 +16,11 @@ export const POR_DEFECTO = {
   presupuestoUsd: 0.5,
   precioEntradaUsdMtok: 0.1,
   precioSalidaUsdMtok: 0.5,
+  precioAudioUsdMin: 0.0045,
 } as const;
+
+/** Largo máximo de una pregunta que se le pasa al modelo, en caracteres. */
+export const MAX_PREGUNTA = 1000;
 
 const MICRO = 1_000_000;
 
@@ -38,6 +42,8 @@ export interface Topes {
   presupuestoUsd: number;
   precioEntradaUsdMtok: number;
   precioSalidaUsdMtok: number;
+  /** Lo que cuesta transcribir un minuto de una nota de voz (007 R2). */
+  precioAudioUsdMin: number;
   /** Alguna variable no se pudo leer y se usó su valor por defecto. */
   configInvalida: boolean;
   /** Los precios configurados no son los de `MODELO_ID`: se cuenta con el más alto conocido. */
@@ -60,6 +66,7 @@ export function leerTopes(env: Env): Topes {
   // Un precio en 0 dejaría el gasto sin contar: no vale, y se usa el de por defecto (A2-05).
   const [entrada, d] = leerNumero(env.PRECIO_ENTRADA_USD_MTOK, POR_DEFECTO.precioEntradaUsdMtok, false, true);
   const [salida, e] = leerNumero(env.PRECIO_SALIDA_USD_MTOK, POR_DEFECTO.precioSalidaUsdMtok, false, true);
+  const [precioAudioUsdMin, f] = leerNumero(env.PRECIO_AUDIO_USD_MIN, POR_DEFECTO.precioAudioUsdMin, false, true);
   const modelo = env.MODELO_ID?.trim() ?? "";
   const suyo = Object.hasOwn(PRECIOS, modelo) ? PRECIOS[modelo]! : null;
   const precioDudoso = suyo === null || suyo.entrada !== entrada || suyo.salida !== salida;
@@ -70,7 +77,8 @@ export function leerTopes(env: Env): Topes {
     mensajesDia, mensajesMinuto, presupuestoUsd,
     precioEntradaUsdMtok: precioDudoso ? masAlto("entrada", entrada) : entrada,
     precioSalidaUsdMtok: precioDudoso ? masAlto("salida", salida) : salida,
-    configInvalida: a || b || c || d || e,
+    precioAudioUsdMin,
+    configInvalida: a || b || c || d || e || f,
     precioDudoso,
   };
 }

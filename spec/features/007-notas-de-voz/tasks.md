@@ -1,13 +1,13 @@
 # 007 · Tareas
 
 - [x] T1. Spec, plan y tareas. Parámetros de `gpt-transcribe` y de los botones, verificados en la documentación oficial.
-- [ ] T2. `transcripcion.ts`: palabras clave y petición (R3).
-- [ ] T3. `estado.ts`: texto pendiente, de un solo uso, que vence a los 10 minutos (R4, R6).
-- [ ] T4. `telegram.ts` e `index.ts`: notas, `callback_query` y la función común de contestar (R1, R5, R7).
-- [ ] T5. `voz.ts`: tope de duración, gasto, confirmación y corrección (R1, R2).
-- [ ] T6. `pruebas/voz.test.ts`: CA-1 a CA-11.
-- [ ] T7. Banco de voz: casos, transcriptor falso y audios sintéticos (CA-12).
-- [ ] T8. `bot/README.md`, y 003 al día en lo que cambia.
+- [x] T2. `transcripcion.ts`: palabras clave y petición (R3).
+- [x] T3. `estado.ts`: texto pendiente, de un solo uso, que vence a los 10 minutos (R4, R6).
+- [x] T4. `telegram.ts` e `index.ts`: notas, `callback_query` y la función común de contestar (R1, R5, R7).
+- [x] T5. `voz.ts`: tope de duración, gasto, confirmación y corrección (R1, R2).
+- [x] T6. `pruebas/voz.test.ts`: CA-1 a CA-11.
+- [x] T7. Banco de voz: casos, transcriptor falso y audios sintéticos (CA-12).
+- [x] T8. `bot/README.md`, y 003 al día en lo que cambia.
 
 ## Entrega
 

@@ -23,7 +23,8 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 | `src/despachar.ts` | Cron Trigger de producción (6:47 a. m.): lanza el flujo del reporte diario en PDF en GitHub (abajo, «Reporte diario a la hora») |
 | `src/inventario_bajo.ts` | Cron Trigger de producción: avisa a los dueños cuando un producto llega al 20 % de su última carga o se agota. Las cuentas son de `db/consultas/inventario_bajo.sql`; aquí, el texto y el estado de entrega (abajo, «Aviso de inventario bajo») |
 | `src/pdf.ts` y `src/firma.ts` | PDF a pedido (005): topes, firma y disparo de `pdf-a-pedido.yml` (abajo, «PDF a pedido») |
-| `banco/` | Banco de preguntas para elegir el modelo |
+| `src/voz.ts` y `src/transcripcion.ts` | Notas de voz (007): transcripción, confirmación con botones y corrección (abajo, «Notas de voz») |
+| `banco/` | Banco de preguntas para elegir el modelo, y banco de voz |
 
 ## Pruebas
 
@@ -116,8 +117,14 @@ Después del primer despliegue se configura el webhook de ese bot (003 plan §7)
 curl -s "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
   --data-urlencode "url=https://<worker>.<cuenta>.workers.dev/telegram" \
   --data-urlencode "secret_token=$TELEGRAM_WEBHOOK_SECRET" \
-  --data-urlencode 'allowed_updates=["message"]' \
+  --data-urlencode 'allowed_updates=["message","callback_query"]' \
   --data-urlencode "drop_pending_updates=true"
+```
+
+`callback_query` son los botones de las notas de voz. **Si el webhook ya estaba configurado**, se actualiza con el mismo comando sin `drop_pending_updates` (para no perder mensajes en camino) y siempre con `secret_token`. Después se comprueba:
+
+```bash
+curl -s "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getWebhookInfo" | jq .result.allowed_updates
 ```
 
 Orden para pasar a producción: medir el modelo con el banco (abajo), desplegar producción solo con el chat de Julio en `TELEGRAM_CHAT_IDS` y, cuando responda bien, agregar a los dueños.
@@ -206,6 +213,34 @@ Las claves de la versión anterior (`inventario:cursor` e `inventario:prod:<id>`
 **Si algo falla,** Julio recibe un texto fijo y el motivo queda en los registros (`npx --no-install wrangler tail --env produccion`) como `"evento":"inventario_fallido"`, con un código y sin cifras. La próxima revisión retoma desde donde quedó.
 
 **Si un aviso no le llega a alguien.** Cada aviso se lleva por carga, umbral y destinatario. Si Telegram lo rechaza para un chat (por ejemplo, porque bloqueó al bot), se reintenta en cada revisión solo para ese chat, y Julio recibe un texto fijo la primera vez. Si no se puede saber si llegó (la respuesta de Telegram se perdió), no se repite, para no mandarlo dos veces, y Julio también lo sabe. En los registros sale como `"evento":"inventario_revisado"` con `"codigo_error":"aviso_pendiente"` o `"aviso_incierto"`.
+
+## Notas de voz (007)
+
+El dueño manda una nota de hasta 60 segundos, el bot contesta `Entendí: "…"` y espera:
+
+- **✅ Correcto:** contesta la pregunta, igual que si la hubieran escrito.
+- **✏️ Corregir:** manda el texto para copiarlo, corregirlo y enviarlo.
+
+Los botones valen 10 minutos y una sola vez. Hasta que el dueño toca Correcto no se consulta nada. El audio no se guarda; el texto vive en el Durable Object del chat y se borra al usarlo o al vencer. Ninguno de los dos sale en los registros.
+
+**Costo.** `gpt-transcribe` cuesta US$0.0045 por minuto (`PRECIO_AUDIO_USD_MIN`): una nota de 20 segundos, US$0.0015; 10 al día, unos US$0.45 al mes. La pregunta confirmada cuesta aparte, como cualquiera. Las dos cosas cuentan en `PRESUPUESTO_DIARIO_USD`, y la nota gasta un mensaje del cupo.
+
+**Si algo falla:**
+
+| Qué se ve | Qué revisar |
+| --- | --- |
+| Los botones no hacen nada | El webhook no pide `callback_query` («Configurar el webhook») |
+| Siempre «No le entendí la nota de voz…» | Los registros, en la línea con `"funcion":"voz_no_entendida"`: `modelo_config` es que falta `OPENAI_API_KEY` (hace falta aunque el modelo sea de Anthropic); `modelo_http`, que OpenAI la rechazó (el código va en `http`); `telegram_red`, que no se pudo descargar el audio |
+| Entiende mal los nombres | Correr el banco de voz y agregar el apodo en `src/sinonimos.ts`. Los nombres del catálogo se renuevan cada 24 horas |
+
+**Banco de voz** (`banco-preguntas.md` §11). Sin opciones usa un transcriptor falso. El real necesita una Mac con `ffmpeg`, porque genera los audios con una voz sintética:
+
+```bash
+npm run banco:voz
+read -s OPENAI_API_KEY && export OPENAI_API_KEY
+npm run banco:voz -- --modelo=real
+npm run banco:voz -- --modelo=real --sin-pistas    # para ver cuánto ayudan las palabras clave
+```
 
 ## PDF a pedido (005)
 

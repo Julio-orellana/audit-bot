@@ -141,7 +141,7 @@ Límite de la plataforma: Cloudflare cancela lo que sigue pendiente en `waitUnti
 
 - **Por qué dos clases.** Los topes de un chat no dependen de los demás, y así un chat no espera a otro. El presupuesto y los 10 PDF diarios son de todos: necesitan un solo lugar.
 - **Admitido no es terminado.** Cloudflare corta el trabajo a los 30 s. Si Telegram vuelve a entregar un update que quedó sin terminar hace un minuto o más, se retoma una vez, sin gastar cupo de nuevo; el segundo intento lleva su propio cargo. Uno terminado no se contesta otra vez.
-- **Nunca se guarda** el id de un chat ni texto de la conversación. Lo vencido se borra al escribir: los mensajes a las 24 h, los cargos a los 2 días y los PDF al día siguiente.
+- **Nunca se guarda** el id de un chat ni texto de la conversación, salvo lo transcrito de una nota de voz, 10 minutos como mucho (007 plan §4). Lo vencido se borra al escribir: los mensajes a las 24 h, los cargos a los 2 días y los PDF al día siguiente.
 - **Si un objeto falla** o no contesta a tiempo en la admisión o en la reserva, no se llama al modelo: el dueño recibe la respuesta fija de falla y se registra `inesperado`. En las demás operaciones se registra `estado` y la respuesta sale igual.
 
 **En KV (`ESTADO`)** queda lo que no necesita exclusión:
@@ -196,7 +196,7 @@ Las claves `upd:`, `msj:`, `min:`, `gasto:`, `aclaracion:`, `pdf:` y `pdf_en_cur
 ## 7. Configuración
 
 - **Hyperdrive:** cadena de conexión del rol `reportes_lector`, con la **caché de consultas desactivada** para que «datos hasta» sea real. Un cliente `pg` por mensaje, cerrado al terminar.
-- **Webhook:** `setWebhook` con `secret_token`, `allowed_updates: ["message"]` y `drop_pending_updates: true`. Los chat id de los dueños se obtienen con `getUpdates` **antes** de configurar el webhook, porque con el webhook activo `getUpdates` deja de funcionar.
+- **Webhook:** `setWebhook` con `secret_token`, `allowed_updates: ["message", "callback_query"]` (los botones de 007) y `drop_pending_updates: true`. Los chat id de los dueños se obtienen con `getUpdates` **antes** de configurar el webhook, porque con el webhook activo `getUpdates` deja de funcionar.
 - **Secretos** (los de `tech-stack.md` más estos, que son nuevos):
   - `PRECIO_ENTRADA_USD_MTOK` y `PRECIO_SALIDA_USD_MTOK`
   - `LIMITE_MENSAJES_DIA` (sugerido 40) y `LIMITE_MENSAJES_MINUTO` (sugerido 6)

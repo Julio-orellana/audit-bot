@@ -9,7 +9,7 @@
 | `bot/src/estado.ts` | Tabla `voz` en `EstadoChat`: `guardarVoz`, `tomarVoz` y la alarma que borra lo vencido |
 | `bot/src/telegram.ts` | Los tipos de la nota y del botón, `getFile`, `answerCallbackQuery` y `editMessageReplyMarkup` |
 | `bot/src/index.ts` | Recibe `callback_query`. Contestar una pregunta queda en una función que usan el mensaje escrito y el botón Correcto |
-| `bot/banco/voz.ts` | `npm run banco:voz` |
+| `bot/banco/voz.ts`, `voz_evaluar.ts` y `voz.json` | `npm run banco:voz` |
 
 ## 2. La petición a OpenAI (documentación leída el 3/12/2026)
 

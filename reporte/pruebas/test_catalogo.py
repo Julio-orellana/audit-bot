@@ -33,7 +33,7 @@ URL = "postgresql://reportes_lector:clave-que-no-debe-salir@base-secreta.ejemplo
 ENTORNO = {
     "TELEGRAM_BOT_TOKEN": TOKEN,
     "TELEGRAM_CHAT_ID_ADMIN": ADMIN,
-    "TELEGRAM_CHAT_IDS": ",".join([ADMIN, *DUENOS]),  # el flujo no se los pasa; aunque estuvieran, no se usan
+    "TELEGRAM_CHAT_IDS": ",".join([ADMIN, *DUENOS]),  # solo para comprobar que el administrador está en la lista
     "REPORTES_DATABASE_URL": URL,
     "REPORTES_ROL": "reportes_lector",
 }
@@ -347,9 +347,36 @@ def test_ca3_los_duenos_nunca_reciben_nada(corrida):
     afirmar(all(d.encode() not in cuerpos for d in DUENOS), "ningún chat de dueño en ninguna solicitud")
 
 
-def test_ca3_no_necesita_los_chats_de_los_duenos(corrida):
-    entorno = {k: v for k, v in ENTORNO.items() if k != "TELEGRAM_CHAT_IDS"}
-    afirmar(corrida(SABADO, entorno=entorno) == 0 and len(corrida.textos()) == 1, "funciona sin ellos")
+@pytest.mark.parametrize("chats", [",".join(DUENOS), "", None, f"{ADMIN}0, {DUENOS[0]}"])
+def test_a4b_01_se_niega_si_el_administrador_no_esta_en_la_lista(corrida, chats):
+    """Los nombres de los productos son datos del negocio: salen solo a un chat de `TELEGRAM_CHAT_IDS`."""
+    entorno = {k: v for k, v in ENTORNO.items() if k != "TELEGRAM_CHAT_IDS"} | ({} if chats is None else {"TELEGRAM_CHAT_IDS": chats})
+    afirmar(corrida(SABADO, entorno=entorno) == 1, "termina con error")
+    afirmar_igual(corrida.textos(), [
+        "La revisión del catálogo no se envió: el chat de administrador (TELEGRAM_CHAT_ID_ADMIN) no está en "
+        "TELEGRAM_CHAT_IDS, la lista de chats que reciben datos del negocio. Agréguelo a esa lista y vuelva a "
+        "intentarlo."], "un texto fijo, sin nombres")
+    afirmar_igual(corrida.formularios()[0]["chat_id"], [ADMIN], "al chat de administrador")
+    afirmar(corrida.aperturas == 0 and not corrida.estado.exists(), "no lee la base ni guarda la lista")
+    afirmar("guardar=true" not in corrida.salida_github.read_text(), "el flujo no guarda nada")
+    afirmar(corrida.textos()[0] in corrida.registro_final() and "Se avisó a Julio." in corrida.registro_final(), "lo dice")
+    _registro_limpio(corrida.registro_final())
+
+
+def test_a4b_01_negado_no_borra_la_lista_y_al_arreglarlo_avisa_los_cambios(con_lista):
+    """Mientras se niega, la lista conocida queda como estaba: al entrar a la lista, compara con ella."""
+    antes = con_lista.estado.read_bytes()
+    sin_admin = {**ENTORNO, "TELEGRAM_CHAT_IDS": ",".join(DUENOS)}
+    afirmar(con_lista(DOMINGO, filas=lista(CERVEZA, CUBETAZO, GASEOSA), entorno=sin_admin) == 1, "se niega")
+    afirmar_igual(con_lista.estado.read_bytes(), antes, "la lista no cambia")
+    afirmar(con_lista(DOMINGO) == 0 and "Jugo de prueba" in con_lista.aviso(), "ya en la lista, avisa el cambio")
+
+
+def test_a4b_01_negado_aunque_el_aviso_no_salga(corrida):
+    corrida.telegram.respuestas = [(403, {"ok": False})]
+    afirmar(corrida(SABADO, entorno={**ENTORNO, "TELEGRAM_CHAT_IDS": ",".join(DUENOS)}) == 1, "termina con error")
+    afirmar("También falló el aviso a Julio" in corrida.registro_final() and corrida.aperturas == 0, "sin leer la base")
+    _registro_limpio(corrida.registro_final())
 
 
 def test_un_aviso_largo_sale_en_varios_mensajes_sin_perder_lineas(con_lista):

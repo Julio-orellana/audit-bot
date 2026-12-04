@@ -17,7 +17,7 @@
 | Paso | Qué hace |
 | --- | --- |
 | Recuperar la lista de productos conocidos | `actions/cache/restore` de `reporte/estado/catalogo.bin`. Una clave de caché no se puede sobrescribir: la clave es `catalogo-v1-<run_id>-<intento>` y se recupera la más reciente con el prefijo `catalogo-v1-` |
-| Revisar el catálogo | `python -m reporte.catalogo [--forzar]`. Recibe la URL del lector, el token y `TELEGRAM_CHAT_ID_ADMIN`; **no** recibe `TELEGRAM_CHAT_IDS` |
+| Revisar el catálogo | `python -m reporte.catalogo [--forzar]`. Recibe la URL del lector, el token, `TELEGRAM_CHAT_ID_ADMIN` y `TELEGRAM_CHAT_IDS`. La lista sirve solo para comprobar que el chat de administrador está en ella (spec R2): el aviso sale solo a ese chat. Si no está, termina con código 1 sin leer la base |
 | Guardar la lista de productos conocidos | `actions/cache/save`, solo si la revisión terminó bien (`guardar=true`) |
 
 **La lista.** JSON con `version`, `revisado` (día de Guatemala) y los productos, cifrado con Fernet (`cryptography`). La clave sale de `TELEGRAM_BOT_TOKEN` con HKDF-SHA256. Si cambian los campos, se sube `VERSION_ESTADO` y el prefijo de la clave de caché.
@@ -34,7 +34,7 @@ python -m reporte.catalogo --estado /tmp/prueba-catalogo.bin              # arma
 python -m reporte.catalogo --estado /tmp/prueba-catalogo.bin --forzar     # avisa los cambios
 ```
 
-Con las variables `REPORTES_DATABASE_URL`, `REPORTES_ROL`, `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID_ADMIN` en la terminal.
+Con las variables `REPORTES_DATABASE_URL`, `REPORTES_ROL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID_ADMIN` y `TELEGRAM_CHAT_IDS` en la terminal.
 
 ## 2. Datos en KV (namespace `ESTADO`)
 

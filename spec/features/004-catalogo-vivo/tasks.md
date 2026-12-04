@@ -5,6 +5,7 @@
 - ~~T1. Generar `bot/catalogo/conocidos.json` inicial desde `reportes.productos`.~~ **Reemplazada por la caché** (decisión del 29/11/2026): no hay archivo en el repositorio; la primera revisión arma la lista.
 - [x] T2. `reporte/catalogo.py`: comparación, señales de calidad (R3) y texto del aviso (CA-1, CA-2). Probado con Postgres de prueba y Telegram simulado; **falta CA-1 y CA-2 en `prueba-reportes`** (Julio y Claude, `plan.md` §1.1).
 - [x] T3. Integrarlo al flujo diario: aviso solo a `TELEGRAM_CHAT_ID_ADMIN` y lista cifrada en la caché de Actions, sin commits (CA-3).
+  - [x] 3/12/2026 (decisión de Julio con la auditoría A4b-01): el aviso sale solo si ese chat está también en `TELEGRAM_CHAT_IDS`; si no, `reporte/catalogo.py` se niega con un texto fijo. El paso del flujo recibe la lista para comprobarlo.
 
 ## Sprint 2 (004-b)
 

@@ -26,6 +26,12 @@ token, la lista vieja ya no se puede leer y se reinicia.
 * Si falla, Julio recibe un aviso de texto y el proceso termina con código 1.
   El flujo corre esto en un paso aparte, después del reporte y con
   `continue-on-error`, y `generar.py` no importa este módulo.
+* El aviso lleva nombres de productos, que son datos del negocio, y
+  `TELEGRAM_CHAT_IDS` es la única lista de chats que los reciben (decisión
+  de Julio, 3/12/2026). Sale solo si el chat de administrador está también
+  en esa lista, y sigue saliendo solo a ese chat. Si no está, no se lee la
+  base ni se guarda nada, ese chat recibe un texto fijo que lo explica y el
+  proceso termina con código 1.
 
 R7: el registro no muestra nombres de productos. Si la revisión sale bien,
 solo dice «catálogo: N cambios, M señales». Las bibliotecas tampoco escriben
@@ -58,13 +64,26 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from reporte import datos as modulo_datos
 from reporte.fechas import GUATEMALA
-from reporte.generar import ADMIN_ENV, FALLO, SALIO_BIEN, TOKEN_ENV, Registro, causa_segura, silenciar_bibliotecas
+from reporte.generar import (
+    ADMIN_ENV,
+    ADMIN_FUERA_DE_LA_LISTA,
+    FALLO,
+    SALIO_BIEN,
+    TOKEN_ENV,
+    Registro,
+    admin_recibe_datos,
+    causa_segura,
+    chats_con_datos,
+    negar,
+    silenciar_bibliotecas,
+)
 from reporte.telegram import LARGO_MENSAJE, Telegram
 from reporte.textos import dia_mes, plural
 
 ESTADO = Path(__file__).resolve().parent / "estado" / "catalogo.bin"  # la ruta que cachea el flujo
 VERSION_ESTADO = 1  # si cambian los campos guardados, se sube y la lista se reinicia
 
+CATALOGO_NEGADO = f"La revisión del catálogo {ADMIN_FUERA_DE_LA_LISTA}"
 SIN_LISTA = "no había una lista guardada"
 LISTA_ILEGIBLE = "la lista guardada no se pudo leer"
 
@@ -420,17 +439,22 @@ def main(
     silenciar_bibliotecas()
 
     token = entorno.get(TOKEN_ENV, "")
-    # El único chat que este módulo lee: TELEGRAM_CHAT_IDS (los dueños) no se usa (CA-3).
+    # El único chat al que este módulo le escribe (CA-3). TELEGRAM_CHAT_IDS se lee solo para
+    # comprobar que ese chat está en la lista de los que reciben datos: a los demás no les llega nada.
     admin = entorno.get(ADMIN_ENV, "").strip()
+    chats = chats_con_datos(entorno)
     url = entorno.get(modulo_datos.URL_ENV, "")
     rol = entorno.get(modulo_datos.ROL_ENV, "")
-    registro = Registro(salida or sys.stderr, [token, url, admin])
+    registro = Registro(salida or sys.stderr, [token, url, admin, *chats])
 
     faltan = [n for n, v in ((TOKEN_ENV, token), (ADMIN_ENV, admin)) if not v]
     if faltan:
         registro(f"catálogo: no se pudo revisar: falta la configuración de Telegram: {', '.join(faltan)}.")
         return FALLO
     telegram = Telegram(token, cliente=cliente_http, esperar=esperar)
+    if not admin_recibe_datos(admin, chats):
+        negar(telegram, admin, CATALOGO_NEGADO, registro)
+        return FALLO
 
     try:
         anterior, motivo = leer_estado(args.estado, token)

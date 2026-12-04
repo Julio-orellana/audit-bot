@@ -33,6 +33,7 @@ Un producto nuevo se encuentra por su nombre desde el primer día, porque `busca
   - La lista nueva se guarda solo **después** de que el aviso salió. Un aviso puede repetirse, pero un cambio no se pierde.
   - El repositorio es público (002 R7): el registro solo dice «catálogo: N cambios, M señales» (o que no se repitió, o la causa de una falla, sin datos). Ni el registro, ni los artefactos, ni la caché muestran nombres de productos.
 - **R2. Aviso (004-a).** Si hay cambios o señales de calidad, Julio recibe en su chat de administrador (`TELEGRAM_CHAT_ID_ADMIN`) un resumen en texto; si no cabe en un mensaje de Telegram, en varios. Si no hay ni unos ni otras, no se envía nada. Los dueños nunca reciben estos avisos.
+  - El aviso lleva nombres de productos, que son datos del negocio: sale solo si ese chat está también en `TELEGRAM_CHAT_IDS`, la única lista de chats que reciben datos (decisión de Julio, 3/12/2026). Si no está, la revisión no se hace y ese chat recibe un texto fijo que lo explica.
 - **R3. Señales de calidad (004-a).** El aviso marca problemas evidentes:
   - nombres que solo difieren en mayúsculas o espacios;
   - producto de licor en la categoría Cervezas (por una lista de palabras y marcas, en `reporte/catalogo.py`);

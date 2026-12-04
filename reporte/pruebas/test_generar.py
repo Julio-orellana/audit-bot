@@ -268,6 +268,40 @@ def test_destino_julio_solo_a_julio(tmp_path):
     afirmar_igual(corrida.chats(), [ADMIN], "solo el chat de Julio")
 
 
+@pytest.mark.parametrize("chats", [",".join(DUENOS), "", None, f"{ADMIN}0, {DUENOS[0]}"])
+def test_a4b_01_destino_julio_se_niega_si_el_administrador_no_esta_en_la_lista(tmp_path, chats):
+    """`TELEGRAM_CHAT_IDS` es la única lista que recibe datos: el PDF no sale al administrador por serlo."""
+    corrida = Corrida(tmp_path)
+    entorno = {k: v for k, v in ENTORNO.items() if k != "TELEGRAM_CHAT_IDS"} | ({} if chats is None else {"TELEGRAM_CHAT_IDS": chats})
+    afirmar(corrida(entorno=entorno) == 1, "termina con error")
+    afirmar_igual(corrida.metodos(), ["sendMessage"], "ningún PDF: solo el texto fijo")
+    afirmar_igual(corrida.chats("sendMessage"), [ADMIN], "al chat de administrador")
+    texto = parse_qs(corrida.telegram.llamadas[0].read().decode())["text"][0]
+    afirmar_igual(texto, "El reporte no se envió: el chat de administrador (TELEGRAM_CHAT_ID_ADMIN) no está en "
+                         "TELEGRAM_CHAT_IDS, la lista de chats que reciben datos del negocio. Agréguelo a esa lista "
+                         "y vuelva a intentarlo.", "texto fijo, sin datos")
+    afirmar(corrida.datos.pedidas == [] and corrida.marcas() == [], "no lee la base ni deja marca")
+    afirmar(texto in corrida.registro() and "Se avisó a Julio." in corrida.registro(), "el registro lo dice")
+    afirmar(all(c not in corrida.registro() for c in [ADMIN, *DUENOS]), "sin chats en el registro")
+
+
+def test_a4b_01_destino_julio_negado_no_depende_de_que_el_aviso_salga(tmp_path):
+    corrida = Corrida(tmp_path, telegram=Simulado((403, {"ok": False})))
+    afirmar(corrida(entorno={**ENTORNO, "TELEGRAM_CHAT_IDS": ",".join(DUENOS)}) == 1, "termina con error")
+    afirmar("También falló el aviso a Julio" in corrida.registro() and TOKEN not in corrida.registro(), "sin traza")
+    afirmar(corrida.datos.pedidas == [], "no lee la base")
+
+
+def test_a4b_01_destino_duenos_y_solo_pdf_no_miran_al_administrador(tmp_path):
+    """La comprobación es del destino `julio`: los dueños reciben lo suyo y `--solo-pdf` no envía nada."""
+    entorno = {**ENTORNO, "TELEGRAM_CHAT_IDS": ",".join(DUENOS)}
+    corrida = Corrida(tmp_path)
+    afirmar(corrida("--destino", "duenos", entorno=entorno) == 0, "a los dueños")
+    afirmar_igual(corrida.chats(), DUENOS, "solo los de la lista")
+    otra = Corrida(tmp_path / "otra")
+    afirmar(otra("--solo-pdf", str(tmp_path / "pdf"), entorno=entorno) == 0 and otra.metodos() == [], "solo el archivo")
+
+
 def test_destino_duenos_a_cada_chat(tmp_path):
     corrida = Corrida(tmp_path)
     afirmar(corrida("--destino", "duenos") == 0, "termina bien")

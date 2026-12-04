@@ -6,6 +6,7 @@
  * El texto espera en el objeto del chat (`estado.ts`), 10 minutos y para un solo toque. Aquí no
  * se contesta ninguna pregunta: con «Correcto», `index.ts` sigue igual que con una escrita.
  */
+import { leerAprobados } from "./catalogo/aprobados";
 import { abrirLector } from "./consultas";
 import type { Env } from "./env";
 import { aTiempo, estadoDelChat, type AccionVoz, type NotaTomada } from "./estado";
@@ -46,10 +47,14 @@ async function leerCatalogo(env: Env, plazo: Plazo): Promise<string[]> {
   }
 }
 
-/** Sin el catálogo a tiempo, van solo los apodos. */
+/** Los nombres del catálogo y los apodos aprobados. Lo que no llegue a tiempo no va. */
 async function pistas({ env, reloj }: Turno): Promise<string[]> {
   const plazo = { vence: reloj() + ESPERA_CATALOGO_MS, reloj };
-  return palabrasClave(await aTiempo(leerCatalogo(env, plazo), plazo).catch(() => []));
+  const listas = await Promise.all([
+    aTiempo(leerCatalogo(env, plazo), plazo).catch(() => []),
+    leerAprobados(env, plazo).then(Object.keys).catch(() => []),
+  ]);
+  return palabrasClave(listas.flat());
 }
 
 // ------------------------------------------------------------------ la nota

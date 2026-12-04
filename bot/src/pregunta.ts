@@ -29,7 +29,9 @@ import {
   esEntreProductos, leerOpciones, opcionesElegidas, opcionesParaGuardar, separarOpciones, tomarAclaracion,
   type Opcion,
 } from "./aclaracion";
+import { apodosEn, buscarConApodos, leerAprobados, sinApodos } from "./catalogo/aprobados";
 import { anotarNoEncontrados, terminosNoEncontrados } from "./catalogo/no_encontrados";
+import type { Aprobados } from "./catalogo/validar";
 import { abrirLector, type Consultor, type Lector } from "./consultas";
 import type { Env } from "./env";
 import { aTiempo } from "./estado";
@@ -162,15 +164,17 @@ export const BUSQUEDA_PREVIA_MS = 3_000;
  * La búsqueda previa (ronda 0): si las pistas del diccionario dicen «busque «X»» y no son
  * ambiguas, el servidor ejecuta `buscar_productos(X)` antes de llamar al modelo. Devuelve
  * las que respondieron sin error; lo que falle o no llegue a tiempo se omite y el modelo
- * busca solo. Si el dueño nombra algo que el diccionario no conoce, no se busca nada.
+ * busca solo. Si el dueño nombra algo que el diccionario no conoce, no se busca nada. Los
+ * `apodos` aprobados que dice la pregunta (004 R7) se buscan igual que los del diccionario.
  */
 export async function busquedaPrevia(
   pregunta: string,
   ejecutar: (nombre: string, argumentos: unknown) => Promise<Resultado>,
   ms: number,
   reloj: () => number = Date.now,
+  apodos: readonly string[] = [],
 ): Promise<Ejecucion[]> {
-  const textos = busquedasDelDiccionario(pregunta);
+  const textos = apodos.length === 0 ? busquedasDelDiccionario(pregunta) : [...apodos, ...busquedasDelDiccionario(sinApodos(pregunta, apodos))];
   if (textos.length === 0 || ms <= 0) return [];
   const una = async (texto: string): Promise<Ejecucion> => {
     const inicio = reloj();
@@ -282,12 +286,17 @@ export async function responderPregunta(
 
   // ¿Es la respuesta corta a una aclaración pendiente? Leerla la gasta: si el mensaje no
   // elige una opción, va como pregunta nueva y la aclaración ya no existe.
-  const [pendientes, ultima] = await Promise.all([
+  const [pendientes, ultima, aprobados] = await Promise.all([
     tomarAclaracion(env, chat, ahora, trabajo).catch(() => {
       fallaDeEstado();
       return null;
     }),
     aTiempo(leerUltimaConHora(env, chat, ahora), trabajo).catch(() => null),
+    // Una sola vez por mensaje, para todas las búsquedas.
+    leerAprobados(env, trabajo).catch((): Aprobados => {
+      fallaDeEstado();
+      return {};
+    }),
   ]);
   const ultimas = ultima?.consultas ?? [];
   const elegidas = pendientes === null ? null : opcionesElegidas(pregunta, pendientes);
@@ -350,7 +359,7 @@ export async function responderPregunta(
     // «todo», «general» o «el reporte» no son un producto: el modelo no puede elegir unos por su cuenta.
     const pdfDeTodo = ofrecePdf && pideTodo(pregunta);
     const ejecutar = async (nombre: string, argumentos: unknown) =>
-      conFechasEscritas((await ejecutarHerramienta(
+      conFechasEscritas(nombre === "buscar_productos" ? await buscarConApodos(argumentos, aprobados, contexto) : (await ejecutarHerramienta(
         // Sin ofrecerla, no existe: un nombre inventado no pide un PDF.
         nombre === "pedir_pdf" && !ofrecePdf ? "" : nombre,
         nombre === "pedir_pdf" && pdfDeTodo ? { ...(argumentos as object), producto_ids: null, categorias: null } : argumentos,
@@ -358,7 +367,7 @@ export async function responderPregunta(
       )) as Resultado, hoy);
     const antesDeBuscar = reloj();
     const previas = delServidor === null && opciones.busquedaPrevia !== false
-      ? await busquedaPrevia(pregunta, ejecutar, Math.min(BUSQUEDA_PREVIA_MS, vence - reloj()), reloj)
+      ? await busquedaPrevia(pregunta, ejecutar, Math.min(BUSQUEDA_PREVIA_MS, vence - reloj()), reloj, apodosEn(pregunta, aprobados))
       : [];
     msPrevia = reloj() - antesDeBuscar;
     const hechas = previas.map((e) => ({ funcion: e.nombre, parametros: e.argumentos, resultado: e.resultado }));

@@ -10,8 +10,8 @@
 | `bot/src/catalogo/no_encontrados.ts`: contador de palabras que `buscar_productos` no encontró (R9) | Worker | 004-b, hecho |
 | `reporte/apodos.py`: llama al endpoint desde el flujo diario, con los ids nuevos | GitHub Actions | 004-b, hecho |
 | `bot/src/catalogo/validar.ts`: reglas de R5 y lista de palabras genéricas | Worker | 004-b, hecho |
-| `bot/src/catalogo/aprobar.ts`: `callback_query` de Telegram, botones y comandos `agregar:` / `quitar:` | Worker (mismo webhook; `allowed_updates` incluye `callback_query`) | Sprint 2 |
-| `.github/workflows/respaldo-sinonimos.yml`: copia semanal de KV al repositorio | GitHub Actions | Sprint 2 |
+| `bot/src/catalogo/aprobar.ts`: botones, `agregar:` / `quitar:`, recordatorio y archivo | Worker (mismo webhook y el cron del reporte) | 004-b, hecho |
+| `bot/src/catalogo/aprobados.ts`: cómo usa el bot los apodos aprobados, y la copia semanal | Worker | 004-b, hecho |
 
 ### 1.1 Detección (004-a)
 
@@ -52,21 +52,31 @@ Con las variables `REPORTES_DATABASE_URL`, `REPORTES_ROL`, `TELEGRAM_BOT_TOKEN`,
 - **El banco existente** no se corre por cada apodo (decisión de Julio, 3/12/2026): un apodo solo cambia las preguntas que lo dicen, así que se marca con advertencia si aparece en alguna de `banco/preguntas.json`.
 - **En desarrollo** (`gpt-6.2-sol`) las preguntas de prueba no caben en la reserva y los apodos salen como "no se pudo probar".
 
-**Para L2 (T7).** La propuesta es `PropuestaGuardada` (`interno.ts`). El código tiene 32 caracteres y cabe en `callback_data`. KV no puede gastar un código de forma atómica: hay que hacerlo en un Durable Object. Al aprobar, se corre otra vez `motivoDeRechazo`, porque el catálogo pudo cambiar. Una propuesta con `producto: null` son palabras no encontradas: Julio dice de qué producto son.
+### 1.3 Aprobación (004-b, segunda mitad)
+
+**La propuesta abierta** vive en el objeto `EstadoChat` del chat de Julio, no en KV: gastar el código y marcar apodos tienen que ser operaciones atómicas. Si no se puede guardar lo elegido, el código vuelve a valer.
+
+**Al aprobar** se corre otra vez `motivoDeRechazo`, porque el catálogo pudo cambiar. Si guardar deja apodos con advertencia, van en una propuesta nueva con otro código.
+
+**Al preguntar,** los apodos aprobados se leen una vez por mensaje. `buscarConApodos` solo interviene si el texto dice uno y ningún producto se llama así. La pregunta de prueba de una propuesta usa esa misma función.
+
+**Cada mañana,** el cron del reporte recuerda las propuestas de 3 días y archiva las de 7. Cuenta días de Guatemala, porque la propuesta llega unos minutos después del cron.
 
 ## 2. Datos en KV (namespace `ESTADO`)
 
 | Clave | Contenido | TTL |
 | --- | --- | --- |
-| `sinonimos:aprobados` | `{ apodo: producto_id \| categoria }` | sin vencimiento |
-| `propuesta:<código>` | producto, apodos, advertencias, estado (`pendiente`) | 7 días |
+| `sinonimos:aprobados` | `{ apodo: producto_id }` | sin vencimiento |
+| `sinonimos:respaldo:<fecha y hora>` | la versión anterior a un cambio | 90 días |
 | `no_encontrado:<término>` | contador y última fecha. Hasta 3 palabras y 30 letras: una frase no se guarda (CA-9) | 30 días desde la última vez |
 
-El diccionario efectivo = diccionario base del repositorio + `sinonimos:aprobados`. Si hay choque, gana el del repositorio y se avisa.
+`sinonimos:aprobados` se lee y se escribe solo desde `EstadoGlobal`. KV puede tardar un minuto en mostrar un cambio, y dos aprobaciones seguidas se pisarían: el objeto las atiende en fila y recuerda lo último que escribió.
+
+El diccionario efectivo = diccionario base del repositorio + `sinonimos:aprobados`. Si hay choque, gana el del repositorio y se avisa con la copia semanal.
 
 ## 3. Seguridad
 
-- Los botones llevan solo el código de la propuesta. El Worker verifica que `callback_query.from.id` sea `TELEGRAM_CHAT_ID_ADMIN`.
+- Los botones llevan solo el código de la propuesta. El Worker verifica que el chat sea `TELEGRAM_CHAT_ID_ADMIN` y que esté en `TELEGRAM_CHAT_IDS`. En un chat privado, el chat y quien toca son el mismo id.
 - `/interno/proponer` exige el encabezado `X-Interno-Secreto` (secreto nuevo `INTERNO_SECRETO` en el Worker y en GitHub).
 - El modelo de propuestas usa su propia variable (`MODELO_PROPUESTA`) y un tope propio dentro del gasto diario.
 
@@ -79,13 +89,11 @@ El diccionario efectivo = diccionario base del repositorio + `sinonimos:aprobado
 | La lista de conocidos se pierde o se daña (la caché no es almacenamiento permanente) | Se regenera desde Neon y se avisa que se reinició. Los cambios hechos entre la última revisión y ese día no se avisan |
 | Alguien lee la caché desde un PR | El archivo va cifrado; sin el secreto no se puede leer ni falsificar |
 
-## 5. Pendiente de L2: el respaldo de R8 publicaría nombres
+## 5. Respaldo (R8)
 
-R8 y T9 piden copiar los apodos aprobados a `bot/catalogo/sinonimos-aprobados.json` con un commit semanal. El repositorio es **público** y los apodos son nombres de productos del bar: esa copia rompería la regla de no publicar datos del negocio. Además, el flujo diario no tiene permisos de escritura.
+Decisión de Julio, 4/12/2026. El repositorio es público y los apodos son nombres de productos del bar: no hay commit ni flujo de GitHub.
 
-Propuesta, sin publicar nada:
+1. Antes de cada cambio, la versión anterior queda en KV (`sinonimos:respaldo:<fecha y hora>`, 90 días). Sirve para deshacer un error de Julio o del código.
+2. Los lunes, el Worker le manda a Julio el JSON completo como archivo. Es la copia fuera de Cloudflare.
 
-1. Cada vez que cambia `sinonimos:aprobados`, el Worker guarda antes la versión anterior en KV con la fecha (`sinonimos:respaldo:<fecha>`, 90 días). Así se recupera un error de Julio o del código.
-2. Una vez por semana, el Worker le manda a Julio el JSON completo como archivo por Telegram, solo si su chat está en `TELEGRAM_CHAT_IDS`. Así hay una copia fuera de Cloudflare.
-
-Con eso sobran `respaldo-sinonimos.yml` y el commit. Mientras L2 no decida, T9 no se hace.
+Cómo restaurar una versión: `bot/README.md`, «Apodos».

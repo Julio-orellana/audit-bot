@@ -11,8 +11,8 @@
 
 - [x] T4. `validar.ts` con la lista de palabras genéricas y pruebas de «litro», «marinero grande» y «light» (CA-4).
 - [x] T5. `proponer.ts` con salida estructurada, `store: false` y tope por producto (CA-10).
-- [x] T6. Endpoint `/interno/proponer` con `INTERNO_SECRETO`; el flujo diario lo llama todos los días, con un reintento a los 30 s. Por ahora Julio recibe un texto sin botones. **Falta cargar los secretos** (`bot/README.md`).
-- [ ] T7. `aprobar.ts`: botones, «Elegir», `agregar:` / `quitar:`, recordatorio y archivo (CA-5 a CA-8).
+- [x] T6. Endpoint `/interno/proponer` con `INTERNO_SECRETO`; el flujo diario lo llama todos los días, con un reintento a los 30 s. **Falta cargar los secretos** (`bot/README.md`).
+- [x] T7. `aprobar.ts`: botones, «Elegir», `agregar:` / `quitar:`, recordatorio y archivo (CA-5 a CA-8). **Falta que Julio confirme los textos.**
 - [x] T8. Registro de términos no encontrados en `buscar_productos` (CA-9).
-- [ ] T9. Respaldo semanal de los apodos aprobados. **No en el repositorio** (es público): L2 decide con `plan.md` §5.
-- [ ] T10. Prueba de punta a punta en `prueba-reportes`: agregar «Cabro Light», recibir la propuesta, aprobar y preguntar.
+- [x] T9. Respaldo de los apodos aprobados: la versión anterior en KV antes de cada cambio y el JSON por Telegram los lunes (`plan.md` §5). Nada en el repositorio.
+- [x] T10. Prueba de punta a punta, local (`bot/pruebas/aprobar.test.ts`): producto inventado → propuesta → Aprobar → la pregunta lo encuentra → `quitar:` → ya no. La rama `prueba-reportes` ya no existe y no se crean productos de prueba en producción (Julio, 4/12/2026): la prueba real es con el próximo producto nuevo del bar.

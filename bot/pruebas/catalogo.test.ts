@@ -3,14 +3,17 @@
  * interno (T6) y palabras no encontradas (T8). El catálogo es inventado y `fetch` está simulado.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { atenderProponer, ADMIN_SIN_DATOS, SIN_BOTONES, textoPalabras, textoPropuesta, textoSinPropuesta } from "../src/catalogo/interno";
+import { textoPalabra, textoPropuesta, TEXTOS_APODOS } from "../src/catalogo/aprobar";
+import { atenderProponer, ADMIN_SIN_DATOS, textoSinPropuesta } from "../src/catalogo/interno";
 import { anotarNoEncontrados, terminosNoEncontrados, terminosRepetidos } from "../src/catalogo/no_encontrados";
 import { ESQUEMA, proponer, TOPE_MICRO, type Datos } from "../src/catalogo/proponer";
 import { diceElApodo, estaEnElBanco, motivoDeRechazo, type Producto } from "../src/catalogo/validar";
 import type { Env } from "../src/env";
+import { estadoDelChat } from "../src/estado";
 import { crearContexto } from "../src/herramientas";
+import { hashChat } from "../src/registro";
 import { gastoDelDia, sumarGasto } from "../src/topes";
-import { ADMIN, DUENO, clavesKv, env, envCon, interceptarRed, llamar, periodo, solicitud, update, type Paso } from "./utiles";
+import { ADMIN, DUENO, clavesKv, env, envCon, filasDelChat, interceptarRed, llamar, periodo, SECRETO, solicitud, update, type Paso } from "./utiles";
 
 const CON_BASE = (env as unknown as { PRUEBAS_CON_BASE: string }).PRUEBAS_CON_BASE === "1";
 const AHORA = new Date("2026-12-03T13:00:00Z");
@@ -26,6 +29,7 @@ const NUEVO = CATALOGO[4]!;
 
 beforeEach(async () => {
   for (const clave of await clavesKv()) await env.ESTADO.delete(clave);
+  await filasDelChat(await hashChat(ADMIN, SECRETO), "DELETE FROM propuestas");
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -122,7 +126,7 @@ describe("T5 · propuesta (R4)", () => {
   });
 
   test("con la mitad del presupuesto del día gastada no se llama al modelo", async () => {
-    const otroDia = new Date("2026-12-04T13:00:00Z");
+    const otroDia = new Date("2026-01-10T13:00:00Z");
     await sumarGasto(env, otroDia, 0.25);
     const { peticiones } = interceptarRed([idea(["truenito"])]);
     expect(await proponer(conAdmin(), NUEVO, { ...datos(), ahora: otroDia })).toBe("presupuesto");
@@ -175,7 +179,7 @@ describe("T6 · POST /interno/proponer", () => {
     if (secreto !== null) req.headers.set("X-Interno-Secreto", secreto);
     return llamar(req, entorno);
   };
-  const propuestas = async () => Promise.all((await clavesKv()).filter((k) => k.startsWith("propuesta:")).map(async (k) => ({ clave: k, valor: await env.ESTADO.get(k, "json") })));
+  const propuestas = async () => estadoDelChat(env, await hashChat(ADMIN, SECRETO)).propuestas();
 
   test.each([null, "", "otro", "secreto-de-prueba"])("con el secreto %j contesta 401 y no hace nada", async (secreto) => {
     const { espia } = interceptarRed();
@@ -203,10 +207,10 @@ describe("T6 · POST /interno/proponer", () => {
     const respuesta = await pedir({ ids: [4, 999] }, "interno-de-prueba");
     expect([respuesta.status, await respuesta.json()]).toEqual([200, { faltan: [] }]);
     expect(enviados.map((e) => e.chat_id)).toEqual([ADMIN]);
-    expect(enviados[0]!.text).toBe(`Producto nuevo: "Michelada" (Preparadas)\nApodos propuestos:\n• michelin\n\n${SIN_BOTONES}`);
+    expect(enviados[0]!.text).toBe(`Producto nuevo: "Michelada" (Preparadas)\nApodos propuestos:\n• michelin\n\n${TEXTOS_APODOS.ayuda}`);
     const [guardada] = await propuestas();
-    expect(guardada!.clave).toMatch(/^propuesta:[0-9a-f]{32}$/);
-    expect(guardada!.valor).toMatchObject({ v: 1, estado: "pendiente", producto: { id: 4 }, apodos: [{ apodo: "michelin", advertencias: [] }] });
+    expect(guardada!.codigo).toMatch(/^[0-9a-f]{32}$/);
+    expect(guardada).toMatchObject({ abierta: true, producto: { id: 4 }, apodos: [{ apodo: "michelin", advertencias: [] }] });
     expect(await env.ESTADO.get("sinonimos:aprobados"), "nada se aprueba solo").toBeNull();
     // El registro no lleva nombres ni apodos.
     expect(JSON.stringify(registro.map((e) => e.mock.calls))).not.toMatch(/michel/i);
@@ -240,7 +244,7 @@ describe("T6 · POST /interno/proponer", () => {
       for (const __ of [1, 2]) await anotarNoEncontrados(env, ["zumbador"], AHORA);
       await pedir({ ids: [] }, "interno-de-prueba");
     }
-    expect(enviados.map((e) => [e.chat_id, e.text])).toEqual([[ADMIN, textoPalabras([{ apodo: "zumbador", advertencias: [] }])]]);
+    expect(enviados.map((e) => [e.chat_id, e.text])).toEqual([[ADMIN, textoPalabra("zumbador")]]);
     expect([peticiones.length, (await propuestas()).length]).toEqual([0, 1]);
   });
 
@@ -249,15 +253,15 @@ describe("T6 · POST /interno/proponer", () => {
     const { enviados } = interceptarRed([{ http: 500 }]);
     await pedir({ ids: [4] }, "interno-de-prueba");
     expect(enviados.map((e) => e.text)).toEqual([
-      textoSinPropuesta([{ nombre: "Michelada", motivo: "falla" }]), textoPalabras([{ apodo: "zumbador", advertencias: [] }]),
+      textoSinPropuesta([{ nombre: "Michelada", motivo: "falla" }]), textoPalabra("zumbador"),
     ]);
-    expect((await propuestas()).map((x) => x.valor)).toMatchObject([{ producto: null, apodos: [{ apodo: "zumbador" }] }]);
+    expect(await propuestas()).toMatchObject([{ producto: null, apodos: [{ apodo: "zumbador" }] }]);
     expect(await terminosRepetidos(env)).toEqual(["gallo"]);
   });
 
   test("los textos llevan comillas rectas y tratan de usted", () => {
     const textos = [
-      ADMIN_SIN_DATOS, SIN_BOTONES, textoPalabras([{ apodo: "x", advertencias: [] }]),
+      ADMIN_SIN_DATOS, textoPalabra("x"),
       textoPropuesta(NUEVO, [{ apodo: "truenito", advertencias: ["prueba_fallida", "sin_probar", "en_banco"] }]),
       textoSinPropuesta((["presupuesto", "falla", "sin_apodos"] as const).map((motivo) => ({ nombre: "Trueno", motivo }))),
     ];

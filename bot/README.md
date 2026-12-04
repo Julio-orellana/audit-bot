@@ -23,6 +23,7 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 | `src/despachar.ts` | Cron Trigger de producción (6:47 a. m.): lanza el flujo del reporte diario en PDF en GitHub (abajo, «Reporte diario a la hora») |
 | `src/inventario_bajo.ts` | Cron Trigger de producción: avisa a los dueños cuando un producto llega al 20 % de su última carga o se agota. Las cuentas son de `db/consultas/inventario_bajo.sql`; aquí, el texto y el estado de entrega (abajo, «Aviso de inventario bajo») |
 | `src/pdf.ts` y `src/firma.ts` | PDF a pedido (005): topes, firma y disparo de `pdf-a-pedido.yml` (abajo, «PDF a pedido») |
+| `src/catalogo/` | Apodos (004): propuesta, aprobación con botones, uso y respaldo (abajo, «Apodos») |
 | `src/voz.ts` y `src/transcripcion.ts` | Notas de voz (007): transcripción, confirmación con botones y corrección (abajo, «Notas de voz») |
 | `banco/` | Banco de preguntas para elegir el modelo, y banco de voz |
 
@@ -121,7 +122,7 @@ curl -s "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
   --data-urlencode "drop_pending_updates=true"
 ```
 
-`callback_query` son los botones de las notas de voz. **Si el webhook ya estaba configurado**, se actualiza con el mismo comando sin `drop_pending_updates` (para no perder mensajes en camino) y siempre con `secret_token`. Después se comprueba:
+`callback_query` son los botones de las notas de voz y de los apodos. **Si el webhook ya estaba configurado**, se actualiza con el mismo comando sin `drop_pending_updates` (para no perder mensajes en camino) y siempre con `secret_token`. Después se comprueba:
 
 ```bash
 curl -s "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getWebhookInfo" | jq .result.allowed_updates
@@ -272,9 +273,34 @@ npx --no-install wrangler deploy --env produccion
 
 Usa también `GITHUB_DISPATCH_TOKEN`, el mismo del reporte diario. Sin alguno de los dos, el bot no llama a GitHub y Julio recibe el aviso. Con valores distintos no hay aviso: el flujo termina sin enviar nada y el PDF no llega.
 
-## Propuesta de apodos (004)
+## Apodos (004)
 
-Todos los días, el flujo diario llama a `POST /interno/proponer` con los ids de los productos nuevos, si hay. Julio recibe una propuesta de apodos por cada uno y, aparte, las palabras que el bot no encontró 2 veces o más. Si no hay nada, el bot no escribe ni gasta. Por ahora es solo un texto: nada se aprueba solo. Detalles: `spec/features/004-catalogo-vivo/plan.md` §1.2.
+Todos los días, el flujo diario llama a `POST /interno/proponer` con los ids de los productos nuevos, si hay. Julio recibe una propuesta de apodos por cada uno y, aparte, las palabras que el bot no encontró 2 veces o más. Si no hay nada, el bot no escribe ni gasta. Detalles: `spec/features/004-catalogo-vivo/plan.md` §1.2 y §1.3.
+
+**Aprobar.** Nada se aprueba solo. Funciona solo en el chat de `TELEGRAM_CHAT_ID_ADMIN`, que además tiene que estar en `TELEGRAM_CHAT_IDS`:
+
+| Julio toca o escribe | Qué pasa |
+| --- | --- |
+| Aprobar | Se guardan los apodos sin advertencia; los demás llegan en otro mensaje para elegirlos |
+| Elegir | Marca o desmarca cada apodo y toca Guardar |
+| `agregar: <apodo>` | Suma un apodo a la propuesta en la que está eligiendo |
+| Rechazar | Se archiva sin guardar nada |
+| Un producto, en una palabra no encontrada | La palabra queda como apodo de ese producto |
+| `quitar: <apodo>` | Borra un apodo aprobado, en cualquier momento |
+
+El bot usa el cambio desde la siguiente pregunta, sin desplegar. Una propuesta sin respuesta se recuerda a los 3 días y se archiva a los 7.
+
+**Respaldo.** Antes de cada cambio, la versión anterior queda en KV 90 días. Los lunes, Julio recibe el JSON completo por Telegram. Para volver a una versión:
+
+```bash
+npx --no-install wrangler kv key list --binding ESTADO --env produccion --remote --prefix "sinonimos:respaldo:"
+npx --no-install wrangler kv key get --binding ESTADO --env produccion --remote "sinonimos:respaldo:<fecha>" > /tmp/apodos.json
+npx --no-install wrangler kv key put --binding ESTADO --env produccion --remote "sinonimos:aprobados" --path /tmp/apodos.json
+```
+
+El archivo de los lunes sirve igual en el último comando. El bot lo toma en unos minutos.
+
+### Configurar la propuesta
 
 `INTERNO_SECRETO` tiene que ser **el mismo valor** en el Worker y en GitHub. `BOT_INTERNO_URL` es la dirección completa, con `https://` y `/interno/proponer`; va como secreto porque el registro de Actions es público.
 

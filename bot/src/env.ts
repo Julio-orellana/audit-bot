@@ -10,7 +10,7 @@
 import type { EstadoChat, EstadoGlobal } from "./estado";
 
 export interface Env {
-  /** KV con lo que no necesita exclusión: la última consulta del chat y los avisos de inventario (003 plan §6). */
+  /** KV con lo que no necesita exclusión: la última consulta del chat, los avisos de inventario y los apodos aprobados (003 plan §6). */
   ESTADO: KVNamespace;
   /** Durable Objects con el estado atómico (estado.ts): uno por chat y uno global. */
   CHATS: DurableObjectNamespace<EstadoChat>;

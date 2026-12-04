@@ -8,16 +8,16 @@
  * día (`EstadoGlobal`), de US$0.05 como máximo por producto (CA-10).
  */
 import type { Env } from "../env";
-import { ejecutarHerramienta, herramientasPara, type Contexto } from "../herramientas";
+import { herramientasPara, type Contexto } from "../herramientas";
 import { errorDeEsquema, type Esquema } from "../herramientas/comun";
-import { codigoDeError, conversar, crearAdaptador, ErrorModelo, type Resultado, type Uso } from "../modelo";
+import { codigoDeError, conversar, crearAdaptador, ErrorModelo, type Uso } from "../modelo";
 import { leerRespuestaOpenai, URL_OPENAI } from "../modelo/openai";
 import { pedirJson, SIN_USO } from "../modelo/tipos";
-import { normalizar } from "../normalizar";
 import { registrar, type CodigoError } from "../registro";
 import { SINONIMOS_PRODUCTOS } from "../sinonimos";
 import { instrucciones, mensajeParaModelo } from "../textos";
 import { leerTopes, liquidarGasto, PRECIOS, reservarGasto, type Topes } from "../topes";
+import { buscarConApodos } from "./aprobados";
 import { diceElApodo, estaEnElBanco, motivoDeRechazo, normalizarApodo, type Aprobados, type Producto } from "./validar";
 
 export const MODELO_POR_DEFECTO = "gpt-6.1-terra";
@@ -151,12 +151,7 @@ function leerIdea(json: string): Idea | null {
 async function probar(
   env: Env, producto: Producto, apodo: string, pregunta: string, datos: Datos, topes: Topes, reservaMicro: number, vence: number,
 ): Promise<{ paso: boolean | null; uso: Uso }> {
-  const buscar = async (argumentos: unknown): Promise<Resultado> => {
-    const buscado = String((argumentos as { texto?: unknown } | null)?.texto ?? "");
-    if (!diceElApodo(buscado, apodo)) return await ejecutarHerramienta("buscar_productos", argumentos, datos.contexto) as Resultado;
-    const resultado = await ejecutarHerramienta("buscar_productos", { texto: producto.nombre }, datos.contexto) as Resultado;
-    return { ...resultado, texto_buscado: apodo, sinonimos: [{ frase: apodo, busquedas: [normalizar(producto.nombre)] }] };
-  };
+  const buscar = (argumentos: unknown) => buscarConApodos(argumentos, { ...datos.aprobados, [apodo]: producto.id }, datos.contexto);
   const argumentos = { texto: apodo };
   const resultado = await buscar(argumentos);
   if (codigoDeError(resultado) !== undefined) return { paso: null, uso: SIN_USO };

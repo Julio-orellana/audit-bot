@@ -53,6 +53,7 @@ La base se arma como en Neon: el dueño de las tablas (`audit_app_dueno`) **no e
 | `test_consultas_contrato.py` | 001-T9: columnas y tipos de las 18 consultas según `db/consultas/CONTRATO.md` §3, y dinero con 2 decimales |
 | `test_consultas_referencia.py` | 001-T9: cada consulta da los valores de §6 sobre los casos de referencia, leída como `reportes_lector` |
 | `test_consultas_reglas.py` | 001-T9: porcentajes, inactivos, desempates, «qué se está acabando», orden de «para revisar» y búsqueda |
+| `test_consultas_bot.py` | 003 A2-10: los recortes del bot (`db/consultas/bot/`) dan las mismas filas y totales que la consulta completa, con 10 000 movimientos. Con `-s` muestra las filas antes y después |
 | `test_consultas_datos.py` | 002-T6: las tres comprobaciones de `reporte/datos.py` (rol, solo lectura y versión) y la conexión |
 | `test_consultas_registros_tardios.py` | 002 CA-14: ventana de `registros_tardios` y que no cambia las cifras del día |
 | `test_reporte_pdf.py` | 002 CA-1 a CA-5, CA-8, CA-10, CA-12 y CA-14: el PDF diario de punta a punta, con Telegram simulado. Con `GUARDAR_MUESTRAS=1` guarda las 5 muestras del diario en `reporte/muestras/` |

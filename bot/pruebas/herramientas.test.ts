@@ -306,7 +306,7 @@ describe("validación del servidor (§4.4)", () => {
   test("pendientes_revision pide de hoy − 6 a hoy", async () => {
     const { llamadas, contexto } = baseFalsa();
     await ejecutarHerramienta("pendientes_revision", {}, contexto);
-    expect(llamadas.find((l) => l.nombre === "para_revisar")?.valores).toEqual({ desde: "2026-11-13", hasta: "2026-11-19" });
+    expect(llamadas.find((l) => l.nombre === "para_revisar")?.valores).toEqual({ desde: "2026-11-13", hasta: "2026-11-19", filas: 20 });
   });
 
   test("corte y categorías se piden una sola vez por contexto", async () => {
@@ -372,7 +372,7 @@ describe("ventas acepta el id de una presentación o el de su producto base", ()
 
   test("el id de un base: una sola consulta y sin ajustes", async () => {
     const { resultado, de } = await ventas([1]);
-    expect(de("ventas_unidades_base")).toEqual([{ desde: "2026-11-18", hasta: "2026-11-18", producto_base_ids: [1] }]);
+    expect(de("ventas_unidades_base")).toEqual([{ desde: "2026-11-18", hasta: "2026-11-18", producto_base_ids: [1], producto_ids: [1], filas: 20 }]);
     expect(de("existencias")).toEqual([]);
     expect(bases(resultado)).toEqual([1]);
     expect(resultado).not.toHaveProperty("ajustes");
@@ -475,7 +475,7 @@ describe("un parámetro que no aplica se ignora y se informa en `ajustes`", () =
       { parametro: "orden", motivo: "no_aplica_con_producto_ids" },
       { parametro: "limite", motivo: "no_aplica_con_producto_ids" },
     ]);
-    expect(valores("ventas_unidades_base")).toEqual({ desde: "2026-11-18", hasta: "2026-11-18", producto_base_ids: [1] });
+    expect(valores("ventas_unidades_base")).toEqual({ desde: "2026-11-18", hasta: "2026-11-18", producto_base_ids: [1], producto_ids: [1], filas: 20 });
     expect(llamadas.map((l) => l.nombre).sort()).toEqual(["corte", "ventas_unidades_base"]);
     // El valor ignorado no vuelve: no debe parecer un dato de la base.
     expect(JSON.stringify(resultado)).not.toContain("999");
@@ -833,7 +833,8 @@ describe("ventas marca la presentación pedida (pedida: true)", () => {
       async consulta<F extends Fila>(nombre: NombreConsulta, valores?: Valores) {
         if (nombre === "ventas_unidades_base") {
           const bases = valores?.producto_base_ids as number[];
-          return filas.filter((f) => bases.includes(f.producto_base_id)).map((f) => ({ ...f, base_unidades: 10, base_importe: "100.00" })) as unknown as F[];
+          const suyas = filas.filter((f) => bases.includes(f.producto_base_id));
+          return suyas.map((f) => ({ ...f, base_unidades: 10, base_importe: "100.00", total_filas: suyas.length })) as unknown as F[];
         }
         // Como en la base: la presentación sola no trae ventas y su base se ubica con existencias.
         if (nombre === "existencias") return filas.filter((f) => (valores?.producto_ids as number[]).includes(f.producto_id)) as unknown as F[];

@@ -102,6 +102,33 @@ describe.skipIf(!CON_BASE)("contra Postgres", () => {
       }
     });
 
+    test("A2-11: con poco tiempo por delante, Postgres corta la consulta; con bastante, no se le pide nada", async () => {
+      const original = Client.prototype.query;
+      const vistos: unknown[] = [];
+      const espia = vi.spyOn(Client.prototype, "query").mockImplementation(async function (this: Client, ...args: unknown[]) {
+        if (String(args[0]).includes("set_config")) vistos.push(args[1]);
+        const texto = String(args[0]).includes("§3.2 ") ? "SELECT pg_sleep(8)" : args[0];
+        return (original as (...a: unknown[]) => Promise<unknown>).call(this, texto, ...args.slice(1));
+      } as never);
+      let ahora = 0;
+      const otro = await abrirLector(base.HYPERDRIVE.connectionString, { plazo: { vence: 20_000, reloj: () => ahora } });
+      try {
+        await otro.consulta("categorias");
+        expect(vistos).toEqual([]);
+        ahora = 20_700; // ya venció: quedan 300 ms de gracia
+        const inicio = Date.now();
+        await expect(otro.consulta("corte")).rejects.toEqual(new ErrorBase("base_tiempo_agotado", "57014"));
+        expect(Date.now() - inicio).toBeLessThan(5_000);
+        expect(vistos).toEqual([["300"]]);
+        ahora = 21_001; // sin gracia: no llega a la base
+        await expect(otro.consulta("categorias")).rejects.toEqual(new ErrorBase("base_tiempo_agotado"));
+        await expect(abrirLector(base.HYPERDRIVE.connectionString, { plazo: { vence: 0, reloj: () => 1 } })).rejects.toThrow("base_no_disponible");
+      } finally {
+        espia.mockRestore();
+        await otro.cerrar();
+      }
+    });
+
     test("la transacción es de solo lectura y corre como reportes_lector", async () => {
       // Se observa lo que ve la propia conexión, entre el BEGIN y la consulta.
       const vistos: unknown[] = [];

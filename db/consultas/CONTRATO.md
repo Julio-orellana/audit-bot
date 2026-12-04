@@ -667,6 +667,30 @@ Columnas, en este orden:
 
 Hoy la usa solo el reporte general del PDF a pedido (005), con más de 31 días; si el bot la llega a usar, la consulta se agrega a `bot/src/consultas.ts`.
 
+### 3.19 Recortes del bot (`db/consultas/bot/*.sql`) — **Cambio: nuevos (3/12/2026)**
+
+El bot muestra pocas filas de cuatro consultas que el PDF usa completas. El recorte se hace en Postgres, encima de la consulta compartida, que no cambia:
+
+```
+WITH consulta AS (
+<texto de db/consultas/NOMBRE.sql>
+)
+<texto de db/consultas/bot/NOMBRE.sql>
+```
+
+Los parámetros son los de la consulta compartida más los del recorte. Las columnas, su orden y los totales son los de la consulta completa.
+
+| Recorte | Parámetros que agrega | Filas que devuelve |
+| --- | --- | --- |
+| `perdidas.sql` | `:filas` `integer` | Las primeras `:filas` |
+| `para_revisar.sql` | `:filas` `integer` | Las primeras `:filas` |
+| `ventas_por_categoria.sql` | `:filas` `integer` (con `:limite` nulo) | Las primeras `:filas` y la primera de cada categoría, donde van sus `categoria_*` |
+| `ventas_unidades_base.sql` | `:filas` `integer`, `:producto_ids` `bigint[]` | Las primeras `:filas`, la de cada producto base y las de `:producto_ids` |
+
+El de `ventas_unidades_base.sql` agrega una columna al final, `total_filas` (`bigint`): las filas del desglose completo. Un recorte solo lee `consulta`, así que puede usar `c.*`: las columnas ya están nombradas en la consulta compartida.
+
+El PDF no los usa. Son archivos aparte, y no un `:limite` en las consultas, porque `reporte/consultas.py` exige todos los parámetros y `reporte/` no se tocaba en ese cambio.
+
 ## 4. Herramientas del bot (esquemas JSON, modo estricto)
 
 ### 4.1 Reglas
@@ -910,12 +934,12 @@ En `ventas`, `perdidas` y `resumen`, `"periodo": { … §4.2 … }` significa el
 | `buscar_productos` | — | `buscar_productos.sql`; sin coincidencia directa, además una por cada búsqueda de sinónimo (§4.6) | `texto` normalizado (§1.3), de 2 a 60 caracteres; se busca sin la «s» final |
 | `existencias` | `producto_ids` y/o `categorias` | `categorias.sql` → `existencias.sql` | Como máximo 20 ids y 10 categorías; una categoría que no existe devuelve error con los nombres válidos |
 | `existencias` | con `orden` | `existencias.sql` | `limite` de 1 a 20 (por defecto 10) |
-| `ventas` | con `producto_ids` | `ventas_unidades_base.sql`; si queda un id sin ubicar, además `existencias.sql` y otra vez `ventas_unidades_base.sql` | Como máximo 20 ids; no se combinan con `categorias`: si llegan las dos, ganan los productos (§4.5). Cada id pasa a su producto base, sin repetidos (ver abajo) |
-| `ventas` | con `categorias` | `categorias.sql` → `ventas_por_categoria.sql` | Como máximo 10 categorías; `limite` 20 |
+| `ventas` | con `producto_ids` | `ventas_unidades_base.sql` (recorte, §3.19); si queda un id sin ubicar, además `existencias.sql` y otra vez `ventas_unidades_base.sql` | Como máximo 20 ids; no se combinan con `categorias`: si llegan las dos, ganan los productos (§4.5). Cada id pasa a su producto base, sin repetidos (ver abajo) |
+| `ventas` | con `categorias` | `categorias.sql` → `ventas_por_categoria.sql` (recorte, §3.19) | Como máximo 10 categorías; `limite` 20 |
 | `ventas` | sin ninguno | `ventas_por_producto.sql` | `orden` por defecto `mas`; `limite` de 1 a 20 (por defecto 5) |
-| `perdidas` | — | `perdidas.sql` | Detalle de hasta 10 filas |
+| `perdidas` | — | `perdidas.sql` (recorte, §3.19) | Detalle de hasta 10 filas |
 | `resumen` | — | `resumen_comparado.sql` | El período anterior equivalente lo calcula `fechas.ts` |
-| `pendientes_revision` | — | `para_revisar.sql` con `:desde` = hoy − 6 y `:hasta` = hoy | — |
+| `pendientes_revision` | — | `para_revisar.sql` (recorte, §3.19) con `:desde` = hoy − 6 y `:hasta` = hoy | — |
 | todas | — | `corte.sql` (para `datos_hasta`) | — |
 
 **Cualquier id de `buscar_productos` (pedido por Julio, 29/11/2026).** El modelo no tiene que distinguir `producto_id` de `producto_base_id`:
@@ -1034,6 +1058,7 @@ Las funciones no crean dependencias, así que Postgres no rechaza ninguna migrac
 | 17 | Contrato 1.3.0 (3/12/2026): cinco hallazgos de la auditoría A1 que habían quedado para después. **A11:** el dinero es `numeric` sin precisión fija, con `round(…, 2)` (§1.2). **A10:** un porcentaje que no cabe en `integer` sale nulo, «no comparable» (§1.2 y §3.4). **A14:** la cadena de derivados sube hasta 32 niveles y detecta ciclos; sin producto base resuelto, el `monto` de la discrepancia sale nulo (§2.7). **A15:** `ventas()` y `perdidas()` reciben `llegada_desde` y `llegada_hasta`, opcionales, y `registros_tardios.sql` y `confirmadas_despues.sql` los usan (§2.3, §2.4, §3.10 y §3.15). **A18:** `resumen_por_dia.sql` y `para_revisar()` validan los límites del calendario y fallan con SQLSTATE 22023 (§1.5) | Decisiones de Julio del 3/12/2026 sobre cada hallazgo. Lo que reciben el PDF y el bot no cambia: mismas columnas, mismos nombres, mismos tipos (el dinero sigue siendo `numeric` con dos decimales) y mismos valores para todo lo que ya funcionaba. Versión menor (§5): nada se quita ni se renombra, y los parámetros nuevos son opcionales |
 | 18 | `ventas_por_dia.sql` valida sus límites igual que `resumen_por_dia.sql`: SQLSTATE 22023 con texto fijo, antes de leer tablas (§1.5 y §3.16; 3/12/2026, 001 T43) | Genera la misma serie de días y había quedado fuera de A18. Es solo un archivo de consulta: no hay migración ni cambia la versión de `reportes`. Lo que se pedía dentro del contrato devuelve lo mismo (§5) |
 | 19 | Consulta nueva `resumen_por_semana.sql` (§3.18; 3/12/2026) | 005: las ventas por semana del reporte general de más de 31 días. Los totales de la semana tienen que salir de la base (R1). Es solo un archivo de consulta sobre `reportes.resumen_diario()`: no hay migración ni cambia la versión de `reportes` |
+| 20 | Recortes del bot: `db/consultas/bot/` con cuatro archivos (§3.19; 3/12/2026, 003 T24) | Auditoría A2-10: el bot traía todas las filas y las descartaba en el Worker. Las consultas compartidas no cambian y el PDF recibe lo mismo. No hay migración ni cambia la versión de `reportes` |
 
 ## 7. Historial de versiones
 

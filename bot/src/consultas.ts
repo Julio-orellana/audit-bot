@@ -29,12 +29,25 @@ import resumen_por_dia from "../../db/consultas/resumen_por_dia.sql";
 import ventas_por_categoria from "../../db/consultas/ventas_por_categoria.sql";
 import ventas_por_producto from "../../db/consultas/ventas_por_producto.sql";
 import ventas_unidades_base from "../../db/consultas/ventas_unidades_base.sql";
+import recorte_para_revisar from "../../db/consultas/bot/para_revisar.sql";
+import recorte_perdidas from "../../db/consultas/bot/perdidas.sql";
+import recorte_ventas_por_categoria from "../../db/consultas/bot/ventas_por_categoria.sql";
+import recorte_ventas_unidades_base from "../../db/consultas/bot/ventas_unidades_base.sql";
 
-/** El texto de cada .sql, tal como está en el repositorio. */
+/**
+ * CONTRATO §3.19: la consulta compartida, sin cambiarla, y encima el recorte del bot. Las
+ * filas que sobran no salen de Postgres, y los totales son los de la consulta completa (A2-10).
+ */
+const recortar = (compartida: string, recorte: string) => `WITH consulta AS (\n${compartida}\n)\n${recorte}`;
+
+/** El texto de cada .sql, tal como está en el repositorio; los cuatro últimos, con su recorte. */
 export const TEXTOS_SQL = {
-  buscar_productos, categorias, compras_desde, confirmadas_despues, corte, existencias, info, para_revisar,
-  perdidas, registros_tardios, resumen, resumen_comparado, resumen_por_dia,
-  ventas_por_categoria, ventas_por_producto, ventas_unidades_base,
+  buscar_productos, categorias, compras_desde, confirmadas_despues, corte, existencias, info,
+  registros_tardios, resumen, resumen_comparado, resumen_por_dia, ventas_por_producto,
+  para_revisar: recortar(para_revisar, recorte_para_revisar),
+  perdidas: recortar(perdidas, recorte_perdidas),
+  ventas_por_categoria: recortar(ventas_por_categoria, recorte_ventas_por_categoria),
+  ventas_unidades_base: recortar(ventas_unidades_base, recorte_ventas_unidades_base),
 } as const;
 
 export type NombreConsulta = keyof typeof TEXTOS_SQL;

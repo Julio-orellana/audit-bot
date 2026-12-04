@@ -9,7 +9,7 @@ import {
   TIPOS, traducir, type NombreConsulta,
 } from "../src/consultas";
 
-// Los parámetros de cada consulta según db/consultas/CONTRATO.md §3.
+// Los parámetros de cada consulta según db/consultas/CONTRATO.md §3, con los del recorte del bot (§3.19).
 const PARAMETROS_DEL_CONTRATO: Record<NombreConsulta, string[]> = {
   info: [],
   corte: [],
@@ -17,12 +17,12 @@ const PARAMETROS_DEL_CONTRATO: Record<NombreConsulta, string[]> = {
   resumen_comparado: ["desde", "hasta", "desde_ant", "hasta_ant"],
   resumen_por_dia: ["desde", "hasta"],
   ventas_por_producto: ["desde", "hasta", "orden", "limite"],
-  ventas_unidades_base: ["desde", "hasta", "producto_base_ids"],
-  ventas_por_categoria: ["desde", "hasta", "categoria_ids", "limite"],
-  perdidas: ["desde", "hasta"],
+  ventas_unidades_base: ["desde", "hasta", "producto_base_ids", "producto_ids", "filas"],
+  ventas_por_categoria: ["desde", "hasta", "categoria_ids", "limite", "filas"],
+  perdidas: ["desde", "hasta", "filas"],
   confirmadas_despues: ["desde_evento", "hasta_evento"],
   existencias: ["producto_ids", "categoria_ids", "orden", "limite"],
-  para_revisar: ["desde", "hasta"],
+  para_revisar: ["desde", "hasta", "filas"],
   buscar_productos: ["texto"],
   categorias: [],
   compras_desde: ["desde"],
@@ -177,7 +177,8 @@ describe("db/consultas incrustadas", () => {
     for (const [, funcion] of codigo.matchAll(/\breportes\.([a-z_]+)/g)) expect(FUNCIONES.has(funcion!)).toBe(true);
     expect(codigo).not.toMatch(/\b(public|pg_catalog|information_schema)\s*\./);
     expect(codigo).not.toMatch(/\b(inventario_|auth_)\w*/);
-    expect(codigo).not.toMatch(/(SELECT|,)\s*([a-z_]+\.)?\*/i);
+    // El recorte del bot sí toma todas las columnas de la consulta compartida, que ya las nombra (§3.19).
+    expect(codigo.replace(/SELECT c\.\*(?=[\s\S]*FROM consulta AS c\b)/, "SELECT")).not.toMatch(/(SELECT|,)\s*([a-z_]+\.)?\*/i);
     // El $n más alto es el número de parámetros distintos.
     const marcadores = [...cargar(nombre).sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1]));
     expect(Math.max(0, ...marcadores)).toBe(PARAMETROS_DEL_CONTRATO[nombre].length);

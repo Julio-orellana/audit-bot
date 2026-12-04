@@ -5,7 +5,7 @@
 1. **Bot.** Reconoce la intención «pdf» (por el diccionario, como las intenciones cerradas) y llama a la herramienta nueva `pedir_pdf` con `{producto_ids | categorias, periodo}`.
 2. **Servidor.**
    - Valida con las mismas reglas de `ventas` y resuelve el período a fechas.
-   - Aplica los topes R3 en KV.
+   - Aplica los topes R3 en el objeto global (003 plan §6).
    - Calcula `destino_ref = base64url(HMAC-SHA256(PDF_FIRMA_SECRETO, chat_id))[:22]`.
    - Pone en `emitido` la hora de ese momento, en UTC (§1.1).
    - Firma todas las entradas: `firma = HMAC(PDF_FIRMA_SECRETO, entradas ordenadas)`.

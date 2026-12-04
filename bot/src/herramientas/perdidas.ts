@@ -31,19 +31,20 @@ export async function ejecutar({ periodo }: Argumentos, contexto: Contexto) {
   const periodo_resuelto = resolver(periodo, contexto.ahora);
   const ajustes = ajustesDePeriodo(periodo);
   const [filas, datos_hasta] = await Promise.all([
-    contexto.consultor.consulta("perdidas", { desde: periodo_resuelto.desde, hasta: periodo_resuelto.hasta }),
+    contexto.consultor.consulta("perdidas", { desde: periodo_resuelto.desde, hasta: periodo_resuelto.hasta, filas: MAX_DETALLE }),
     contexto.datosHasta(),
   ]);
   const primera = filas[0];
   // Sin filas no hubo pérdidas (§3.9): los totales son cero, no se calculan aquí.
+  const total_filas = (primera?.total_filas as number | undefined) ?? 0;
   return conAjustes({
     periodo_resuelto,
     total_perdida: primera?.total_perdida ?? "0.00",
     total_mermas: primera?.total_mermas ?? "0.00",
     total_faltantes: primera?.total_faltantes ?? "0.00",
-    total_filas: (primera?.total_filas as number | undefined) ?? 0,
+    total_filas,
     detalle: filas.slice(0, MAX_DETALLE).map((f) => columnas(f, COLUMNAS)),
-    recortado: filas.length > MAX_DETALLE,
+    recortado: total_filas > MAX_DETALLE,
     datos_hasta,
   }, ajustes);
 }

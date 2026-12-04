@@ -47,6 +47,8 @@ export interface EntradaIntencion {
   readonly orden?: "mas" | "menos";
   /** La pista se quita si la frase además habla de pérdida («pisto en pérdidas»). */
   readonly cedeAntePerdidas?: boolean;
+  /** La pista se quita si la frase además saluda o agradece («hola, ¿todo bien?»). */
+  readonly cedeAnteSaludo?: boolean;
   readonly nota?: string;
 }
 
@@ -263,7 +265,7 @@ export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
     cedeAntePerdidas: true,
   },
   {
-    frases: normalizadas("cuánto se ganó", "cuánto quedó", "lo que queda limpio", "utilidad", "ganancia"),
+    frases: normalizadas("cuánto se ganó", "cuánto quedó", "cuánto nos quedó", "lo que queda limpio", "utilidad", "ganancia"),
     // Sin «del día»: eso se leía como una fecha y el modelo mandaba periodo hoy (V03).
     significado: "Ganancia",
     funcion: "resumen",
@@ -289,6 +291,12 @@ export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
     ),
     significado: "Para revisar",
     funcion: "pendientes_revision",
+  },
+  {
+    frases: normalizadas("todo bien"),
+    significado: "Para revisar: pregunta si hay algo pendiente, no es un saludo",
+    funcion: "pendientes_revision",
+    cedeAnteSaludo: true,
   },
   {
     // P05: lo que faltó en un conteo es un faltante, y va en «Para revisar» (no es lo que queda).
@@ -319,7 +327,7 @@ export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
     nota: "Sin producto ni categoría.",
   },
   {
-    frases: normalizadas("lo que menos sale", "lo que no se vende"),
+    frases: normalizadas("lo que menos sale", "lo que no se vende", "qué se está quedando"),
     significado: "Ranking inverso",
     funcion: "ventas",
     orden: "menos",
@@ -453,6 +461,9 @@ const CONTRA_LA_ANTEPASADA = {
 } as const;
 const COMPARADO_CON = new Set(["que", "con", "contra"]);
 
+/** Con estas frases, seguidas de «de», preguntan lo que sobra y no la ganancia. */
+const FRASES_CUANTO_QUEDO: ReadonlySet<string> = new Set(normalizadas("cuánto quedó", "cuánto nos quedó"));
+const SALUDOS = /\b(?:hola|buen[oa]s|saludos|gracias)\b/;
 /** Con estas frases, seguidas de «de» y un producto o categoría, preguntan cuánto queda. */
 const FRASES_COMO_VAMOS: ReadonlySet<string> = new Set(normalizadas("cómo vamos", "qué tal vamos"));
 /** «¿cómo va la X?»: con cualquier X que no sea la venta del día, es este mes (decisión de Julio, 30/11). */
@@ -629,6 +640,16 @@ function sinCategoriaCompletada(
 }
 
 /**
+ * «¿faltan cervezas?» (P05): lo que hay para revisar no se filtra por producto. Con la pista de
+ * la categoría, el modelo consultaba las existencias.
+ */
+function sinProductoPorRevisar(encontradas: Coincidencia[]): Coincidencia[] {
+  const intenciones = encontradas.filter(c => c.clase === "intencion");
+  const soloRevisar = intenciones.length > 0 && intenciones.every(c => c.entrada.funcion === "pendientes_revision");
+  return soloRevisar ? encontradas.filter(c => c.clase !== "producto") : encontradas;
+}
+
+/**
  * Quita o cambia las pistas que el resto de la frase contradice. Compara entradas de
  * cualquier clase (el período de «cómo va» depende de si nombran un producto), así que
  * recibe las coincidencias de todas. Las palabras de la pista quitada no pasan a otra.
@@ -638,9 +659,9 @@ function sinContradicciones(
 ): Coincidencia[] {
   // El orden importa: un «puro» o un «litro» descartado ya no cuenta como producto.
   const cubiertas = posicionesCubiertas(todas);
-  const encontradas = sinCategoriaCompletada(
+  const encontradas = sinProductoPorRevisar(sinCategoriaCompletada(
     sinLitroDeOtro(sinPuroIntensificador(todas, texto, trasComa, cubiertas), texto, cubiertas), texto, trasComa,
-  );
+  ));
   const productos = encontradas.filter(esDeProducto);
   const hablaDePerdidas = encontradas.some(c => c.clase === "intencion" && c.entrada.funcion === "perdidas");
   const diceFecha = (sinContar: readonly string[] = []) =>
@@ -659,7 +680,7 @@ function sinContradicciones(
   };
   /** «¿cuánto quedó de Corona?», «¿cuánto quedó de Bacardí?»: pregunta lo que sobra. */
   const preguntaLoQueSobra = (c: Coincidencia) => {
-    if (diceOtroDia || c.frase !== n("cuánto quedó") || texto[c.fin] !== "de") return false;
+    if (diceOtroDia || !FRASES_CUANTO_QUEDO.has(c.frase) || texto[c.fin] !== "de") return false;
     const sigue = siguienteNombre(texto, c.fin);
     return productos.some(p => p.inicio === sigue || p.inicio === c.fin + 1) || nombreDesconocido(texto, sigue, cubiertas);
   };
@@ -678,6 +699,7 @@ function sinContradicciones(
       if (c.entrada.clave === "NO_DISPONIBLE" && hablaDelEnvio) return [];
       if (c.entrada.funcion === "pedir_pdf" && (hablaDelEnvio || preguntaPorPdf) && !pideOtro) return [];
       if (c.entrada.cedeAntePerdidas && hablaDePerdidas) return [];
+      if (c.entrada.cedeAnteSaludo && SALUDOS.test(texto.join(" "))) return [];
       if (preguntaLoQueSobra(c)) return [{ ...c, entrada: { frases: c.entrada.frases, ...CUANTO_QUEDO_DE } }];
       if (c.entrada.funcion !== "resumen" || productos.length === 0) return [c];
       return [{ ...c, entrada: { frases: c.entrada.frases, ...DINERO_DE_UN_PRODUCTO } }];

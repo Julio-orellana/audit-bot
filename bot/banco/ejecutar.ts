@@ -631,6 +631,11 @@ export async function ejecutarCaso(
     break;
   }
   final ??= sinCorregir;
+  // Si el servidor ya hizo la búsqueda que se espera, al modelo le toca contestar, no repetirla (V22-d).
+  if (esperada === "buscar_productos" && final?.tipo === "texto" && salidaDelModelo(final, []).tipo === "texto_libre") {
+    const hecha = historial.find(m => m.rol === "busqueda_previa" && compararLlamada((caso as Datos).esperado, m.llamada, catalogo, ahora).length === 0);
+    if (hecha?.rol === "busqueda_previa") final = { tipo: "herramienta", llamada: hecha.llamada };
+  }
   const ms = reloj() - inicio;
 
   const obtenida: NombreHerramienta | "ninguna" = final?.tipo === "herramienta" ? final.llamada.nombre : "ninguna";

@@ -410,6 +410,14 @@ describe("lo que el servidor hace antes y después del modelo, como en el Worker
     expect(await ejecutarCaso(terco, caso("V20-a"), banco, catalogo)).toMatchObject({ ok: false, rondas: 3, diferencias: ["categorias"] });
   });
 
+  test("V22-d: si el servidor ya hizo la búsqueda esperada, contestar con ella vale; aclarar o saludar, no", async () => {
+    const conTexto = (texto: string): Modelo => ({ nombre: "texto", responder: async () => ({ tipo: "texto", texto }) });
+    expect(await ejecutarCaso(conTexto("No encontré Old Parr litro."), caso("V22-d"), banco, catalogo)).toMatchObject({ ok: true, rondas: 1 });
+    expect((await ejecutarCaso(conTexto("ACLARAR"), caso("V22-d"), banco, catalogo)).ok).toBe(false);
+    // Bacardí no está en el diccionario: nadie lo ha buscado.
+    expect((await ejecutarCaso(conTexto("No encontré Bacardí."), caso("V22-e"), banco, catalogo)).ok).toBe(false);
+  });
+
   test("C09-g pasa mande el modelo Cervezas, Cubetazos o las dos: el grupo lo completa el servidor", async () => {
     for (const categorias of [["Cervezas"], ["Cubetazos"], ["Cervezas", "Cubetazos"]]) {
       const argumentos = { producto_ids: null, categorias, periodo: completarPeriodo({ tipo: "esta_semana" }) };

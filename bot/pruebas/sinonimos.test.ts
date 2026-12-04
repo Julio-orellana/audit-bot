@@ -168,6 +168,25 @@ const pistasDe = (texto: string) => {
   };
 };
 
+// Los casos del banco que Luna fallaba siempre (4/12/2026).
+describe("pistas de V03-c, V16-c, P03-e y P05-c", () => {
+  test.each([
+    ["¿cuánto nos quedó?", ["resumen"]],
+    ["¿cuánto nos quedó de Corona?", ["existencias"]],
+    ["¿qué se está quedando?", ["ventas"]],
+    ["¿todo bien?", ["pendientes_revision"]],
+    ["hola, ¿todo bien?", []],
+    ["todo bien, gracias", []],
+    ["¿faltan cervezas?", ["pendientes_revision"]],
+  ])("%s", (texto, funciones) => expect(pistasDe(texto).funciones).toEqual(funciones));
+
+  test("lo que hay para revisar no lleva la pista del producto; con otra intención, sí", () => {
+    expect(pistasDe("¿faltan cervezas?").productos).toEqual([]);
+    expect(pistasDe("¿faltó Gallo?").productos).toEqual([]);
+    expect(pistasDe("¿faltan cervezas o cuántas hay?").productos).toEqual([["Cervezas"]]);
+  });
+});
+
 // Una prueba por cada pista que contradecía una fila de banco-preguntas.md §4 a §7.
 describe("pistas corregidas (29/11/2026)", () => {
   test("«la otra semana pasada» es la antepasada, nunca el futuro (T26)", () => {

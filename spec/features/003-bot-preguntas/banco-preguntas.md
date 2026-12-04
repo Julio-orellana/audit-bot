@@ -67,16 +67,16 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | --- | --- | --- |
 | pisto, cuánto se hizo, cuánto entró, cuánto cayó, la venta, la caja, cuánto se vendió | Lo que vendió, **y también** la ganancia (la palabra es ambigua; se dan las dos). Si la frase habla de pérdida («pisto en pérdidas»), vale solo `perdidas` | `resumen` |
 | esas frases, y las dos filas siguientes, **con un producto o categoría** («¿cuánto se vendió de Corona?», «pisto de chelas») | Lo vendido de ese producto o categoría: `resumen` es de todo el negocio y no filtra. `ventas` da unidades e importe, no la ganancia | `ventas` con ese filtro |
-| cuánto se ganó, cuánto quedó, lo que queda limpio, utilidad, ganancia | Ganancia. El período es el que dijo el dueño; si no dijo cuándo, nulo | `resumen` |
+| cuánto se ganó, cuánto quedó, cuánto nos quedó, lo que queda limpio, utilidad, ganancia | Ganancia. El período es el que dijo el dueño; si no dijo cuándo, nulo | `resumen` |
 | cómo nos fue, cómo estuvo, cómo amaneció, qué tal la noche | Resumen completo | `resumen` |
 | se quebró, se rompió, se perdió, se pierde, se ha perdido, se botó, en quebrados, mermas, pérdida | Lo que se perdió | `perdidas` |
-| clavo, clavos, algo raro, algo chueco, movidas, qué hay que revisar, algo que revisar, borraron | Para revisar | `pendientes_revision` |
+| clavo, clavos, ¿todo bien? (sin un saludo ni un «gracias»), algo raro, algo chueco, movidas, qué hay que revisar, algo que revisar, borraron | Para revisar | `pendientes_revision` |
 | faltó, faltaron, faltan, falta producto, faltante, faltantes, cuadró, no cuadra, cuadra el conteo | Faltantes del conteo: van en «Para revisar» (P05) | `pendientes_revision` |
 | hay, quedan, tenemos, en bodega, cuánto queda | Existencias | `existencias`. Con un producto, primero `buscar_productos`; si no lo encuentra, se dice y no se consultan existencias (C07) |
 | ¿cómo vamos de…?, ¿qué tal vamos de…? **seguidos de un producto o categoría** («¿cómo vamos de gaseosas?»), sin otra fecha que «hoy» | Cuánto queda; no es una venta ni lleva período | `existencias` |
 | se está acabando, qué hay que pedir, qué hay que comprar, qué falta comprar | Existencias más bajas | `existencias` con `orden = menos` |
 | lo más vendido, lo que más sale, qué jala más | Ranking | `ventas` sin producto, `orden = mas` |
-| lo que menos sale, lo que no se vende | Ranking inverso | `ventas` sin producto, `orden = menos` |
+| lo que menos sale, lo que no se vende, qué se está quedando | Ranking inverso | `ventas` sin producto, `orden = menos` |
 | a cuánto lo vendemos, qué precio tiene | Precio actual | `buscar_productos` (devuelve el precio) |
 
 | Lo que dicen | Período que resuelve el servidor |
@@ -256,6 +256,18 @@ El PDF también la recibía, hasta que entró el PDF a pedido (005, 3/12). Ahora
 | Excel: la frase fija, sin herramientas | `C09-k` |
 
 Los casos de estado llevan `pdf_en_curso` y son los únicos textos repetidos del banco. Los contesta el servidor: si la pregunta llega al modelo, el caso falla. «Todo» y «todos los productos» (`C03-f` y `C03-g`) y los de «en pdf» (`C03-i` a `C03-l` y `C09-y`) también los resuelve el servidor. Por eso estos 15 casos no miden a Luna.
+
+### Casos que Luna fallaba siempre (4/12/2026)
+
+Diagnóstico con el informe del conjunto `completo` de `gpt-6-luna` (207 de 212). Ninguno se dejó como límite del modelo; falta medirlos otra vez con el modelo real.
+
+| Caso | Qué contestó Luna | Causa | Qué se hizo |
+| --- | --- | --- | --- |
+| `V03-c` «¿cuánto nos quedó?» | `ACLARAR` | El diccionario solo tenía «cuánto quedó» | Frase agregada. Seguida de «de» y un producto es lo que sobra, como «cuánto quedó de…» |
+| `V16-c` «¿qué se está quedando?» | `existencias`, de menos a más | No estaba en el diccionario y se parece a «qué se está acabando» | Frase agregada al ranking inverso |
+| `V22-d` «¿a cuánto vendemos el Old Parr litro?» | Que no lo encontró | **La calificación estaba mal:** el servidor ya había hecho esa búsqueda y el banco exigía repetirla | El ejecutor da por buena la búsqueda del servidor si el modelo contesta con ella |
+| `P03-e` «¿todo bien?» | `SALUDO` | No estaba en el diccionario | Frase agregada a «Para revisar». Con un saludo o un «gracias» no cuenta |
+| `P05-c` «¿faltan cervezas?» | `existencias` de Cervezas | La pista de la categoría competía con la de «faltan» | Si solo preguntan por lo que hay para revisar, no va la pista del producto |
 
 **Antes de la primera ronda** el ejecutor hace lo mismo que el Worker: si las pistas dicen «busque «X»» y no son ambiguas, la búsqueda previa del servidor va en el contexto del modelo. Y una llamada con una categoría que no es del catálogo recibe el error del servidor (válidas y sugeridas), para que el modelo la corrija en la ronda siguiente.
 

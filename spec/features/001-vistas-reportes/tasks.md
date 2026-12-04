@@ -133,6 +133,11 @@ Sesión de `cc/001-sql-130`. Decisiones de Julio del 3/12/2026 sobre cada hallaz
   - [ ] Bot: `bot/src/plantilla.ts` sigue escribiendo la frase sin el monto.
 - [x] T43. **Hecho (3/12/2026):** misma validación que `resumen_por_dia.sql`, sin migración (CONTRATO §1.5 y §3.16; pruebas en `test_reportes_auditoria_a1_1_3_0.py`). `ventas_por_dia.sql` (005) generaba la misma serie de días que `resumen_por_dia.sql` y no validaba sus límites: la tarea de A18 nombraba solo `resumen_por_dia` y `para_revisar`. La usa solo el PDF a pedido, que no deja pasar de 92 días.
 
+### Correcciones de la auditoría A4b (3/12/2026), sin migración
+
+- [x] T48. `db/migraciones/README.md`: la plantilla del encabezado de las migraciones y el bloque que exige la ACL del contrato (el dueño y el lector con `EXECUTE` sin opción de delegar) **antes** de sustituir funciones (hallazgo 17). Se aplica desde la próxima migración; `1.3.0.sql` no se edita y su caso queda documentado ahí. Pruebas: `db/pruebas/test_migraciones_plantilla.py`.
+- [x] T49. Consultas, sin cambiar ninguna función ni la versión de `reportes`: `inventario_bajo.sql` (CONTRATO §3.19; hallazgos 03 y 06), `asuntos_para_revisar.sql` (§3.20) y las columnas `mejor_dia`, `peor_dia`, `sin_ventas`, `dias_sin_ventas` y `mejor_semana` (§3.5, §3.16 y §3.18; hallazgo 16).
+
 ### En Neon (lo hace Claude en el chat; Julio repite la comparación)
 
 - [x] **1.3.0 en producción, 3/12/2026, 12:31 de Guatemala** (aplicada por Claude en el chat): huella idéntica, el lector ejecuta 10 de 10 y los resultados son iguales a los de la 1.2.0.

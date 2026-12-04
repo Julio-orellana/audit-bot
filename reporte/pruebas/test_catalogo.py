@@ -130,7 +130,11 @@ class Corrida:
         return self.salida.getvalue()
 
     def se_guarda(self) -> bool:
-        return self.salida_github.read_text() == "guardar=true\n"
+        return self.salida_github.read_text() in ("guardar=true\n", "guardar=true\nnuevos=true\n")
+
+    def nuevos(self) -> str:
+        archivo = self.estado.with_name(catalogo.NUEVOS)
+        return archivo.read_text() if archivo.exists() else ""
 
     def guardado(self) -> catalogo.Estado:
         estado, motivo = catalogo.leer_estado(self.estado, TOKEN)
@@ -165,6 +169,13 @@ def test_ca1_producto_nuevo_con_su_categoria_y_su_base(con_lista):
     afirmar('• "Agua mineral de prueba" · categoría: Gaseosas de prueba · producto base: es él mismo '
             "(lleva sus propias existencias)" in aviso, "el producto base, con su categoría")
     afirmar("2 cambios desde la revisión del sábado 28 de noviembre." in aviso, "desde cuándo")
+
+
+def test_004b_los_ids_nuevos_quedan_en_un_archivo_y_no_en_la_salida(con_lista):
+    afirmar(con_lista.nuevos() == "" and "nuevos" not in con_lista.salida_github.read_text(), "sin nuevos, nada")
+    con_lista(DOMINGO, filas=lista(CERVEZA, CUBETAZO, GASEOSA, JUGO, p(57, "Ron de prueba"), p(58, "Té de prueba", activo=False)))
+    afirmar_igual(con_lista.nuevos(), "57", "solo el id del activo")
+    afirmar_igual(con_lista.salida_github.read_text(), "guardar=true\nnuevos=true\n", "la salida no lleva ids")
 
 
 def test_un_producto_nuevo_desactivado_lo_dice(con_lista):

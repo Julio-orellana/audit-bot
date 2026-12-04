@@ -13,6 +13,7 @@
  *        herramientas → guarda de cifras → envío (partido si pasa de 4096) → gasto y registro.
  *        Si se acaba el tiempo con resultados en mano (no solo de buscar_productos), se
  *        envía la plantilla con ellos y un aviso de que puede faltar información.
+ *   POST /interno/proponer: lo llama el flujo diario con los productos nuevos (004, catalogo/interno.ts).
  *   Cualquier otra ruta o método → 404.
  *
  * Una nota de voz se transcribe y espera a que el dueño toque un botón (007, voz.ts); el toque
@@ -26,6 +27,7 @@
  * (002, despachar.ts) o revisa el inventario (006, inventario_bajo.ts).
  */
 import { guardarAclaracion, type Opcion } from "./aclaracion";
+import { atenderProponer, ENCABEZADO_INTERNO, RUTA_PROPONER } from "./catalogo/interno";
 import { CRON_REPORTE, despacharReporte } from "./despachar";
 import { chatsAutorizados } from "./destinatarios";
 import type { Env } from "./env";
@@ -292,6 +294,11 @@ async function contestarTexto(turno: Turno, mensaje: string | undefined, cargo: 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const { pathname } = new URL(request.url);
+    if (request.method === "POST" && pathname === RUTA_PROPONER) {
+      if (await secretoValido(request.headers.get(ENCABEZADO_INTERNO), env.INTERNO_SECRETO?.trim())) return atenderProponer(env, await leerCuerpo(request));
+      registrar({ evento: "secreto_invalido" });
+      return vacia(401);
+    }
     if (request.method !== "POST" || pathname !== RUTA_WEBHOOK) return vacia(404);
 
     if (!(await secretoValido(request.headers.get(ENCABEZADO_SECRETO), env.TELEGRAM_WEBHOOK_SECRET))) {

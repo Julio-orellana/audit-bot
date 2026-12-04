@@ -39,7 +39,9 @@ nada: su registro queda en WARNING o más alto desde que arranca, igual que
 en el diario y en el PDF a pedido.
 
 Al terminar bien escribe `guardar=true` en `GITHUB_OUTPUT` para que el flujo
-guarde la lista en la caché.
+guarde la lista en la caché y, si hay productos nuevos,
+`nuevos=true`. Sus ids quedan en un archivo del runner (`NUEVOS`), no en la
+salida: GitHub la mostraría en el registro, que es público.
 """
 
 from __future__ import annotations
@@ -81,6 +83,7 @@ from reporte.telegram import LARGO_MENSAJE, Telegram
 from reporte.textos import dia_mes, plural
 
 ESTADO = Path(__file__).resolve().parent / "estado" / "catalogo.bin"  # la ruta que cachea el flujo
+NUEVOS = "nuevos.txt"  # al lado de ESTADO; no va a la caché
 VERSION_ESTADO = 1  # si cambian los campos guardados, se sube y la lista se reinicia
 
 CATALOGO_NEGADO = f"La revisión del catálogo {ADMIN_FUERA_DE_LA_LISTA}"
@@ -414,11 +417,14 @@ def _causa(error: Exception) -> str:
     return str(error) if isinstance(error, ErrorCatalogo) else causa_segura(error)
 
 
-def _marcar_para_guardar(entorno: Mapping[str, str]) -> None:
+def _marcar_para_guardar(entorno: Mapping[str, str], cambios: Sequence[Cambio], estado: Path) -> None:
     salida = entorno.get("GITHUB_OUTPUT")
     if salida:
+        nuevos = [str(c.producto.producto_id) for c in cambios if c.tipo == NUEVO and c.producto.activo]
+        if nuevos:  # los lee `reporte/apodos.py` (004-b)
+            estado.with_name(NUEVOS).write_text(",".join(nuevos), encoding="utf-8")
         with open(salida, "a", encoding="utf-8") as f:
-            f.write("guardar=true\n")
+            f.write("guardar=true\n" + ("nuevos=true\n" if nuevos else ""))
 
 
 def _enviar(telegram: Telegram, chat: str, textos_: Iterable[str]) -> None:
@@ -481,7 +487,7 @@ def main(
 
         # Solo ahora: si el aviso no salió, la lista anterior se queda y se vuelve a avisar.
         guardar_estado(args.estado, token, Estado(hoy, actuales))
-        _marcar_para_guardar(entorno)
+        _marcar_para_guardar(entorno, cambios, args.estado)
     except Exception as error:  # noqa: BLE001 — cualquier falla avisa a Julio, sin traza (R7)
         causa = _causa(error)
         registro(f"catálogo: no se pudo revisar: {causa}.")

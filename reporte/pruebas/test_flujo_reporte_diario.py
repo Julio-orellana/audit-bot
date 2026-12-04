@@ -24,7 +24,12 @@ FLUJO = RAIZ / ".github" / "workflows" / "reporte-diario.yml"
 SECRETOS = {"REPORTES_DATABASE_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_IDS", "TELEGRAM_CHAT_ID_ADMIN"}
 # El catálogo recibe la lista de chats solo para comprobar que el de administrador está en ella
 # (decisión de Julio, 3/12/2026): `reporte/catalogo.py` le escribe solo a ese chat (004 CA-3).
-SECRETOS_POR_PASO = {"Generar y enviar": SECRETOS, "Revisar el catálogo": SECRETOS}
+# Los apodos no reciben la base ni los chats de los dueños: solo ids, el bot y el aviso a Julio (004-b).
+SECRETOS_POR_PASO = {
+    "Generar y enviar": SECRETOS,
+    "Revisar el catálogo": SECRETOS,
+    "Pedir apodos para los productos nuevos": {"BOT_INTERNO_URL", "INTERNO_SECRETO", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID_ADMIN"},
+}
 
 
 @pytest.fixture(scope="module")
@@ -159,12 +164,13 @@ def test_sin_modo_depuracion_que_muestre_comandos(pasos):
 RECUPERAR = "Recuperar la lista de productos conocidos"
 REVISAR = "Revisar el catálogo"
 GUARDAR = "Guardar la lista de productos conocidos"
-DEL_CATALOGO = [RECUPERAR, REVISAR, GUARDAR]
+APODOS = "Pedir apodos para los productos nuevos"
+DEL_CATALOGO = [RECUPERAR, REVISAR, GUARDAR, APODOS]
 
 
 def test_el_catalogo_va_despues_del_reporte_y_de_sus_marcas(pasos):
     nombres = [p.get("name") for p in pasos]
-    afirmar_igual(nombres[-3:], DEL_CATALOGO, "los tres últimos pasos, en orden")
+    afirmar_igual(nombres[-4:], DEL_CATALOGO, "los cuatro últimos pasos, en orden")
     ultima_marca = SUBIDAS[idempotencia.MARCAS]
     afirmar(nombres.index("Generar y enviar") < nombres.index(ultima_marca) < nombres.index(RECUPERAR),
             "después de enviar y de guardar las marcas")
@@ -174,7 +180,7 @@ def test_una_falla_del_catalogo_no_pone_en_rojo_el_envio(pasos):
     for paso in pasos:
         if paso.get("name") in DEL_CATALOGO:
             afirmar(paso.get("continue-on-error") is True, "el paso no tumba el flujo")
-            afirmar(0 < paso["timeout-minutes"] <= 3, "ni lo deja sin tiempo")
+            afirmar(0 < paso["timeout-minutes"] <= (5 if paso["name"] == APODOS else 3), "ni lo deja sin tiempo")
         else:
             afirmar("continue-on-error" not in paso, "las fallas del reporte siguen en rojo")
 
@@ -214,6 +220,13 @@ def test_la_lista_vive_en_la_cache_y_no_en_el_repositorio(pasos):
                   "solo si la revisión terminó bien")
     afirmar(_paso(pasos, REVISAR)["id"] == "catalogo", "el id que usa la condición")
     afirmar("reporte/estado/" in (RAIZ / ".gitignore").read_text().splitlines(), "ignorada por git")
+
+
+def test_los_apodos_solo_se_piden_si_hay_productos_nuevos_y_sin_mostrar_sus_ids(pasos):
+    paso = _paso(pasos, APODOS)
+    afirmar_igual(paso["if"], "${{ !cancelled() && steps.catalogo.outputs.nuevos == 'true' }}", "solo con productos nuevos")
+    afirmar("outputs" not in str(paso["env"]), "los ids van en un archivo: GitHub muestra `env` en el registro público")
+    afirmar_igual(paso["run"].strip(), "python -m reporte.apodos", "pide los apodos")
 
 
 def test_el_flujo_no_hace_commits(flujo, pasos):

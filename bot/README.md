@@ -272,6 +272,21 @@ npx --no-install wrangler deploy --env produccion
 
 Usa también `GITHUB_DISPATCH_TOKEN`, el mismo del reporte diario. Sin alguno de los dos, el bot no llama a GitHub y Julio recibe el aviso. Con valores distintos no hay aviso: el flujo termina sin enviar nada y el PDF no llega.
 
+## Propuesta de apodos (004)
+
+Cuando el catálogo tiene productos nuevos, el flujo diario manda sus ids a `POST /interno/proponer` y Julio recibe una propuesta de apodos por cada uno. Por ahora es solo un texto: nada se aprueba solo. Detalles: `spec/features/004-catalogo-vivo/plan.md` §1.2.
+
+`INTERNO_SECRETO` tiene que ser **el mismo valor** en el Worker y en GitHub. `BOT_INTERNO_URL` es la dirección completa, con `https://` y `/interno/proponer`; va como secreto porque el registro de Actions es público.
+
+```bash
+openssl rand -hex 32                                                       # el valor, para los dos sitios
+npx --no-install wrangler secret put INTERNO_SECRETO --env produccion      # lo pide en la terminal
+gh secret set INTERNO_SECRETO                                              # el mismo valor
+gh secret set BOT_INTERNO_URL                                              # https://…/interno/proponer
+```
+
+Sin esos dos secretos en GitHub, el flujo no llama al bot y no avisa nada. El modelo es `gpt-6.1-terra`; para cambiarlo se define `MODELO_PROPUESTA` en `wrangler.toml`. Usa `OPENAI_API_KEY`.
+
 ## Seguridad: auditoría A2 (29/11/2026)
 
 Lo que se corrigió antes de abrir el bot a los dueños. El detalle de cada regla está en `spec/features/003-bot-preguntas/` (spec R1 a R6; plan §2, §5 y §6).

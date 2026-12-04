@@ -198,3 +198,16 @@ jobs:
         with:
           path: reporte/estado/catalogo.bin
           key: catalogo-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # 004-b: el bot propone apodos para los productos nuevos. Aquí solo van
+      # sus ids; los nombres los lee el bot y se los manda a Julio por Telegram.
+      - name: Pedir apodos para los productos nuevos
+        if: ${{ !cancelled() && steps.catalogo.outputs.nuevos == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          BOT_INTERNO_URL: ${{ secrets.BOT_INTERNO_URL }}
+          INTERNO_SECRETO: ${{ secrets.INTERNO_SECRETO }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID_ADMIN: ${{ secrets.TELEGRAM_CHAT_ID_ADMIN }}
+        run: python -m reporte.apodos

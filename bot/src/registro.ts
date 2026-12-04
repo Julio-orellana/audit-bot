@@ -59,6 +59,9 @@ export type Evento =
   | "despacho_aviso_fallido"
   /** La base tiene una versión menor de `reportes` más vieja que la que necesita el código (consultas.ts). */
   | "base_version_vieja"
+  /** Una propuesta de apodos (004): terminó, con sus tokens y su costo, o falló. */
+  | "propuesta"
+  | "propuesta_fallida"
   | "error";
 
 export type CodigoError =
@@ -134,12 +137,12 @@ const EVENTOS = new Set<string>([
   "aclaracion_guardada", "aclaracion_invalida", "aclaracion_no_entregada", "aclaracion_elegida",
   "inventario_inicio", "inventario_revisado", "inventario_fallido", "inventario_falla_sin_aviso",
   "escribiendo", "despacho_reporte", "despacho_reporte_fallido", "despacho_pdf", "despacho_pdf_fallido",
-  "despacho_aviso_enviado", "despacho_aviso_fallido", "base_version_vieja", "error",
+  "despacho_aviso_enviado", "despacho_aviso_fallido", "base_version_vieja", "propuesta", "propuesta_fallida", "error",
 ]);
 /** Estos van siempre a `console.error`, aunque no lleven un código. */
 const EVENTOS_DE_FALLA = new Set<string>([
   "envio_fallido", "inventario_fallido", "inventario_falla_sin_aviso", "despacho_reporte_fallido", "despacho_pdf_fallido",
-  "despacho_aviso_fallido", "base_version_vieja",
+  "despacho_aviso_fallido", "base_version_vieja", "propuesta_fallida",
 ]);
 const CODIGOS = new Set<string>([
   "config_invalida", "kv", "estado", "precio_modelo", "telegram_http", "telegram_red", "telegram_tiempo", "inesperado",

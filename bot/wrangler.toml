@@ -9,6 +9,7 @@
 # Secretos (wrangler secret put [--env produccion], nunca aquí ni en .dev.vars del repositorio):
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_CHAT_IDS, TELEGRAM_CHAT_ID_ADMIN,
 #   OPENAI_API_KEY o ANTHROPIC_API_KEY (según MODELO_PROVEEDOR), INTERNO_SECRETO (004).
+# Opcional: MODELO_PROPUESTA en [vars], el modelo de las propuestas de apodos (004).
 #   TELEGRAM_CHAT_IDS es la única lista de chats que reciben datos del negocio (respuestas, PDF y
 #   avisos de inventario). TELEGRAM_CHAT_ID_ADMIN recibe solo avisos técnicos de texto fijo.
 #   Solo en produccion: GITHUB_DISPATCH_TOKEN (002, el Cron Trigger del reporte diario; 005, el PDF a pedido)

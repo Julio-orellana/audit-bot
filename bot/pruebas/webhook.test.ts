@@ -55,7 +55,7 @@ describe("rutas", () => {
     ["PUT", "/telegram"],
     ["POST", "/"],
     ["POST", "/telegram/"],
-    ["POST", "/interno/proponer"],
+    ["GET", "/interno/proponer"],
     ["GET", "/"],
   ])("%s %s → 404", async (metodo, ruta) => {
     const { espia } = interceptarTelegram();

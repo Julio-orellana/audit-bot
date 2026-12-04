@@ -121,3 +121,68 @@ describe("registros sin texto (CA-11)", () => {
     expect(await hashChat(EXTRANO, SECRETO)).not.toBe(a);
   });
 });
+
+// ------------------------------------------------------------------ todo pasa por registrar()
+
+/** El código del Worker, archivo por archivo, como texto. */
+const FUENTES = import.meta.glob("../src/**/*.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+describe("lo que antes se escribía directo en la consola pasa por registrar()", () => {
+  test("solo registro.ts llama a console", () => {
+    expect(Object.keys(FUENTES).length).toBeGreaterThan(30);
+    const directos = Object.entries(FUENTES)
+      .filter(([ruta, texto]) => !ruta.endsWith("/registro.ts") && /\bconsole\s*\.\s*(?:log|error|warn|info|debug)\b/.test(texto))
+      .map(([ruta]) => ruta);
+    expect(directos).toEqual([]);
+  });
+
+  test("el despacho: evento, intento, código HTTP y un código cerrado", () => {
+    expect(depurar({ evento: "despacho_reporte", intento: 1, http: 204 })).toEqual({ evento: "despacho_reporte", intento: 1, http: 204 });
+    expect(depurar({ evento: "despacho_pdf_fallido", intento: 2, codigo_error: "red" }))
+      .toEqual({ evento: "despacho_pdf_fallido", intento: 2, codigo_error: "red" });
+    expect(depurar({ evento: "despacho_reporte_fallido", codigo_error: "sin_token" })).toEqual({ evento: "despacho_reporte_fallido", codigo_error: "sin_token" });
+    expect(depurar({ evento: "despacho_pdf_fallido", intento: 1, codigo_error: "sin_tiempo" }))
+      .toEqual({ evento: "despacho_pdf_fallido", intento: 1, codigo_error: "sin_tiempo" });
+    // Un intento que no es un número, o un código que no es de la lista, no sale.
+    const raro = { evento: "despacho_pdf_fallido", intento: "ghp_token", codigo_error: "Bearer ghp_token" } as unknown as Registro;
+    expect(depurar(raro)).toEqual({ evento: "despacho_pdf_fallido" });
+  });
+
+  test("«escribiendo…»: el estado es de una lista cerrada", () => {
+    for (const estado of ["ok", "error", "tope", "http_403", "http_429"]) {
+      expect(depurar({ evento: "escribiendo", chat: "0123456789abcdef", escribiendo_ms: 12, escribiendo_estado: estado }))
+        .toEqual({ evento: "escribiendo", chat: "0123456789abcdef", escribiendo_ms: 12, escribiendo_estado: estado });
+    }
+    for (const estado of ["http_", "http_4033", "ok ", `https://api.telegram.org/bot${TOKEN}`, "hola"]) {
+      expect(depurar({ evento: "escribiendo", escribiendo_estado: estado })).toEqual({ evento: "escribiendo" });
+    }
+  });
+
+  test("la versión vieja de la base: solo tres números; lo que diga la base con otra forma no sale", () => {
+    expect(depurar({ evento: "base_version_vieja", version_base: "1.1.0", version_necesaria: "1.2.0" }))
+      .toEqual({ evento: "base_version_vieja", version_base: "1.1.0", version_necesaria: "1.2.0" });
+    for (const version of ["1.1.0; DROP TABLE x", "1.1", "v1.1.0", "1.1.0\nGallo 575", "12345.1.0", ""]) {
+      expect(depurar({ evento: "base_version_vieja", version_base: version, version_necesaria: "1.2.0" }))
+        .toEqual({ evento: "base_version_vieja", version_necesaria: "1.2.0" });
+    }
+  });
+
+  test.each([
+    [{ evento: "despacho_reporte", intento: 1, http: 204 }, "log"],
+    [{ evento: "despacho_reporte_fallido", intento: 1, http: 502 }, "error"],
+    [{ evento: "despacho_aviso_enviado" }, "log"],
+    [{ evento: "despacho_aviso_fallido", http: 403 }, "error"],
+    [{ evento: "escribiendo", escribiendo_ms: 5, escribiendo_estado: "ok" }, "log"],
+    [{ evento: "escribiendo", escribiendo_ms: 800, escribiendo_estado: "tope" }, "error"],
+    [{ evento: "base_version_vieja", version_base: "1.1.0", version_necesaria: "1.2.0" }, "error"],
+    [{ evento: "inventario_revisado", duracion_ms: 5 }, "log"],
+    [{ evento: "inventario_revisado", duracion_ms: 5, codigo_error: "aviso_incierto" }, "error"],
+    [{ evento: "inventario_fallido", duracion_ms: 5, codigo_error: "base_no_disponible" }, "error"],
+  ] as [Registro, "log" | "error"][])("%j sale por console.%s", (linea, metodo) => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    registrar(linea);
+    expect([log.mock.calls.length, error.mock.calls.length]).toEqual(metodo === "log" ? [1, 0] : [0, 1]);
+    expect(JSON.parse(String((metodo === "log" ? log : error).mock.calls[0]![0]))).toEqual(linea);
+  });
+});

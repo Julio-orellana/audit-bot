@@ -33,7 +33,7 @@ URL = "postgresql://reportes_lector:clave-que-no-debe-salir@base-secreta.ejemplo
 ENTORNO = {
     "TELEGRAM_BOT_TOKEN": TOKEN,
     "TELEGRAM_CHAT_ID_ADMIN": ADMIN,
-    "TELEGRAM_CHAT_IDS": ",".join([ADMIN, *DUENOS]),  # el flujo no se los pasa; aunque estuvieran, no se usan
+    "TELEGRAM_CHAT_IDS": ",".join([ADMIN, *DUENOS]),  # solo para comprobar que el administrador está en la lista
     "REPORTES_DATABASE_URL": URL,
     "REPORTES_ROL": "reportes_lector",
 }
@@ -160,9 +160,9 @@ def test_ca1_producto_nuevo_con_su_categoria_y_su_base(con_lista):
     afirmar(con_lista(DOMINGO, filas=nuevas) == 0, "termina bien")
     aviso = con_lista.aviso()
     afirmar("Productos nuevos (2):" in aviso, "los cuenta")
-    afirmar("• «Michelada de prueba» · categoría: Preparadas de prueba · producto base: «Cerveza de prueba» "
+    afirmar('• "Michelada de prueba" · categoría: Preparadas de prueba · producto base: "Cerveza de prueba" '
             "(factor 1)" in aviso, "el que descuenta de otro, con su categoría, su base y su factor")
-    afirmar("• «Agua mineral de prueba» · categoría: Gaseosas de prueba · producto base: es él mismo "
+    afirmar('• "Agua mineral de prueba" · categoría: Gaseosas de prueba · producto base: es él mismo '
             "(lleva sus propias existencias)" in aviso, "el producto base, con su categoría")
     afirmar("2 cambios desde la revisión del sábado 28 de noviembre." in aviso, "desde cuándo")
 
@@ -181,10 +181,10 @@ def test_ca2_renombrar_desactivar_y_cambiar_el_factor(con_lista):
     afirmar(con_lista(DOMINGO, filas=cambiadas) == 0, "termina bien")
     aviso = con_lista.aviso()
     for esperado in (
-        "Cambiaron de nombre (1):\n• «Gaseosa de prueba» ahora se llama «Gaseosa de prueba 600 ml»",
-        "Se desactivaron (1):\n• «Jugo de prueba» · categoría: Bebidas de prueba",
+        'Cambiaron de nombre (1):\n• "Gaseosa de prueba" ahora se llama "Gaseosa de prueba 600 ml"',
+        'Se desactivaron (1):\n• "Jugo de prueba" · categoría: Bebidas de prueba',
         "Cambió el factor (cuánto descuenta de su producto base) (1):\n"
-        "• «Cubetazo de prueba» (descuenta de «Cerveza de prueba»): el factor pasó de 6 a 12",
+        '• "Cubetazo de prueba" (descuenta de "Cerveza de prueba"): el factor pasó de 6 a 12',
     ):
         afirmar(esperado in aviso, "renombrado, desactivado y factor")
     afirmar_igual(con_lista.registro_final(), "[reporte] catálogo: 3 cambios, 0 señales\n", "el registro")
@@ -229,11 +229,11 @@ def test_las_frases_de_categoria_base_reactivado_y_eliminado(con_lista):
     con_lista(LUNES, filas=lista(p(1, "Cerveza de prueba", "Licores de prueba"),
                                  p(2, "Cubetazo de prueba", "Cubetazos de prueba"), JUGO))
     aviso = con_lista.aviso()
-    afirmar("• «Cerveza de prueba»: de Cervezas a Licores de prueba" in aviso, "categoría")
-    afirmar("• «Cubetazo de prueba»: antes descontaba de «Cerveza de prueba» (factor 6); "
+    afirmar('• "Cerveza de prueba": de Cervezas a Licores de prueba' in aviso, "categoría")
+    afirmar('• "Cubetazo de prueba": antes descontaba de "Cerveza de prueba" (factor 6); '
             "ahora lleva sus propias existencias" in aviso, "producto base")
-    afirmar("Se volvieron a activar (1):\n• «Jugo de prueba» · categoría: Bebidas de prueba" in aviso, "reactivado")
-    afirmar("Ya no aparecen en el catálogo (1):\n• «Gaseosa de prueba» · categoría: Bebidas de prueba" in aviso,
+    afirmar('Se volvieron a activar (1):\n• "Jugo de prueba" · categoría: Bebidas de prueba' in aviso, "reactivado")
+    afirmar('Ya no aparecen en el catálogo (1):\n• "Gaseosa de prueba" · categoría: Bebidas de prueba' in aviso,
             "eliminado")
 
 
@@ -309,13 +309,13 @@ def test_r3_el_aviso_dice_las_5_senales_aunque_no_haya_cambios(corrida):
     afirmar("Sin cambios desde la revisión del sábado 28 de noviembre." in aviso, "sin cambios")
     afirmar("Para corregir en Audit App (5). Se repiten cada día hasta que se corrijan:" in aviso, "son 5")
     for esperado in (
-        "• Nombres que solo cambian en mayúsculas o espacios: «Gaseosa de prueba» (Bebidas de prueba) y "
-        "«GASEOSA DE PRUEBA» (Promos de prueba)",
-        "• «Ron de prueba» parece licor y está en la categoría Cervezas",
-        "• Derivado de un derivado: «Combo de prueba» descuenta de «Cubetazo de prueba», que a su vez descuenta de "
-        "«Cerveza de prueba»",
-        "• Factor 0: «Vaso de prueba» no descuenta nada de «Cerveza de prueba»",
-        "• Nombre con doble espacio: «Taco de  prueba»",
+        '• Nombres que solo cambian en mayúsculas o espacios: "Gaseosa de prueba" (Bebidas de prueba) y '
+        '"GASEOSA DE PRUEBA" (Promos de prueba)',
+        '• "Ron de prueba" parece licor y está en la categoría Cervezas',
+        '• Derivado de un derivado: "Combo de prueba" descuenta de "Cubetazo de prueba", que a su vez descuenta de '
+        '"Cerveza de prueba"',
+        '• Factor 0: "Vaso de prueba" no descuenta nada de "Cerveza de prueba"',
+        '• Nombre con doble espacio: "Taco de  prueba"',
     ):
         afirmar(esperado in aviso, "cada señal con su frase")
     afirmar_igual(corrida.registro_final(), "[reporte] catálogo: 0 cambios, 5 señales\n", "el registro")
@@ -347,9 +347,36 @@ def test_ca3_los_duenos_nunca_reciben_nada(corrida):
     afirmar(all(d.encode() not in cuerpos for d in DUENOS), "ningún chat de dueño en ninguna solicitud")
 
 
-def test_ca3_no_necesita_los_chats_de_los_duenos(corrida):
-    entorno = {k: v for k, v in ENTORNO.items() if k != "TELEGRAM_CHAT_IDS"}
-    afirmar(corrida(SABADO, entorno=entorno) == 0 and len(corrida.textos()) == 1, "funciona sin ellos")
+@pytest.mark.parametrize("chats", [",".join(DUENOS), "", None, f"{ADMIN}0, {DUENOS[0]}"])
+def test_a4b_01_se_niega_si_el_administrador_no_esta_en_la_lista(corrida, chats):
+    """Los nombres de los productos son datos del negocio: salen solo a un chat de `TELEGRAM_CHAT_IDS`."""
+    entorno = {k: v for k, v in ENTORNO.items() if k != "TELEGRAM_CHAT_IDS"} | ({} if chats is None else {"TELEGRAM_CHAT_IDS": chats})
+    afirmar(corrida(SABADO, entorno=entorno) == 1, "termina con error")
+    afirmar_igual(corrida.textos(), [
+        "La revisión del catálogo no se envió: el chat de administrador (TELEGRAM_CHAT_ID_ADMIN) no está en "
+        "TELEGRAM_CHAT_IDS, la lista de chats que reciben datos del negocio. Agréguelo a esa lista y vuelva a "
+        "intentarlo."], "un texto fijo, sin nombres")
+    afirmar_igual(corrida.formularios()[0]["chat_id"], [ADMIN], "al chat de administrador")
+    afirmar(corrida.aperturas == 0 and not corrida.estado.exists(), "no lee la base ni guarda la lista")
+    afirmar("guardar=true" not in corrida.salida_github.read_text(), "el flujo no guarda nada")
+    afirmar(corrida.textos()[0] in corrida.registro_final() and "Se avisó a Julio." in corrida.registro_final(), "lo dice")
+    _registro_limpio(corrida.registro_final())
+
+
+def test_a4b_01_negado_no_borra_la_lista_y_al_arreglarlo_avisa_los_cambios(con_lista):
+    """Mientras se niega, la lista conocida queda como estaba: al entrar a la lista, compara con ella."""
+    antes = con_lista.estado.read_bytes()
+    sin_admin = {**ENTORNO, "TELEGRAM_CHAT_IDS": ",".join(DUENOS)}
+    afirmar(con_lista(DOMINGO, filas=lista(CERVEZA, CUBETAZO, GASEOSA), entorno=sin_admin) == 1, "se niega")
+    afirmar_igual(con_lista.estado.read_bytes(), antes, "la lista no cambia")
+    afirmar(con_lista(DOMINGO) == 0 and "Jugo de prueba" in con_lista.aviso(), "ya en la lista, avisa el cambio")
+
+
+def test_a4b_01_negado_aunque_el_aviso_no_salga(corrida):
+    corrida.telegram.respuestas = [(403, {"ok": False})]
+    afirmar(corrida(SABADO, entorno={**ENTORNO, "TELEGRAM_CHAT_IDS": ",".join(DUENOS)}) == 1, "termina con error")
+    afirmar("También falló el aviso a Julio" in corrida.registro_final() and corrida.aperturas == 0, "sin leer la base")
+    _registro_limpio(corrida.registro_final())
 
 
 def test_un_aviso_largo_sale_en_varios_mensajes_sin_perder_lineas(con_lista):
@@ -358,7 +385,7 @@ def test_un_aviso_largo_sale_en_varios_mensajes_sin_perder_lineas(con_lista):
     partes = con_lista.textos()
     afirmar(len(partes) > 1 and all(len(t) <= 4096 for t in partes), "varios mensajes que caben")
     junto = "\n".join(partes)
-    afirmar(all(junto.count(f"número {i:03d}»") == 1 for i in range(150)), "cada producto, una vez")
+    afirmar(all(junto.count(f'número {i:03d}"') == 1 for i in range(150)), "cada producto, una vez")
 
 
 def test_partir_corta_una_linea_que_no_cabe():
@@ -594,3 +621,41 @@ def test_r7_el_registro_y_las_salidas_del_flujo_no_traen_nombres(tmp_path, caplo
     afirmar(todo.strip() != "", "hay registro")
     capturado = capsys.readouterr()
     _registro_limpio(todo + caplog.text + capturado.out + capturado.err + corrida.salida_github.read_text())
+
+
+# ------------------------------------------------------------------ las bibliotecas, en WARNING (pendiente de M1)
+
+
+@pytest.fixture
+def registros_en_debug():
+    """Como si alguien hubiera bajado el nivel de todo: la raíz y cada biblioteca, en DEBUG y con su manejador."""
+    captura = io.StringIO()
+    manejador = logging.StreamHandler(captura)
+    registros = [logging.getLogger(nombre) for nombre in ("", *generar.BIBLIOTECAS, "otra_biblioteca_de_prueba")]
+    niveles = [registro.level for registro in registros]
+    for registro in registros:
+        registro.setLevel(logging.DEBUG)
+        registro.addHandler(manejador)
+    yield captura
+    for registro, nivel in zip(registros, niveles):
+        registro.setLevel(nivel)
+        registro.removeHandler(manejador)
+
+
+def test_el_catalogo_deja_las_bibliotecas_en_warning_al_arrancar(tmp_path, registros_en_debug):
+    """Antes solo subía httpx: psycopg quedaba como estuviera, y en DEBUG anota el servidor de la base."""
+    corrida = Corrida(tmp_path)
+    entorno = {k: v for k, v in ENTORNO.items() if k != "TELEGRAM_BOT_TOKEN"}
+    afirmar_igual(corrida(SABADO, entorno=entorno), 1, "sin configuración termina antes de la base y de Telegram")
+    afirmar_igual(corrida.aperturas, 0, "no llegó a abrir la base: lo hizo al arrancar")
+    for nombre in ("", *generar.BIBLIOTECAS, "otra_biblioteca_de_prueba"):
+        afirmar_igual(logging.getLogger(nombre).level, logging.WARNING, f"{nombre or 'la raíz'}, en WARNING")
+
+
+def test_una_revision_del_catalogo_no_deja_nada_de_las_bibliotecas_en_el_registro(tmp_path, registros_en_debug):
+    corrida = Corrida(tmp_path)
+    corrida(SABADO)
+    logging.getLogger("psycopg").debug("conexión a base-secreta.ejemplo:5432")
+    logging.getLogger("httpx").info("POST https://api.telegram.org/bot%s/sendMessage", TOKEN)
+    afirmar_igual(registros_en_debug.getvalue(), "", "ni psycopg ni httpx escriben por debajo de WARNING")
+

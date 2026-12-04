@@ -20,7 +20,13 @@
 --   funciones llevan el cuerpo como TEXTO (nunca BEGIN ATOMIC), y de un
 --   cuerpo en texto Postgres no registra dependencias: una migración
 --   nunca se bloquea. Si una columna cambia, lo único que falla es el
---   reporte, y lo avisa la comprobación de versión.
+--   reporte, y falla al leer: en la primera consulta que toque esa
+--   columna. La comprobación de versión NO lo avisa. `reportes.info()`
+--   dice qué contrato está instalado, no si las tablas de Audit App
+--   siguen teniendo lo que estas funciones leen. Una deriva se detecta
+--   probando las funciones después de cada `migrate` de Audit App
+--   (db/consultas/CONTRATO.md §5.1 y
+--   spec/features/001-vistas-reportes/plan.md §2.1).
 --
 -- SEGURIDAD
 --   * Cada función es SECURITY DEFINER: corre con los permisos de

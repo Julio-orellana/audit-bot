@@ -22,8 +22,9 @@ from reporte.pruebas.ayudas_texto import afirmar, afirmar_igual
 RAIZ = Path(__file__).resolve().parents[2]
 FLUJO = RAIZ / ".github" / "workflows" / "reporte-diario.yml"
 SECRETOS = {"REPORTES_DATABASE_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_IDS", "TELEGRAM_CHAT_ID_ADMIN"}
-# El catálogo no recibe los chats de los dueños (004 CA-3).
-SECRETOS_POR_PASO = {"Generar y enviar": SECRETOS, "Revisar el catálogo": SECRETOS - {"TELEGRAM_CHAT_IDS"}}
+# El catálogo recibe la lista de chats solo para comprobar que el de administrador está en ella
+# (decisión de Julio, 3/12/2026): `reporte/catalogo.py` le escribe solo a ese chat (004 CA-3).
+SECRETOS_POR_PASO = {"Generar y enviar": SECRETOS, "Revisar el catálogo": SECRETOS}
 
 
 @pytest.fixture(scope="module")
@@ -190,9 +191,12 @@ def test_el_catalogo_no_depende_de_que_toque_enviar(pasos):
     afirmar_igual(revisar["env"]["FORZAR"], "${{ inputs.forzar && 'true' || 'false' }}", "forzar a mano")
 
 
-def test_ca3_el_paso_del_catalogo_no_conoce_a_los_duenos(pasos):
+def test_ca3_solo_la_revision_del_catalogo_recibe_la_lista_de_chats(pasos):
+    """La revisión la necesita para negarse si el administrador no está en ella; la caché, no."""
     for nombre in DEL_CATALOGO:
-        afirmar("TELEGRAM_CHAT_IDS" not in str(_paso(pasos, nombre)), "sin los chats de los dueños")
+        if nombre != REVISAR:
+            afirmar("TELEGRAM_CHAT_IDS" not in str(_paso(pasos, nombre)), f"{nombre}: sin los chats")
+    afirmar_igual(_paso(pasos, REVISAR)["env"]["TELEGRAM_CHAT_IDS"], "${{ secrets.TELEGRAM_CHAT_IDS }}", "la lista")
 
 
 def test_la_lista_vive_en_la_cache_y_no_en_el_repositorio(pasos):

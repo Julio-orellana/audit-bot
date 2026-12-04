@@ -18,9 +18,10 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 | `src/seguimiento.ts` | La última consulta del chat en KV: solo parámetros efectivos, sin texto |
 | `src/estado.ts` | Los dos Durable Objects: mensajes admitidos, aclaraciones, gasto y PDF pedidos, con operaciones atómicas (003 plan §6) |
 | `src/topes.ts` | Los límites y los precios del modelo; mensajes por chat y gasto del día, con reserva antes de llamar al modelo |
-| `src/registro.ts` | Registros sin texto: evento, función y códigos son listas cerradas |
+| `src/registro.ts` | Registros sin texto: evento, función y códigos son listas cerradas. Es lo único que escribe en la consola: el despacho, «escribiendo…», la revisión del inventario y el diagnóstico de versión de la base pasan por `registrar()` |
+| `src/destinatarios.ts` | La única lista de chats que reciben datos del negocio (`TELEGRAM_CHAT_IDS`): respuestas, PDF y avisos de inventario. `TELEGRAM_CHAT_ID_ADMIN` recibe solo avisos técnicos de texto fijo |
 | `src/despachar.ts` | Cron Trigger de producción (6:47 a. m.): lanza el flujo del reporte diario en PDF en GitHub (abajo, «Reporte diario a la hora») |
-| `src/inventario_bajo.ts` | Cron Trigger de producción: avisa a los dueños cuando un producto llega al 20 % de su última carga o se agota (abajo, «Aviso de inventario bajo») |
+| `src/inventario_bajo.ts` | Cron Trigger de producción: avisa a los dueños cuando un producto llega al 20 % de su última carga o se agota. Las cuentas son de `db/consultas/inventario_bajo.sql`; aquí, el texto y el estado de entrega (abajo, «Aviso de inventario bajo») |
 | `src/pdf.ts` y `src/firma.ts` | PDF a pedido (005): topes, firma y disparo de `pdf-a-pedido.yml` (abajo, «PDF a pedido») |
 | `banco/` | Banco de preguntas para elegir el modelo |
 
@@ -192,15 +193,19 @@ El token se escribe solo en la terminal, cuando wrangler lo pide: nunca en un ar
 
 ## Aviso de inventario bajo (006)
 
-El Worker de **producción** revisa el inventario a las 10:05 a. m., a la 1:05 p. m. y cada hora de 4:05 p. m. a 2:05 a. m. de Guatemala. Por cada carga de un producto manda, una sola vez cada uno, los avisos INVENTARIO BAJO (queda el 20 % o menos de lo que había justo después de la carga) y AGOTADO. No pasa por el modelo ni escribe en la base: el estado vive en KV (`inventario:cursor` y `inventario:prod:<id>`). Las reglas están en `spec/features/006-inventario-bajo/`.
+El Worker de **producción** revisa el inventario a las 10:05 a. m., a la 1:05 p. m. y cada hora de 4:05 p. m. a 2:05 a. m. de Guatemala. Por cada carga de un producto manda, una sola vez cada uno, los avisos INVENTARIO BAJO (queda el 20 % o menos de lo que había justo después de la carga) y AGOTADO. No pasa por el modelo ni escribe en la base. Las cuentas (la referencia, el porcentaje y si está bajo o agotado) las hace la consulta `db/consultas/inventario_bajo.sql`; el Worker escribe el texto y lleva el estado de entrega. El estado vive en dos claves de KV, `inventario:estado` e `inventario:envio`: cada revisión hace 2 lecturas y, como mucho, 2 escrituras, haya los productos que haya. Las reglas y el diseño están en `spec/features/006-inventario-bajo/` (`plan.md` §2).
 
-La primera revisión después de desplegar solo anota la hora: cuentan las cargas que lleguen desde ese momento. Necesita `reportes` 1.2.0 en la base.
+La primera revisión después de desplegar toma las cargas de las últimas 24 horas y avisa en ese momento de lo que ya esté bajo o agotado; de las cargas más viejas no hay avisos. Como no sabe qué avisos de ese día ya había mandado la versión anterior, alguno puede llegar una vez más. La primera revisión de cada día es completa: vuelve a calcular todas las referencias y recupera cualquier carga que se hubiera hecho visible con más de un día de atraso. Necesita `reportes` 1.2.0 en la base.
 
-**Apagar la copia a Julio.** En `[env.produccion.vars]` de `wrangler.toml`, ponga `ALERTAS_COPIA_ADMIN = "false"` y despliegue. Los avisos de falla le siguen llegando.
+Las claves de la versión anterior (`inventario:cursor` e `inventario:prod:<id>`) ya no se leen. Si quedaron en KV no estorban; se pueden borrar con `npx --no-install wrangler kv key delete --binding ESTADO --env produccion --remote "inventario:cursor"` (y lo mismo con cada `inventario:prod:<id>` que muestre `wrangler kv key list --prefix inventario:prod:`).
+
+**A quién le llegan.** Solo a los chats de `TELEGRAM_CHAT_IDS`, la misma lista que puede preguntarle al bot y pedir un PDF. `TELEGRAM_CHAT_ID_ADMIN` no recibe copia: a ese chat le llegan solo los avisos de falla, con un texto fijo. Para que Julio reciba los avisos de inventario, su chat va también en `TELEGRAM_CHAT_IDS`.
 
 **Cambiar el horario.** Edite la segunda línea de `crons` en `[env.produccion.triggers]` y despliegue. Las horas van en UTC: la de Guatemala más 6. No hay que tocar el código.
 
 **Si algo falla,** Julio recibe un texto fijo y el motivo queda en los registros (`npx --no-install wrangler tail --env produccion`) como `"evento":"inventario_fallido"`, con un código y sin cifras. La próxima revisión retoma desde donde quedó.
+
+**Si un aviso no le llega a alguien.** Cada aviso se lleva por carga, umbral y destinatario. Si Telegram lo rechaza para un chat (por ejemplo, porque bloqueó al bot), se reintenta en cada revisión solo para ese chat, y Julio recibe un texto fijo la primera vez. Si no se puede saber si llegó (la respuesta de Telegram se perdió), no se repite, para no mandarlo dos veces, y Julio también lo sabe. En los registros sale como `"evento":"inventario_revisado"` con `"codigo_error":"aviso_pendiente"` o `"aviso_incierto"`.
 
 ## PDF a pedido (005)
 
@@ -214,10 +219,13 @@ La primera revisión después de desplegar solo anota la hora: cuentan las carga
 - **Si GitHub rechaza el pedido**, se reintenta una vez; si tampoco, Julio recibe un aviso fijo, el chat lo sabe y ese pedido no cuenta.
 - **Si la respuesta de GitHub se pierde**, no se reintenta: el pedido pudo salir y llegarían dos PDF. Sigue contando y el dueño recibe «Si en 5 minutos no le llega, pídamelo de nuevo.» En los registros queda `pdf_incierto`.
 - **«En pdf» después de una respuesta** («mándamelo en pdf», «¿y en pdf?») pide el PDF de la consulta anterior, sin modelo. Sin consulta anterior, el bot pregunta de qué fecha.
+- **Si el período no tiene movimientos** (por ejemplo «PDF de hoy» antes de la primera venta), el flujo no manda un PDF vacío: el chat recibe «No hay movimientos registrados en ese período todavía. Lo último llegó a las <hora>.» Eso lo decide y lo contesta `reporte/a_pedido.py`; el bot confirma el pedido igual.
 
 ### Cargar el secreto de la firma
 
 `PDF_FIRMA_SECRETO` tiene que ser **el mismo valor** en el Worker y en GitHub, de 32 caracteres o más. GitHub no deja leer un secreto ya guardado: si no tiene el valor a mano, cree uno nuevo y cárguelo en los dos sitios.
+
+Los dos lados lo normalizan igual (`src/firma.ts` y `reporte/firma.py`): de los extremos se recortan solo espacios y saltos de línea. Si queda otro carácter que no se ve en un extremo (un tabulador, un espacio duro, la marca U+FEFF de un archivo de texto), ninguno de los dos lo acepta: el bot no llama a GitHub y Julio recibe el aviso. Un valor de `openssl rand -hex 32` nunca tiene ese problema.
 
 ```bash
 cd bot

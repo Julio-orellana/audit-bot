@@ -21,9 +21,15 @@ export interface Env {
   TELEGRAM_BOT_TOKEN: string;
   /** Se compara con el encabezado X-Telegram-Bot-Api-Secret-Token. */
   TELEGRAM_WEBHOOK_SECRET: string;
-  /** Chats de los dueños, separados por comas. */
+  /**
+   * Los chats que reciben datos del negocio (respuestas, PDF y avisos de inventario), separados
+   * por comas. Es la única lista de destinatarios de datos (`chatsAutorizados` en index.ts).
+   */
   TELEGRAM_CHAT_IDS: string;
-  /** Chat de Julio: también puede preguntar y recibe los avisos de 004. */
+  /**
+   * Chat de Julio para los avisos técnicos de texto fijo, sin datos del negocio. No da acceso al
+   * bot ni recibe copias: para eso su chat va también en TELEGRAM_CHAT_IDS.
+   */
   TELEGRAM_CHAT_ID_ADMIN: string;
 
   /** Proveedor del modelo (003 R2). */
@@ -42,9 +48,6 @@ export interface Env {
   PRECIO_SALIDA_USD_MTOK: string;
   LIMITE_MENSAJES_DIA: string;
   LIMITE_MENSAJES_MINUTO: string;
-
-  /** Con "true", Julio también recibe los avisos de inventario de los dueños (006). Cualquier otro valor lo apaga. */
-  ALERTAS_COPIA_ADMIN?: string;
 
   /** Encabezado X-Interno-Secreto de /interno/proponer (004, Sprint 2). */
   INTERNO_SECRETO: string;

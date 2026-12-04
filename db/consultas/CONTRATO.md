@@ -383,6 +383,12 @@ Una fila por **cada día calendario** del rango, en orden de `fecha`. **1.3.0 (A
 | `con_datos` | `boolean` | Falso si ese día no tuvo ventas ni pérdidas (entonces lo demás va en cero) |
 | `vendio`, `costo`, `perdida_mermas`, `perdida_faltantes`, `perdida`, `ganancia` | `numeric` | |
 | `productos_vendidos`, `lineas_venta` | `bigint` | |
+| `mejor_dia` | `boolean` | **Nueva (3/12/2026, A4b-16).** El día que más vendió (`vendio`) entre los que tuvieron ventas (`lineas_venta > 0`). Con empate, el más antiguo. Ninguno si no hubo ventas en el rango |
+| `peor_dia` | `boolean` | **Nueva.** El que menos vendió entre esos, si fueron dos o más. Con empate, el más antiguo: si todos vendieron lo mismo, es el mismo día que `mejor_dia` |
+| `sin_ventas` | `boolean` | **Nueva.** `lineas_venta = 0`. No es lo contrario de `con_datos`: un día con pérdidas y sin ventas tiene datos y no tuvo ventas |
+| `dias_sin_ventas` | `bigint` | **Nueva.** Cuántos días del rango tienen `sin_ventas`. Igual en cada fila |
+
+Las cuatro columnas nuevas van al final. Son lo que el PDF escribe como «Mejor día», «Peor día» y «N días sin ventas registradas», y el día que resalta en el gráfico: quien lo dibuja no compara importes ni cuenta filas (001 R1).
 
 ### 3.6 `ventas_por_producto.sql` — **Cambio: se agrega `:orden`**
 
@@ -626,6 +632,7 @@ Columnas, en este orden:
 | `importe` | `numeric` | |
 | `total_cantidad`, `total_unidades_base` | `bigint` | La suma de todo el rango, repetida en cada fila |
 | `total_importe` | `numeric` | Ídem |
+| `mejor_dia` | `boolean` | **Nueva (3/12/2026, A4b-16), la última.** El día de mayor `importe`, si es mayor que 0. Con empate, el más antiguo. Es el que el PDF resalta |
 
 `total_importe` cuadra al centavo con la suma de `base_importe` de los mismos productos (§3.7) o con `total_importe` de las mismas categorías (§3.8). Con varios productos base, las unidades de la fila suman productos distintos: ahí solo se muestra `importe` (§3.7).
 
@@ -647,6 +654,8 @@ Columnas, en este orden: las ocho de §2.9, con sus mismos tipos, y además:
 
 No trae `activo`: quien la usa lee después `existencias.sql` (§3.11) de esos productos base, que sí lo trae (006 R5).
 
+Desde el 3/12/2026 el aviso de inventario bajo no la usa: lee `inventario_bajo.sql` (§3.20), que hace con estos mismos lotes las cuentas que antes hacía el Worker. Un cursor solo por `creado_en` deja fuera el lote que se hace visible más tarde con la misma hora del último leído.
+
 La usa la revisión de inventario del Worker (006), que la tiene en `bot/src/consultas.ts`.
 
 ### 3.18 `resumen_por_semana.sql` — **Cambio: nueva (3/12/2026)**
@@ -664,6 +673,7 @@ Columnas, en este orden:
 | `desde`, `hasta` | `date` | Los días de esa semana que se suman: nunca salen del rango pedido |
 | `vendio` | `numeric` | La suma de `vendio` de esos días (§3.5). Las semanas suman, al centavo, el `vendio` del rango (§3.4) |
 | `lineas_venta` | `bigint` | Cero = sin ventas registradas |
+| `mejor_semana` | `boolean` | **Nueva (3/12/2026, A4b-16), la última.** La semana que más vendió entre las que tuvieron ventas. Con empate, la más antigua. Es la que el PDF resalta |
 
 Hoy la usa solo el reporte general del PDF a pedido (005), con más de 31 días; si el bot la llega a usar, la consulta se agrega a `bot/src/consultas.ts`.
 
@@ -690,6 +700,71 @@ Los parámetros son los de la consulta compartida más los del recorte. Las colu
 El de `ventas_unidades_base.sql` agrega una columna al final, `total_filas` (`bigint`): las filas del desglose completo. Un recorte solo lee `consulta`, así que puede usar `c.*`: las columnas ya están nombradas en la consulta compartida.
 
 El PDF no los usa. Son archivos aparte, y no un `:limite` en las consultas, porque `reporte/consultas.py` exige todos los parámetros y `reporte/` no se tocaba en ese cambio.
+
+### 3.20 `inventario_bajo.sql` — **Cambio: nueva (3/12/2026, auditoría A4b)**
+
+Todo lo que el aviso de inventario bajo (006) necesita saber de cada producto, ya calculado: su carga vigente, la referencia (lo que había justo después de esa carga), lo que queda, el porcentaje y el nivel. Quien la usa solo escribe el texto y lleva la cuenta de qué aviso le llegó a quién: no ordena lotes, no suma, no compara con el 20 % ni redondea.
+
+La base no guarda nada del aviso (006 R7). Lo que se recuerda entre una revisión y la siguiente vive en KV, entra por parámetros y sale por columnas.
+
+| Parámetro | Tipo | Admite nulo | Regla |
+| --- | --- | --- | --- |
+| `:inicio` | `timestamptz` | | Desde cuándo cuentan las cargas: 24 horas antes de la primera revisión (006 R2). Un lote con `creado_en` anterior o igual nunca cuenta |
+| `:cursor` | `timestamptz` | | El `creado_en` más reciente que ya se leyó: la columna `cursor` de la revisión anterior, tal cual. En la primera, igual que `:inicio`, con `:completa` verdadero |
+| `:completa` | `boolean` | Nulo = falso | Verdadero: revisión completa. Falso: solo la ventana |
+| `:estado` | `jsonb` | Nulo = lista vacía | Una lista con la carga vigente de cada producto que ya se sigue: `producto_id`, `lote_id`, `ocurrido` (el texto de `lote_ocurrido`), `cargado` y `referencia`, como salieron de esta consulta |
+| `:vistos` | `bigint[]` | Nulo = lista vacía | Los lotes de la ventana que ya se tomaron en cuenta: la columna `vistos` de la revisión anterior |
+
+**Qué lotes lee.** Los de `reportes.compras(desde)` (§2.9), con `desde` = `:inicio` en la revisión completa y, si no, el mayor entre `:inicio` y `:cursor` menos **24 horas**. Esa ventana hacia atrás es a propósito: un lote puede hacerse visible después de que el cursor ya pasó por su `creado_en` (con la misma hora, con los mismos microsegundos, que el último que se leyó, o porque su transacción terminó tarde). Como los mismos lotes vuelven a salir en cada revisión, cuentan una sola vez **por su `lote_id`** (`:vistos`), nunca por su hora ni porque su id sea mayor que otro.
+
+**Qué es una carga.** El lote de un producto base con `cantidad_base` mayor que 0. El lote de una presentación no suma a su base (§2.9) y uno de 0 unidades no carga nada.
+
+**Carga vigente.** La más reciente del producto por el momento en que ocurrió, `ocurrido_en`, y para desempatar, por `lote_id`. El orden lo decide Postgres con los microsegundos: dos cargas a 100 y a 900 µs del mismo segundo no son simultáneas.
+
+**Referencia.**
+
+- Si la carga vigente está entre los lotes leídos, es su `existencias_despues` (§2.9), calculada en este momento: ya incluye lo que ocurrió antes de esa carga y llegó después.
+- Si quedó fuera de la ventana, es la `referencia` guardada en `:estado` más la `cantidad_base` de cada carga **atrasada** (ocurrió antes que la vigente y llegó después) que no esté en `:vistos`. Así una carga atrasada suma una sola vez.
+- En la revisión completa no se usa la guardada: se leen todas las cargas desde `:inicio` y cada referencia se calcula de nuevo. Con eso entra lo que llegó con más de 24 horas de atraso, y también una carga cuya cantidad se corrigió en Audit App.
+
+Una fila por producto **base** con carga vigente: los de `:estado` que siguen existiendo y los que tienen una carga entre los lotes leídos. Un producto que pasó a ser presentación de otro, o cuya carga ya no existe (en la revisión completa), no sale. Orden: `producto` y, para desempatar, `producto_id`. Sin filas = no hay ningún producto con carga vigente.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `producto_id` | `bigint` | El producto base |
+| `producto` | `text` | |
+| `activo` | `boolean` | Un producto inactivo no avisa (006 R5); su fila sale igual |
+| `lote_id` | `bigint` | El lote de la carga vigente |
+| `lote_ocurrido` | `text` | Su `ocurrido_en` escrito con microsegundos (ISO 8601). Se guarda y se devuelve en `:estado` tal cual: no pasa por un `Date` de JavaScript, que solo guarda milisegundos (§1.2) |
+| `cargado` | `bigint` | La `cantidad_base` de la carga vigente |
+| `cargado_dia` | `date` | El día de `ocurrido_en` en la zona de `info()` |
+| `referencia` | `bigint` | Ver arriba |
+| `existencias` | `bigint` | Lo que queda ahora: `existencias()` (§2.6) |
+| `porcentaje` | `integer` | `round(100 × existencias ÷ referencia)`, la mitad hacia afuera. Nulo si la referencia no es mayor que 0 o si no cabe en `integer` |
+| `nivel` | `text` | `agotado` si `existencias ≤ 0`; `bajo` si `existencias × 5 ≤ referencia` (queda el 20 % o menos); si no, `normal` |
+| `rearmar` | `boolean` | Verdadero si la carga vigente es la misma de `:estado`, su referencia creció y el nivel es `normal`: los dos avisos de esa carga vuelven a estar listos (una carga atrasada dejó el producto por encima del umbral) |
+| `cursor` | `text` | El mayor entre `:cursor` y el `creado_en` más reciente de los lotes leídos, con microsegundos. Igual en todas las filas. Se pasa tal cual en `:cursor` la siguiente vez |
+| `vistos` | `bigint[]` | Los `lote_id` leídos con `creado_en` posterior a `cursor` menos 24 horas: los que pueden volver a salir. Igual en todas las filas |
+
+Sin filas, el cursor y los vistos se quedan como estaban: la revisión siguiente lee la misma ventana, que es lo mismo o más.
+
+Necesita reportes 1.2.0 (`compras()`). No cambia ninguna función ni la versión de `reportes`. `compras_desde.sql` (§3.17) se queda para quien quiera los lotes uno por uno; el aviso ya no la usa.
+
+### 3.21 `asuntos_para_revisar.sql` — **Cambio: nueva (3/12/2026, auditoría A4b-16)**
+
+| Parámetro | Tipo | Regla |
+| --- | --- | --- |
+| `:desde`, `:hasta` | `date` | Los mismos de `para_revisar.sql` (§3.12), con sus límites (§1.5) |
+| `:antes_de` | `date` | Los mismos tres de `registros_tardios.sql` (§3.15) |
+| `:desde_registro`, `:hasta_registro` | `timestamptz` | |
+
+Siempre **una** fila: cuántos asuntos tiene PARA REVISAR en el PDF de un período. Es el número que el PDF escribe en el título de esa sección, en «Vea los N en la página 4» y en el mensaje de Telegram.
+
+| Columna | Tipo | Regla |
+| --- | --- | --- |
+| `asuntos` | `bigint` | Los elementos de `para_revisar.sql` que no son `reloj_mal_puesto`, más 1 si hay alguno de `reloj_mal_puesto` (el PDF los junta en una sola frase), más los grupos de `registros_tardios.sql` |
+
+Cuenta con las mismas dos fuentes y los mismos parámetros que las listas, y en la misma transacción: el número siempre es el de las frases que el PDF escribe. Hoy la usa solo `reporte/`; si el bot la llega a usar, la consulta se agrega a `bot/src/consultas.ts`.
 
 ## 4. Herramientas del bot (esquemas JSON, modo estricto)
 
@@ -1059,6 +1134,8 @@ Las funciones no crean dependencias, así que Postgres no rechaza ninguna migrac
 | 18 | `ventas_por_dia.sql` valida sus límites igual que `resumen_por_dia.sql`: SQLSTATE 22023 con texto fijo, antes de leer tablas (§1.5 y §3.16; 3/12/2026, 001 T43) | Genera la misma serie de días y había quedado fuera de A18. Es solo un archivo de consulta: no hay migración ni cambia la versión de `reportes`. Lo que se pedía dentro del contrato devuelve lo mismo (§5) |
 | 19 | Consulta nueva `resumen_por_semana.sql` (§3.18; 3/12/2026) | 005: las ventas por semana del reporte general de más de 31 días. Los totales de la semana tienen que salir de la base (R1). Es solo un archivo de consulta sobre `reportes.resumen_diario()`: no hay migración ni cambia la versión de `reportes` |
 | 20 | Recortes del bot: `db/consultas/bot/` con cuatro archivos (§3.19; 3/12/2026, 003 T24) | Auditoría A2-10: el bot traía todas las filas y las descartaba en el Worker. Las consultas compartidas no cambian y el PDF recibe lo mismo. No hay migración ni cambia la versión de `reportes` |
+| 21 | Consulta nueva `inventario_bajo.sql` (§3.20; 3/12/2026, auditoría A4b) | 006: la carga vigente de cada producto, su referencia, el porcentaje y el nivel (agotado, bajo o normal) tienen que salir de la base (R4), con el orden de las cargas en microsegundos. Antes el Worker ordenaba los lotes con `Date`, sumaba las cargas atrasadas, comparaba con el 20 % y redondeaba. Es solo un archivo de consulta sobre `reportes.compras()` y `reportes.existencias()`: no hay migración ni cambia la versión de `reportes` |
+| 22 | Columnas nuevas al final de `resumen_por_dia.sql` (`mejor_dia`, `peor_dia`, `sin_ventas`, `dias_sin_ventas`), de `resumen_por_semana.sql` (`mejor_semana`) y de `ventas_por_dia.sql` (`mejor_dia`), y consulta nueva `asuntos_para_revisar.sql` (§3.5, §3.16, §3.18 y §3.21; 3/12/2026, auditoría A4b-16) | 001 R1: el PDF imprimía el mejor y el peor día, la mejor semana, cuántos días no tuvieron ventas y cuántos asuntos hay para revisar con cuentas hechas en Python sobre las filas. Ahora salen de las consultas y Python solo les da formato. Son solo archivos de consulta: no hay migración ni cambia la versión de `reportes`. Las columnas que había no cambian |
 
 ## 7. Historial de versiones
 

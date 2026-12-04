@@ -47,6 +47,7 @@ class DatosFalsos:
     }
 
     primer = date(2026, 1, 1)  # el primer día con datos (005, PDF a pedido)
+    dias_con_datos = 1  # lo que dice `resumen.sql` del período de un PDF a pedido: 0 = sin ningún movimiento
 
     def __init__(self, leido):
         self.leido = leido
@@ -61,6 +62,10 @@ class DatosFalsos:
             filas = self.leido["mas_vendido" if valores["orden"] == "mas" else "menos_vendido"]
         elif nombre == "categorias":
             filas = [{"categoria_id": i} for i in sorted({c["categoria_id"] for c in self.leido["categorias"]})]
+        elif nombre == "asuntos_para_revisar":
+            filas = {"asuntos": self.leido["asuntos"]}
+        elif nombre == "resumen":
+            filas = {"dias_con_datos": self.dias_con_datos}
         else:
             filas = self.leido[self.CONSULTAS[nombre]]
         return filas if isinstance(filas, list) else [filas]
@@ -226,7 +231,8 @@ def test_lee_las_consultas_con_sus_parametros(tmp_path):
     corrida("--fecha", "2026-11-18")
     pedidas = corrida.datos.pedidas
     nombres = sorted({n for n, _ in pedidas})
-    afirmar_igual(nombres, sorted([*DatosFalsos.CONSULTAS, "ventas_por_producto", "categorias"]), "las consultas")
+    afirmar_igual(nombres, sorted([*DatosFalsos.CONSULTAS, "ventas_por_producto", "categorias", "asuntos_para_revisar"]),
+                  "las consultas")
     por_nombre = {n: v for n, v in pedidas}
     afirmar_igual(por_nombre["resumen_comparado"]["desde_ant"], date(2026, 11, 11), "contra el miércoles pasado")
     afirmar_igual((por_nombre["resumen_por_dia"]["desde"], por_nombre["resumen_por_dia"]["hasta"]),
@@ -237,6 +243,9 @@ def test_lee_las_consultas_con_sus_parametros(tmp_path):
     afirmar_igual((por_nombre["existencias"]["orden"], por_nombre["existencias"]["limite"]), ("menos", 10),
                   "lo que se está acabando")
     afirmar_igual(por_nombre["registros_tardios"]["antes_de"], date(2026, 11, 18), "ventana de registros tardíos")
+    # A4b-16: los asuntos se cuentan en la base, con el mismo rango y la misma ventana de las dos listas.
+    afirmar_igual(por_nombre["asuntos_para_revisar"], {**por_nombre["para_revisar"], **por_nombre["registros_tardios"]},
+                  "los parámetros de los asuntos")
 
 
 def test_el_semanal_lee_su_semana(tmp_path):
@@ -257,6 +266,40 @@ def test_destino_julio_solo_a_julio(tmp_path):
     corrida = Corrida(tmp_path)
     afirmar(corrida() == 0, "termina bien")
     afirmar_igual(corrida.chats(), [ADMIN], "solo el chat de Julio")
+
+
+@pytest.mark.parametrize("chats", [",".join(DUENOS), "", None, f"{ADMIN}0, {DUENOS[0]}"])
+def test_a4b_01_destino_julio_se_niega_si_el_administrador_no_esta_en_la_lista(tmp_path, chats):
+    """`TELEGRAM_CHAT_IDS` es la única lista que recibe datos: el PDF no sale al administrador por serlo."""
+    corrida = Corrida(tmp_path)
+    entorno = {k: v for k, v in ENTORNO.items() if k != "TELEGRAM_CHAT_IDS"} | ({} if chats is None else {"TELEGRAM_CHAT_IDS": chats})
+    afirmar(corrida(entorno=entorno) == 1, "termina con error")
+    afirmar_igual(corrida.metodos(), ["sendMessage"], "ningún PDF: solo el texto fijo")
+    afirmar_igual(corrida.chats("sendMessage"), [ADMIN], "al chat de administrador")
+    texto = parse_qs(corrida.telegram.llamadas[0].read().decode())["text"][0]
+    afirmar_igual(texto, "El reporte no se envió: el chat de administrador (TELEGRAM_CHAT_ID_ADMIN) no está en "
+                         "TELEGRAM_CHAT_IDS, la lista de chats que reciben datos del negocio. Agréguelo a esa lista "
+                         "y vuelva a intentarlo.", "texto fijo, sin datos")
+    afirmar(corrida.datos.pedidas == [] and corrida.marcas() == [], "no lee la base ni deja marca")
+    afirmar(texto in corrida.registro() and "Se avisó a Julio." in corrida.registro(), "el registro lo dice")
+    afirmar(all(c not in corrida.registro() for c in [ADMIN, *DUENOS]), "sin chats en el registro")
+
+
+def test_a4b_01_destino_julio_negado_no_depende_de_que_el_aviso_salga(tmp_path):
+    corrida = Corrida(tmp_path, telegram=Simulado((403, {"ok": False})))
+    afirmar(corrida(entorno={**ENTORNO, "TELEGRAM_CHAT_IDS": ",".join(DUENOS)}) == 1, "termina con error")
+    afirmar("También falló el aviso a Julio" in corrida.registro() and TOKEN not in corrida.registro(), "sin traza")
+    afirmar(corrida.datos.pedidas == [], "no lee la base")
+
+
+def test_a4b_01_destino_duenos_y_solo_pdf_no_miran_al_administrador(tmp_path):
+    """La comprobación es del destino `julio`: los dueños reciben lo suyo y `--solo-pdf` no envía nada."""
+    entorno = {**ENTORNO, "TELEGRAM_CHAT_IDS": ",".join(DUENOS)}
+    corrida = Corrida(tmp_path)
+    afirmar(corrida("--destino", "duenos", entorno=entorno) == 0, "a los dueños")
+    afirmar_igual(corrida.chats(), DUENOS, "solo los de la lista")
+    otra = Corrida(tmp_path / "otra")
+    afirmar(otra("--solo-pdf", str(tmp_path / "pdf"), entorno=entorno) == 0 and otra.metodos() == [], "solo el archivo")
 
 
 def test_destino_duenos_a_cada_chat(tmp_path):

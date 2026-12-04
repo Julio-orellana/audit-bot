@@ -8,6 +8,8 @@
 --   ventas_por_categoria.sql.
 -- Se pasa una de las dos listas y la otra nula. Los total_* son de todo el
 -- rango y van en cada fila: cuadran al centavo con esas dos consultas.
+-- mejor_dia (auditoría A4b-16) marca el día que más vendió, si vendió algo.
+-- Con empate, el más antiguo. Es el que el PDF resalta.
 -- Los días se generan con aritmética de fechas (date + entero), así no
 -- dependen de la zona horaria de la sesión.
 -- Límites del calendario (001 T43), los mismos de resumen_por_dia.sql
@@ -55,14 +57,25 @@ vendido AS (
           OFFSET 0
          ) AS s
    GROUP BY s.fecha
+),
+filas AS (
+  SELECT d.fecha,
+         COALESCE(x.cantidad, 0)::bigint                              AS cantidad,
+         COALESCE(x.unidades_base, 0)::bigint                         AS unidades_base,
+         round(COALESCE(x.importe, 0), 2)                             AS importe,
+         (COALESCE(sum(x.cantidad) OVER (), 0))::bigint               AS total_cantidad,
+         (COALESCE(sum(x.unidades_base) OVER (), 0))::bigint          AS total_unidades_base,
+         round(COALESCE(sum(x.importe) OVER (), 0), 2)                AS total_importe
+    FROM dias AS d
+    LEFT JOIN vendido AS x ON x.fecha = d.fecha
 )
-SELECT d.fecha,
-       COALESCE(x.cantidad, 0)::bigint                              AS cantidad,
-       COALESCE(x.unidades_base, 0)::bigint                         AS unidades_base,
-       round(COALESCE(x.importe, 0), 2)                             AS importe,
-       (COALESCE(sum(x.cantidad) OVER (), 0))::bigint               AS total_cantidad,
-       (COALESCE(sum(x.unidades_base) OVER (), 0))::bigint          AS total_unidades_base,
-       round(COALESCE(sum(x.importe) OVER (), 0), 2)                AS total_importe
-  FROM dias AS d
-  LEFT JOIN vendido AS x ON x.fecha = d.fecha
- ORDER BY d.fecha
+SELECT f.fecha,
+       f.cantidad,
+       f.unidades_base,
+       f.importe,
+       f.total_cantidad,
+       f.total_unidades_base,
+       f.total_importe,
+       (f.importe > 0 AND row_number() OVER (ORDER BY f.importe DESC, f.fecha) = 1) AS mejor_dia
+  FROM filas AS f
+ ORDER BY f.fecha

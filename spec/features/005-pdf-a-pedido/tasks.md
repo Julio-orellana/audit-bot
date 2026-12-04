@@ -39,3 +39,7 @@
   - [x] A4b-07 a A4b-11 (3/12/2026): cupos atómicos y liberación por intento (07 y 08), sin reintento si se pierde la respuesta (09), preguntas por un PDF (10) e insistencia confirmada (11).
   - [ ] Las demás de la parte del bot.
 - [ ] T13. Julio: `PDF_FIRMA_SECRETO` en el Worker y en GitHub, desplegar y probar CA-1 a CA-6 desde Telegram.
+
+## Del uso real (3/12/2026)
+
+- [x] T19. Período sin movimientos (R11 y CA-17): `reporte/a_pedido.py` pregunta a `resumen.sql` si el período tiene algún día con datos; si no, no arma el PDF y le manda al chat «No hay movimientos registrados en ese período todavía. Lo último llegó a las <hora>.», con la hora de `corte.sql`. Pruebas en `reporte/pruebas/test_a_pedido.py` y, con la base, en `db/pruebas/test_pdf_pedido.py`.

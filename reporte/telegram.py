@@ -21,6 +21,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from reporte.comillas import rectas
+
 API = "https://api.telegram.org"
 REINTENTOS = 3
 ESPERA_BASE_S = 2
@@ -116,12 +118,12 @@ class Telegram:
     def enviar_documento(self, chat_id: str, nombre: str, contenido: bytes, leyenda: str = "") -> Resultado:
         data = {"chat_id": chat_id}
         if leyenda:
-            data["caption"] = leyenda[:LARGO_LEYENDA]
+            data["caption"] = rectas(leyenda)[:LARGO_LEYENDA]
         archivos = {"document": (nombre, contenido, "application/pdf")}
         return self._llamar("sendDocument", data=data, files=archivos)
 
     def enviar_mensaje(self, chat_id: str, texto: str) -> Resultado:
-        return self._llamar("sendMessage", data={"chat_id": chat_id, "text": texto[:LARGO_MENSAJE]})
+        return self._llamar("sendMessage", data={"chat_id": chat_id, "text": rectas(texto)[:LARGO_MENSAJE]})
 
     def cerrar(self) -> None:
         self._cliente.close()

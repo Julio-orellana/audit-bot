@@ -278,6 +278,40 @@ def _muestras_generales(con) -> dict[str, bytes]:
             "muestra-9-general-un-mes": _general(con, date(2026, 11, 1), date(2026, 11, 30), muestra=True)}
 
 
+# ------------------------------------------------------------------ R11: un período sin movimientos
+
+
+@pytest.mark.parametrize(("productos", "dias"), [(str(GALLO), 1), ("", 1)], ids=["un producto", "el reporte diario"])
+def test_r11_un_periodo_sin_movimientos_recibe_un_texto_y_no_un_pdf_vacio(entorno, dueno, productos, dias):
+    """Con el rol lector, de punta a punta: «hoy» (jueves 19) todavía no tiene ni una venta ni una pérdida."""
+    hoy = JUEVES.date()
+    datos = Datos(dueno, {})
+    afirmar_igual(datos.una("resumen", desde=hoy, hasta=hoy)["dias_con_datos"], 0, "la base dice que no hay movimientos")
+    ultimo = datos.una("corte")["ultimo_en_servidor"]
+    telegram, salida = Simulado(), io.StringIO()
+    codigo = a_pedido.main(entorno=_entorno(entorno.lector, productos, DUENOS[1], hoy, dias), ahora=JUEVES,
+                           cliente_http=telegram.cliente(), esperar=lambda _s: None, salida=salida)
+    afirmar(codigo == 0, "no es una falla")
+    afirmar_igual([s.url.path.rsplit("/", 1)[1] for s in telegram.llamadas], ["sendMessage"], "un texto y ningún PDF")
+    campos = parse_qs(telegram.llamadas[0].read().decode())
+    esperado = a_pedido.texto_sin_movimientos(ultimo, hoy)
+    afirmar_igual((campos["chat_id"], campos["text"]), ([DUENOS[1]], [esperado]), "solo al chat que lo pidió")
+    afirmar(esperado.startswith("No hay movimientos registrados en ese período todavía. Lo último llegó "),
+            "con la hora del último dato de la base")
+    registro = salida.getvalue()
+    afirmar(all(s not in registro for s in (entorno.lector, TOKEN, SECRETO, ADMIN, *DUENOS, "Gallo", "Q", "p. m.")),
+            "registro sin secretos, chats, nombres, cifras ni la hora")
+
+
+def test_r11_con_un_solo_movimiento_en_el_periodo_si_hay_pdf(entorno):
+    """El miércoles 18 tiene ventas: el período del 18 al 19 tiene movimientos, aunque el 19 esté vacío."""
+    telegram = Simulado()
+    codigo = a_pedido.main(entorno=_entorno(entorno.lector, str(GALLO), DUENOS[1], JUEVES.date(), 2), ahora=JUEVES,
+                           cliente_http=telegram.cliente(), esperar=lambda _s: None, salida=io.StringIO())
+    afirmar(codigo == 0, "termina bien")
+    afirmar_igual([s.url.path.rsplit("/", 1)[1] for s in telegram.llamadas], ["sendDocument"], "llega el PDF")
+
+
 @pytest.mark.skipif(os.environ.get("GUARDAR_MUESTRAS") != "1", reason="solo con GUARDAR_MUESTRAS=1")
 @pytest.mark.parametrize("armar", [_muestras_de_productos, _muestras_generales])
 def test_guardar_muestras(dueno, armar):
@@ -291,3 +325,19 @@ def test_guardar_muestras(dueno, armar):
             subprocess.run([pdftoppm, "-png", "-r", "80", "-f", "1", "-l", "1", "-singlefile",
                             str(MUESTRAS / f"{nombre}.pdf"), str(MUESTRAS / "vista" / nombre)], check=True)
             afirmar((MUESTRAS / "vista" / f"{nombre}.png").stat().st_size < LIMITE_VISTA, f"{nombre}.png")
+
+
+@pytest.mark.parametrize("dias", [2, 7, 31, 32, 92])
+def test_a4b_desglose_general_con_centavos(dueno, dias):
+    """De la auditoría A4b: los días y las semanas del general suman el total, al centavo."""
+    fin = date(2026, 11, 30)
+    inicio = fin - timedelta(days=dias - 1)
+    producto = ay.producto(dueno, "Fixture A4b", ay.categoria(dueno, "Fixture A4b"))
+    for dia in (inicio, fin):
+        ay.salida(dueno, producto, dia, "venta", 1, precio="13.41", costo="1.00", por=CARLOS)
+    datos = Datos(dueno, {})
+    rango = dict(desde=inicio, hasta=fin)
+    total = datos.una("resumen", **rango)["vendio"]
+    assert total >= Decimal("26.82")
+    for consulta in ("resumen_por_dia", "resumen_por_semana"):
+        assert sum(f["vendio"] for f in datos.consulta(consulta, **rango)) == total

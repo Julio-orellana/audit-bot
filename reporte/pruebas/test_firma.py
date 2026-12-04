@@ -9,6 +9,9 @@ o con la hora adelantada no se atiende.
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -18,7 +21,8 @@ from reporte import firma
 from reporte.pruebas.ayudas_texto import afirmar, afirmar_igual
 
 SECRETO = "secreto-de-prueba-0123456789abcdef"
-PLAN = Path(__file__).resolve().parents[2] / "spec/features/005-pdf-a-pedido/plan.md"
+RAIZ = Path(__file__).resolve().parents[2]
+PLAN = RAIZ / "spec/features/005-pdf-a-pedido/plan.md"
 
 # (chat, entradas sin destino_ref, destino_ref, firma)
 VECTORES = [
@@ -134,3 +138,89 @@ def test_sin_un_secreto_de_verdad_no_se_acepta_nada(secreto):
     """Con un secreto vacío cualquiera podría firmar."""
     with pytest.raises(firma.ErrorSecreto):
         firma.chat_del_pedido(_entorno(secreto=secreto), ["123456789"], UN_MINUTO_DESPUES)
+
+
+# ------------------------------------------------------------------ A4b-13: la normalización del secreto
+
+VECTORES_SECRETO = json.loads((RAIZ / "pruebas" / "firma_secreto.json").read_text(encoding="utf-8"))
+
+
+def _con_python(caso: dict) -> dict | None:
+    try:
+        secreto = firma.secreto_de({firma.SECRETO_ENV: caso["clave"]})
+    except firma.ErrorSecreto:
+        return None
+    return {"referencia": firma.referencia(secreto, str(caso["chat"])), "firma": firma.firmar(secreto, caso["entradas"])}
+
+
+def test_a4b_13_estan_los_15_pares_de_la_auditoria():
+    pares = [c for c in VECTORES_SECRETO if c["id"].startswith("a4b-")]
+    afirmar_igual(len(pares), 15, "cinco bordes por tres juegos de entradas")
+    afirmar_igual(sum(c["esperado"] is not None for c in pares), 6, "seis se aceptan; los otros nueve se rechazan")
+    afirmar(len(VECTORES_SECRETO) > 25, "y los demás casos")
+
+
+@pytest.mark.parametrize("caso", VECTORES_SECRETO, ids=[c["id"] for c in VECTORES_SECRETO])
+def test_a4b_13_vectores_compartidos_con_el_bot(caso):
+    """El bot lee el mismo archivo (`bot/pruebas/firma.test.ts`): los dos dan esto, o los dos rechazan la clave."""
+    afirmar_igual(_con_python(caso), caso["esperado"], "referencia y firma, o clave rechazada")
+
+
+@pytest.mark.parametrize(("nombre", "borde"), [
+    ("U+FEFF", "\ufeff"), ("U+0085", "\u0085"), ("U+00A0", "\u00a0"), ("tabulador", "\t"), ("ancho cero", "\u200b"),
+])
+def test_a4b_13_un_caracter_que_no_se_ve_en_un_extremo_es_un_error(nombre, borde):
+    for clave in (borde + SECRETO, SECRETO + borde, f" {SECRETO}{borde}\n"):
+        with pytest.raises(firma.ErrorSecreto, match="empieza o termina con un carácter que no se ve") as error:
+            firma.secreto_de({firma.SECRETO_ENV: clave})
+        afirmar(SECRETO not in str(error.value), f"{nombre}: el mensaje no repite el valor")
+
+
+def test_a4b_13_recorta_solo_espacios_ascii_y_saltos_de_linea():
+    afirmar_igual(firma.secreto_de({firma.SECRETO_ENV: f"\r\n  {SECRETO} \n"}), SECRETO, "lo que deja un copiar y pegar")
+    adentro = f"{SECRETO} con espacios\tadentro"
+    afirmar_igual(firma.secreto_de({firma.SECRETO_ENV: f" {adentro} "}), adentro, "lo de adentro no se toca")
+
+
+def test_a4b_13_el_flujo_se_detiene_con_el_motivo(tmp_path):
+    """«Error al arrancar»: antes de comprobar la firma, y sin decir el valor."""
+    with pytest.raises(firma.ErrorSecreto, match="carácter que no se ve"):
+        firma.chat_del_pedido(_entorno(secreto=SECRETO + "\ufeff"), ["123456789"], UN_MINUTO_DESPUES)
+
+
+_NODE_TS = """
+import { readFileSync } from 'node:fs';
+import { firmar, referencia, secretoDeFirma } from './bot/src/firma.ts';
+const salida = [];
+for (const caso of JSON.parse(readFileSync(0, 'utf8'))) {
+  const k = secretoDeFirma(caso.clave);
+  salida.push(k === null ? null : { referencia: await referencia(k, caso.chat), firma: await firmar(k, caso.entradas) });
+}
+console.log(JSON.stringify(salida));
+"""
+
+
+def _node_con_typescript() -> str | None:
+    """Un `node` que cargue .ts sin compilar (22.18 o más nuevo). La CI de Python puede no tenerlo."""
+    node = shutil.which("node")
+    if node is None:
+        return None
+    prueba = subprocess.run([node, "-e", "process.exit(process.features.typescript ? 0 : 1)"], capture_output=True)
+    return node if prueba.returncode == 0 else None
+
+
+def test_a4b_13_cruzada_los_dos_lenguajes_lado_a_lado():
+    """La reproducción de la auditoría: el mismo proceso le pasa cada clave a `firma.ts` y a `firma.py`.
+
+    Antes de la corrección, 9 de los 15 pares coincidían y 6 no. Sin un `node` que cargue
+    TypeScript se salta: los vectores compartidos de arriba comprueban lo mismo en cada CI.
+    """
+    node = _node_con_typescript()
+    if node is None:
+        pytest.skip("hace falta node 22.18 o más nuevo en PATH")
+    corrida = subprocess.run([node, "--disable-warning=ExperimentalWarning", "--input-type=module", "-e", _NODE_TS],
+                             input=json.dumps(VECTORES_SECRETO), capture_output=True, text=True, cwd=RAIZ, check=True)
+    del_bot = json.loads(corrida.stdout)
+    de_python = [_con_python(caso) for caso in VECTORES_SECRETO]
+    distintos = [caso["id"] for caso, a, b in zip(VECTORES_SECRETO, del_bot, de_python) if a != b]
+    afirmar_igual(distintos, [], "casos en que el bot y Python no dan lo mismo")

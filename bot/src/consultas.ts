@@ -11,6 +11,7 @@
  */
 import { Client, types as tiposPg, type CustomTypesConfig } from "pg";
 
+import { registrar } from "./registro";
 import type { Plazo } from "./telegram";
 
 import buscar_productos from "../../db/consultas/buscar_productos.sql";
@@ -20,6 +21,7 @@ import confirmadas_despues from "../../db/consultas/confirmadas_despues.sql";
 import corte from "../../db/consultas/corte.sql";
 import existencias from "../../db/consultas/existencias.sql";
 import info from "../../db/consultas/info.sql";
+import inventario_bajo from "../../db/consultas/inventario_bajo.sql";
 import para_revisar from "../../db/consultas/para_revisar.sql";
 import perdidas from "../../db/consultas/perdidas.sql";
 import registros_tardios from "../../db/consultas/registros_tardios.sql";
@@ -42,7 +44,7 @@ const recortar = (compartida: string, recorte: string) => `WITH consulta AS (\n$
 
 /** El texto de cada .sql, tal como está en el repositorio; los cuatro últimos, con su recorte. */
 export const TEXTOS_SQL = {
-  buscar_productos, categorias, compras_desde, confirmadas_despues, corte, existencias, info,
+  buscar_productos, categorias, compras_desde, confirmadas_despues, corte, existencias, info, inventario_bajo,
   registros_tardios, resumen, resumen_comparado, resumen_por_dia, ventas_por_producto,
   para_revisar: recortar(para_revisar, recorte_para_revisar),
   perdidas: recortar(perdidas, recorte_perdidas),
@@ -63,7 +65,7 @@ const NOMBRE_CONSULTA = /^[a-z_][a-z0-9_]*$/;
 
 export const ROL_LECTOR = "reportes_lector";
 export const VERSION_MAYOR = 1;
-/** El contrato más viejo con que funcionan las consultas de arriba: `compras_desde.sql` es de la 1.2.0. */
+/** El contrato más viejo con que funcionan las consultas de arriba: `compras_desde.sql` e `inventario_bajo.sql` leen `reportes.compras()`, de la 1.2.0. */
 export const VERSION_NECESARIA = "1.2.0";
 
 /** Un archivo de `db/consultas/` no cumple el contrato (§1.1). */
@@ -329,7 +331,9 @@ export async function abrirLector(cadena: string, opciones: OpcionesLector = {})
     // Una base más nueva que el código sí sirve (CONTRATO §5); una más vieja, no.
     if (menor < Number(VERSION_NECESARIA.split(".")[1])) {
       const mensaje = `la base está en reportes ${version}; este código necesita ${VERSION_NECESARIA}`;
-      console.error(JSON.stringify({ evento: "base_version_vieja", mensaje }));
+      // El diagnóstico sale por `registrar()`, que solo deja pasar una versión de tres números: lo
+      // que diga la base con otra forma no llega al registro.
+      registrar({ evento: "base_version_vieja", version_base: version, version_necesaria: VERSION_NECESARIA });
       throw new ErrorBase("base_version_incompatible", undefined, mensaje);
     }
     verificada = true;

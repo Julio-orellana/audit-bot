@@ -41,7 +41,7 @@ on:
         type: choice
         options: [auto, diario, semanal, mensual]
       destino:
-        description: 'julio = solo Julio; duenos = todos los chats de TELEGRAM_CHAT_IDS'
+        description: 'julio = solo el chat de administrador, si está en TELEGRAM_CHAT_IDS; duenos = todos los chats de TELEGRAM_CHAT_IDS'
         required: true
         default: julio
         type: choice
@@ -167,7 +167,9 @@ jobs:
           key: catalogo-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: catalogo-v1-
 
-      # El aviso va solo a Julio: este paso ni siquiera recibe TELEGRAM_CHAT_IDS.
+      # El aviso va solo al chat de administrador, y solo si ese chat está en
+      # TELEGRAM_CHAT_IDS, la lista de los que reciben datos del negocio: el
+      # paso la recibe para comprobarlo, no para escribirles a los demás.
       - name: Revisar el catálogo
         id: catalogo
         if: ${{ !cancelled() && steps.instalar.outcome == 'success' }}
@@ -178,6 +180,7 @@ jobs:
           REPORTES_DATABASE_URL: ${{ secrets.REPORTES_DATABASE_URL }}
           REPORTES_ROL: ${{ vars.REPORTES_ROL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}
           TELEGRAM_CHAT_ID_ADMIN: ${{ secrets.TELEGRAM_CHAT_ID_ADMIN }}
         run: |
           argumentos=()

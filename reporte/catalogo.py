@@ -26,9 +26,17 @@ token, la lista vieja ya no se puede leer y se reinicia.
 * Si falla, Julio recibe un aviso de texto y el proceso termina con código 1.
   El flujo corre esto en un paso aparte, después del reporte y con
   `continue-on-error`, y `generar.py` no importa este módulo.
+* El aviso lleva nombres de productos, que son datos del negocio, y
+  `TELEGRAM_CHAT_IDS` es la única lista de chats que los reciben (decisión
+  de Julio, 3/12/2026). Sale solo si el chat de administrador está también
+  en esa lista, y sigue saliendo solo a ese chat. Si no está, no se lee la
+  base ni se guarda nada, ese chat recibe un texto fijo que lo explica y el
+  proceso termina con código 1.
 
 R7: el registro no muestra nombres de productos. Si la revisión sale bien,
-solo dice «catálogo: N cambios, M señales».
+solo dice «catálogo: N cambios, M señales». Las bibliotecas tampoco escriben
+nada: su registro queda en WARNING o más alto desde que arranca, igual que
+en el diario y en el PDF a pedido.
 
 Al terminar bien escribe `guardar=true` en `GITHUB_OUTPUT` para que el flujo
 guarde la lista en la caché.
@@ -56,13 +64,26 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from reporte import datos as modulo_datos
 from reporte.fechas import GUATEMALA
-from reporte.generar import ADMIN_ENV, FALLO, SALIO_BIEN, TOKEN_ENV, Registro, causa_segura
-from reporte.telegram import LARGO_MENSAJE, Telegram, silenciar_httpx
+from reporte.generar import (
+    ADMIN_ENV,
+    ADMIN_FUERA_DE_LA_LISTA,
+    FALLO,
+    SALIO_BIEN,
+    TOKEN_ENV,
+    Registro,
+    admin_recibe_datos,
+    causa_segura,
+    chats_con_datos,
+    negar,
+    silenciar_bibliotecas,
+)
+from reporte.telegram import LARGO_MENSAJE, Telegram
 from reporte.textos import dia_mes, plural
 
 ESTADO = Path(__file__).resolve().parent / "estado" / "catalogo.bin"  # la ruta que cachea el flujo
 VERSION_ESTADO = 1  # si cambian los campos guardados, se sube y la lista se reinicia
 
+CATALOGO_NEGADO = f"La revisión del catálogo {ADMIN_FUERA_DE_LA_LISTA}"
 SIN_LISTA = "no había una lista guardada"
 LISTA_ILEGIBLE = "la lista guardada no se pudo leer"
 
@@ -228,21 +249,26 @@ def senales(actuales: Catalogo) -> list[Senal]:
 # ------------------------------------------------------------------ texto del aviso (R2)
 
 
+def _c(nombre: str) -> str:
+    """Un nombre entre comillas rectas: ningún texto que vea alguien lleva comillas angulares (`mission.md`)."""
+    return f'"{nombre}"'
+
+
 def _n(p: Producto) -> str:
-    return f"«{p.nombre}»"
+    return _c(p.nombre)
 
 
 def _descuenta(p: Producto, lleva: str, descuenta: str) -> str:
     """De dónde salen sus existencias, en el tiempo verbal que den `lleva` y `descuenta`."""
     if not p.es_derivado:
         return f"{lleva} sus propias existencias"
-    return f"{descuenta} de «{p.producto_base}» (factor {p.factor})"
+    return f"{descuenta} de {_c(p.producto_base)} (factor {p.factor})"
 
 
 def frase_cambio(c: Cambio) -> str:
     p, antes = c.producto, c.antes
     if c.tipo == NUEVO:
-        base = (f"«{p.producto_base}» (factor {p.factor})" if p.es_derivado
+        base = (f"{_c(p.producto_base)} (factor {p.factor})" if p.es_derivado
                 else "es él mismo (lleva sus propias existencias)")
         apagado = "" if p.activo else " · está desactivado"
         return f"{_n(p)} · categoría: {p.categoria} · producto base: {base}{apagado}"
@@ -255,7 +281,7 @@ def frase_cambio(c: Cambio) -> str:
     if c.tipo == BASE:
         return (f"{_n(p)}: antes {_descuenta(antes, 'llevaba', 'descontaba')}; "
                 f"ahora {_descuenta(p, 'lleva', 'descuenta')}")
-    return f"{_n(p)} (descuenta de «{p.producto_base}»): el factor pasó de {antes.factor} a {p.factor}"
+    return f"{_n(p)} (descuenta de {_c(p.producto_base)}): el factor pasó de {antes.factor} a {p.factor}"
 
 
 def frase_senal(s: Senal) -> str:
@@ -268,9 +294,9 @@ def frase_senal(s: Senal) -> str:
     if s.tipo == DERIVADO_DE_DERIVADO:
         base = s.productos[1]
         return (f"Derivado de un derivado: {_n(p)} descuenta de {_n(base)}, "
-                f"que a su vez descuenta de «{base.producto_base}»")
+                f"que a su vez descuenta de {_c(base.producto_base)}")
     if s.tipo == FACTOR_CERO:
-        return f"Factor 0: {_n(p)} no descuenta nada de «{p.producto_base}»"
+        return f"Factor 0: {_n(p)} no descuenta nada de {_c(p.producto_base)}"
     return f"Nombre con doble espacio: {_n(p)}"
 
 
@@ -413,20 +439,27 @@ def main(
     entorno = os.environ if entorno is None else entorno
     hoy = (ahora or datetime.now(GUATEMALA)).astimezone(GUATEMALA).date()
     args = _argumentos(argv)
-    silenciar_httpx()
+    # Antes de leer la configuración: psycopg anota en DEBUG el servidor de cada intento de conexión y
+    # httpx, en INFO, la URL con el token. Lo mismo que el diario y el PDF a pedido (auditoría A4a-11).
+    silenciar_bibliotecas()
 
     token = entorno.get(TOKEN_ENV, "")
-    # El único chat que este módulo lee: TELEGRAM_CHAT_IDS (los dueños) no se usa (CA-3).
+    # El único chat al que este módulo le escribe (CA-3). TELEGRAM_CHAT_IDS se lee solo para
+    # comprobar que ese chat está en la lista de los que reciben datos: a los demás no les llega nada.
     admin = entorno.get(ADMIN_ENV, "").strip()
+    chats = chats_con_datos(entorno)
     url = entorno.get(modulo_datos.URL_ENV, "")
     rol = entorno.get(modulo_datos.ROL_ENV, "")
-    registro = Registro(salida or sys.stderr, [token, url, admin])
+    registro = Registro(salida or sys.stderr, [token, url, admin, *chats])
 
     faltan = [n for n, v in ((TOKEN_ENV, token), (ADMIN_ENV, admin)) if not v]
     if faltan:
         registro(f"catálogo: no se pudo revisar: falta la configuración de Telegram: {', '.join(faltan)}.")
         return FALLO
     telegram = Telegram(token, cliente=cliente_http, esperar=esperar)
+    if not admin_recibe_datos(admin, chats):
+        negar(telegram, admin, CATALOGO_NEGADO, registro)
+        return FALLO
 
     try:
         anterior, motivo = leer_estado(args.estado, token)

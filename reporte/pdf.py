@@ -705,8 +705,8 @@ def _contenido_importante(k: Contenido, n: int) -> list[tuple[str, str]]:
         partes.append(("nada", k.importante()[0]))
     else:
         partes += [("frase", f) for f in k.revisar[:n]]
-        if len(k.revisar) > n:
-            partes.append(("remite", f"Vea los {len(k.revisar)} en la página 4."))
+        if len(k.revisar) > n:  # no cupieron todos; cuántos son lo dice la consulta (`k.asuntos`)
+            partes.append(("remite", f"Vea los {k.asuntos} en la página 4."))
     return partes
 
 
@@ -835,7 +835,7 @@ def _pagina_inventario(l: _Lienzo, k: Contenido, d: Disposicion) -> None:
 
 def _pagina_revisar(l: _Lienzo, k: Contenido, d: Disposicion) -> None:
     y = _encabezado(l, k, 4) - 46
-    y = _titulo_seccion(l, y, f"PARA REVISAR ({len(k.revisar)})", ROJO if k.revisar else NAVY)
+    y = _titulo_seccion(l, y, f"PARA REVISAR ({k.asuntos})", ROJO if k.revisar else NAVY)
     if not k.revisar:
         l.rect(M, y - 40, ANCHO, 40, GRIS)
         l.texto(M + 14, y - 24, k.importante()[0], 10.5, SEMI, NAVY)
@@ -843,7 +843,7 @@ def _pagina_revisar(l: _Lienzo, k: Contenido, d: Disposicion) -> None:
         l.circulo(M + 9, y + 3.2, 8.5, ROJO)
         l.texto(M + 9, y + 0.1, str(i), 9, SEMI, white, "center")
         y = l.parrafo(M + 28, y, frase, ANCHO - 28, 9.5, NORMAL, NAVY, leading=11.8) - 5
-    mas = resto(len(k.revisar), d.revisar)
+    mas = resto(k.asuntos, d.revisar)
     if mas:
         l.texto(M, y - 4, mas, 10, SEMI, NAVY)
     _pie(l, k)

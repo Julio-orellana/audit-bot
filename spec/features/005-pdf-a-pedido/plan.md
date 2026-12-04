@@ -19,8 +19,9 @@
 4. **`reporte/a_pedido.py`:**
    - verifica la firma; si no coincide, termina con código 0 sin enviar nada y registra solo «firma inválida»;
    - comprueba que el pedido sea reciente (`emitido`, §1.1); si no, termina con código 0, registra «pedido vencido» y le manda a Julio un aviso fijo; al chat, nada;
-   - resuelve `destino_ref` contra `TELEGRAM_CHAT_IDS` y `TELEGRAM_CHAT_ID_ADMIN`; si no coincide ninguno, termina igual;
+   - resuelve `destino_ref` contra `TELEGRAM_CHAT_IDS`, la única lista de chats que reciben datos (decisión de Julio, 3/12/2026; `TELEGRAM_CHAT_ID_ADMIN` recibe solo los avisos fijos de R5); si no coincide ninguno, termina igual;
    - si el período tiene un día futuro o empieza antes del primer día con datos, no arma el PDF: le manda al chat el texto fijo de R7 y termina con código 0;
+   - si el período no tiene ningún movimiento (`dias_con_datos = 0` en `resumen.sql`, que mira ventas y pérdidas de todos los productos), tampoco lo arma: le manda al chat el texto de R11 con la hora de `corte.sql` (`ultimo_en_servidor`) y termina con código 0. Solo lee esas dos consultas;
    - consulta y arma el PDF; si pasa de 50 MB no lo transmite (R5); si no, lo manda con `sendDocument` a ese chat;
    - si falla, ejecuta R5 y le deja anotado al flujo qué aviso salió y cuál queda pendiente (§1.2).
 
@@ -28,7 +29,11 @@
 
 El bot y `reporte/firma.py` calculan lo mismo. `HMAC` es HMAC-SHA256, y su resultado se escribe siempre en **base64url sin relleno** (43 caracteres: `A–Z a–z 0–9 - _`, sin `=`).
 
-- **Secreto:** el texto de `PDF_FIRMA_SECRETO` en UTF-8, sin espacios ni saltos en los extremos (`trim`) y de 32 caracteres o más. Se usa como texto: aunque parezca hexadecimal, no se decodifica.
+- **Secreto:** el texto de `PDF_FIRMA_SECRETO` en UTF-8, normalizado igual en los dos lenguajes (auditoría A4b-13) y de 32 caracteres o más. Se usa como texto: aunque parezca hexadecimal, no se decodifica.
+  - De los extremos se recortan **solo** el espacio ASCII (U+0020) y los saltos de línea (U+000A y U+000D). No se usa `trim()` de JavaScript ni `strip()` de Python: recortan caracteres distintos y, con uno de esos en un extremo, el mismo secreto daba dos firmas.
+  - Si después de recortar queda en un extremo un control (también el tabulador), un espacio que no es el ASCII o un carácter que no se ve (U+00A0, U+0085, U+FEFF, los de ancho cero…), el secreto **no se acepta**: no se adivina. La lista de códigos es la misma en `bot/src/firma.ts` y en `reporte/firma.py`. Tampoco se acepta un texto que no sea UTF-8 válido.
+  - El flujo se detiene antes de comprobar la firma, con el motivo en el registro y sin el valor. El Worker no tiene arranque: lo comprueba en el primer pedido, que falla con el aviso fijo a Julio y sin llamar a GitHub.
+  - `pruebas/firma_secreto.json` tiene los casos, con los 15 pares de la auditoría: lo leen `bot/pruebas/firma.test.ts` y `reporte/pruebas/test_firma.py`, y los dos tienen que dar la misma referencia y la misma firma, o rechazar la misma clave.
 - **`destino_ref`** = los primeros 22 caracteres de `HMAC(secreto, chat_id)`. El `chat_id` va como texto decimal, con su `-` si es un grupo.
 - **`emitido`** = la hora en que el bot firma el pedido, en UTC, ISO 8601 al segundo y con `Z`: `AAAA-MM-DDTHH:MM:SSZ` (20 caracteres). Sin milisegundos y sin `+00:00`. En JavaScript: `new Date().toISOString().slice(0, 19) + "Z"`.
 - **`firma`** = `HMAC(secreto, mensaje)` completo. El mensaje tiene las seis entradas en orden alfabético, una por línea como `clave=valor`, unidas con `\n` y sin salto al final. Las vacías también van (`categorias=`). `firma` no se firma a sí misma.

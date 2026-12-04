@@ -12,7 +12,12 @@
   semanal y el mensual cubren el último período **completo** hasta la fecha
   (`reporte/periodos.py`).
 * `--destino`: `julio` (por defecto) envía solo a `TELEGRAM_CHAT_ID_ADMIN`;
-  `duenos`, a cada chat de `TELEGRAM_CHAT_IDS`.
+  `duenos`, a cada chat de `TELEGRAM_CHAT_IDS`. `TELEGRAM_CHAT_IDS` es la
+  única lista de chats que reciben datos del negocio (decisión de Julio,
+  3/12/2026): con `julio`, el PDF sale solo si el chat de administrador
+  está también en esa lista. Si no está, no se lee la base ni se envía
+  nada, ese chat recibe un texto fijo que lo explica y el proceso termina
+  con código 1.
 * `--forzar`: vuelve a enviar aunque ya conste como enviado (R4).
 * `--con-retraso`: el reporte sale más tarde de lo debido; el mensaje de
   Telegram empieza con «Reporte del lunes 30 de noviembre · enviado con
@@ -50,7 +55,7 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime
 from pathlib import Path
 from typing import TextIO
@@ -121,6 +126,9 @@ def leer(datos: modulo_datos.Datos, p: Periodo) -> dict:
         "confirmadas": datos.consulta("confirmadas_despues", desde_evento=p.desde, hasta_evento=p.hasta),  # D3 = A
         "revisar": datos.consulta("para_revisar", **rango),
         "tardios": datos.consulta("registros_tardios", **ventana_registros_tardios(p.desde, p.hasta)),
+        # Cuántos asuntos son, contados por la base con las mismas dos fuentes (auditoría A4b-16).
+        "asuntos": datos.una("asuntos_para_revisar", **rango,
+                             **ventana_registros_tardios(p.desde, p.hasta))["asuntos"],
         "corte": datos.una("corte"),
     }
 
@@ -248,6 +256,36 @@ def _chats(valor: str | None) -> list[str]:
     return [c.strip() for c in (valor or "").split(",") if c.strip()]
 
 
+# `TELEGRAM_CHAT_IDS` es la única lista de chats que reciben datos del negocio (decisión de Julio,
+# 3/12/2026, auditoría A4b-01). El chat de administrador recibe un PDF o los nombres del catálogo
+# solo si además está en esa lista; por ser el de administrador, solo avisos de texto fijo.
+ADMIN_FUERA_DE_LA_LISTA = (
+    "no se envió: el chat de administrador (TELEGRAM_CHAT_ID_ADMIN) no está en TELEGRAM_CHAT_IDS, "
+    "la lista de chats que reciben datos del negocio. Agréguelo a esa lista y vuelva a intentarlo."
+)
+REPORTE_NEGADO = f"El reporte {ADMIN_FUERA_DE_LA_LISTA}"
+
+
+def chats_con_datos(entorno: Mapping[str, str]) -> list[str]:
+    """Los chats de `TELEGRAM_CHAT_IDS`: los únicos que reciben datos del negocio."""
+    return _chats(entorno.get(CHATS_ENV))
+
+
+def admin_recibe_datos(admin: str, chats: Sequence[str]) -> bool:
+    """¿El chat de administrador está también en la lista de los que reciben datos?"""
+    return bool(admin) and admin in chats
+
+
+def negar(telegram: Telegram, admin: str, texto: str, registro: Callable[[str], None]) -> None:
+    """Deja el texto en el registro y se lo manda al administrador: es fijo y no lleva datos."""
+    registro(texto)
+    try:
+        telegram.enviar_mensaje(admin, texto)
+        registro("Se avisó a Julio.")
+    except Exception as error:  # noqa: BLE001 — una traza podría mostrar la URL con el token
+        registro(f"También falló el aviso a Julio: {causa_segura(error)}.")
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -265,7 +303,7 @@ def main(
 
     token = entorno.get(TOKEN_ENV, "")
     admin = entorno.get(ADMIN_ENV, "").strip()
-    chats = _chats(entorno.get(CHATS_ENV))
+    chats = chats_con_datos(entorno)
     url = entorno.get(modulo_datos.URL_ENV, "")
     rol = entorno.get(modulo_datos.ROL_ENV, "")
     registro = Registro(salida or sys.stderr, [token, url, admin, *chats])
@@ -292,6 +330,9 @@ def main(
             faltan.append(CHATS_ENV)
         if faltan:
             registro(f"Falta la configuración de Telegram: {', '.join(faltan)}. No se generó nada.")
+            return FALLO
+        if args.destino == "julio" and not admin_recibe_datos(admin, chats):
+            negar(Telegram(token, cliente=cliente_http, esperar=esperar), admin, REPORTE_NEGADO, registro)
             return FALLO
         destinos = [admin] if args.destino == "julio" else chats
         pendientes = []

@@ -1,6 +1,6 @@
 # 005 · PDF a pedido desde el bot
 
-Estado: aprobado por Julio el 2/12/2026 («implementémoslo de una vez»). El 3/12/2026 se corrigió con la auditoría A4a (R2, R5, R7 y CA-8 a CA-10) y, después de la primera prueba de Julio, se agregaron el reporte general y las preguntas por el estado (R8, R9 y CA-11 a CA-14).
+Estado: aprobado por Julio el 2/12/2026 («implementémoslo de una vez»). El 3/12/2026 se corrigió con la auditoría A4a (R2, R5, R7 y CA-8 a CA-10) y, después de la primera prueba de Julio, se agregaron el reporte general y las preguntas por el estado (R8, R9 y CA-11 a CA-14). El mismo día, del uso real, el texto para un período sin movimientos (R11 y CA-17).
 
 ## Qué hace
 
@@ -65,6 +65,7 @@ Las mismas secciones del reporte diario, con los datos del período. El título 
 - **R9. Preguntas por un PDF ya pedido** («¿en cuánto tiempo tienes el pdf?», «¿cuál es el estado de mi PDF?», «no me ha llegado»): no son un pedido nuevo. Las contesta el servidor con un texto fijo, según haya o no un PDF en preparación en ese chat. Un PDF cuenta como «en preparación» durante 5 minutos desde que se pidió (decisión de Julio, 3/12/2026). El texto le dice al dueño que, si en esos 5 minutos no le llega, lo pida de nuevo.
 - **R10. «En pdf» después de una respuesta** (decisión de Julio, 3/12/2026). «En pdf», «mándamelo en pdf», «pásalo a pdf» o «¿y en pdf?» piden el PDF de la consulta anterior (003 CA-15), con sus productos o categorías y los mismos días. Lo resuelve el servidor, sin el modelo.
   - **Sin consulta anterior**, o si no tenía fecha (un precio), el bot pregunta «¿De qué fecha quiere el PDF?» y la respuesta pide el PDF. Las existencias son de hoy.
+- **R11. Período sin movimientos** (del uso real, 3/12/2026): si en el período pedido no hay ningún movimiento registrado (ni una venta ni una pérdida, de ningún producto), no se genera un PDF vacío. El chat recibe el texto fijo «No hay movimientos registrados en ese período todavía. Lo último llegó a las <hora>.», con la hora del último dato que llegó al sistema (`corte_datos`). Si eso último no llegó hoy, se dice también el día («Lo último llegó el miércoles 18 a las 11:48 p. m.»). Julio no recibe nada: no es una falla. Vale para los tres PDF a pedido: de productos, de categorías y sin producto ni categoría. Se mira el período entero: si hubo movimientos y el producto pedido no vendió, su PDF sale y lo dice. El reporte diario de las 7:00 a. m. no cambia: un día sin ventas sigue llegando con su aviso.
 
 ## Criterios de aceptación
 
@@ -84,3 +85,4 @@ Las mismas secciones del reporte diario, con los datos del período. El título 
 - **CA-14:** con un PDF en preparación, «En cuanto tiempo tienes el pdf» recibe su estado; sin ninguno, el texto que lo dice. En los dos casos no se llama al modelo ni se dispara el flujo.
 - **CA-15:** después de «¿cuántos gallos se vendieron esta semana?», «en pdf» dispara el PDF de Gallo de esta semana, sin llamar al modelo. Sin consulta anterior, pregunta la fecha.
 - **CA-16:** si GitHub no contesta, hay un solo disparo.
+- **CA-17:** un PDF de un período sin ningún movimiento registrado (por ejemplo «PDF de hoy» antes de la primera venta) no llega: el chat recibe el texto de R11 con la hora del último dato. Con un solo día con movimientos en el período, el PDF sí llega.

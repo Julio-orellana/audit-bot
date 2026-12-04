@@ -820,3 +820,29 @@ def test_el_lector_sigue_leyendo_despues_de_revertir(admin):
     assert admin.execute("SELECT count(*) AS n FROM reportes.perdidas('2026-11-18', '2026-11-18')").fetchone()["n"] > 0
     assert str(admin.execute(
         "SELECT ganancia FROM reportes.resumen_diario('2026-11-18', '2026-11-18')").fetchone()["ganancia"]) == "146.00"
+
+
+def test_a4b_una_acl_preexistente_con_delegacion_no_hace_ida_y_vuelta(dueno):
+    """De la auditoría A4b (hallazgo 17): el caso documentado en `db/migraciones/README.md`.
+
+    Esta migración ya está aplicada y no se edita. Con una ACL que no es la del contrato (el
+    lector con opción de delegar), termina bien y deja un EXECUTE simple; la reversión tampoco
+    devuelve la delegación. Las migraciones siguientes llevan la comprobación de la plantilla,
+    que se detiene antes (`test_migraciones_plantilla.py`).
+    """
+    a_la_1_2_0(dueno)
+
+    def delegable(firma):
+        return dueno.execute(
+            "SELECT has_function_privilege('reportes_lector', %s, 'EXECUTE WITH GRANT OPTION') AS valor",
+            (firma,),
+        ).fetchone()["valor"]
+
+    # Variante de catálogo, fuera del rol que instala el proyecto. Todo se revierte.
+    dueno.execute(f"GRANT EXECUTE ON FUNCTION {VENTAS_ANTERIOR} TO reportes_lector WITH GRANT OPTION")
+    assert delegable(VENTAS_ANTERIOR)
+    migrar_a_1_3_0(dueno)
+    assert not delegable(VENTAS_NUEVA)
+    revertir_la_1_3_0(dueno)
+    assert not delegable(VENTAS_ANTERIOR)
+

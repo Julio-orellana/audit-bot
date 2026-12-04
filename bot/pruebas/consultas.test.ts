@@ -26,6 +26,7 @@ const PARAMETROS_DEL_CONTRATO: Record<NombreConsulta, string[]> = {
   buscar_productos: ["texto"],
   categorias: [],
   compras_desde: ["desde"],
+  inventario_bajo: ["inicio", "cursor", "completa", "estado", "vistos"],
   registros_tardios: ["antes_de", "desde_registro", "hasta_registro"],
 };
 

@@ -135,7 +135,7 @@ describe.each(PROVEEDORES)("sin herramientas · %s", (proveedor) => {
     expect(instrucciones).toContain("CIFRAS: LA REGLA MÁS IMPORTANTE");
     const mensaje = mensajeRecibido(peticiones[0]!);
     expect(mensaje).toContain("<mensaje_del_dueno>\n¿cuántas chelas hay?\n</mensaje_del_dueno>");
-    expect(mensaje).toContain("«chelas»: categorías Cervezas");
+    expect(mensaje).toContain('"chelas": categorías Cervezas');
     expect(mensaje).not.toContain("Consulta anterior");
   });
 
@@ -458,11 +458,21 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     expect(JSON.stringify(peticiones[1]!.cuerpo)).not.toContain('\\"datos_hasta_texto\\"');
   });
 
+  test("regla del proyecto: si el modelo redacta con comillas angulares, al dueño le llegan rectas", async () => {
+    const respuesta = "El miércoles 18 de noviembre de 2026 «vendió» Q575 en 17 productos. Le costó Q309, se perdió Q120 " +
+      "y la ganancia fue Q146 «antes de gastos fijos».";
+    const { textos } = await preguntar("¿cómo nos fue ayer?", [{ llamadas: [RESUMEN_AYER] }, { texto: respuesta }], { entorno });
+    expect(textos).toEqual([
+      'El miércoles 18 de noviembre de 2026 "vendió" Q575 en 17 productos. Le costó Q309, se perdió Q120 ' +
+      'y la ganancia fue Q146 "antes de gastos fijos".',
+    ]);
+  });
+
   test("las palabras prohibidas que vengan de la base no llegan al dueño", async () => {
     const { textos } = await preguntar("¿qué se perdió ayer?", [
       { llamadas: [{ nombre: "perdidas", argumentos: { periodo: periodo("ayer") } }] }, { texto: "Hubo mermas por Q999." },
     ], { entorno });
-    expect(textos[0]).toBe("Ayer se perdieron Q120:\n• 6 Gallo | Q72 | faltó en el conteo\n• 4 Gallo | Q48 | «quebradas»");
+    expect(textos[0]).toBe('Ayer se perdieron Q120:\n• 6 Gallo | Q72 | faltó en el conteo\n• 4 Gallo | Q48 | "quebradas"');
     expect(textos[0]).not.toMatch(/merma|discrepancia|ajuste/i);
   });
 
@@ -514,7 +524,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     const segunda = await preguntar("¿y antier?", [{ llamadas: [antier] }, { texto: "El martes 17 de noviembre de 2026 no hay ventas de Gallo." }], { entorno, ahora: despues });
     const mensaje = mensajeRecibido(segunda.peticiones[0]!);
     expect(mensaje).toContain("Consulta anterior de este chat (hace menos de 15 minutos):\n- ventas " + JSON.stringify(VENTAS_GALLO.argumentos));
-    expect(mensaje).toContain('«antier»: periodo {"tipo":"hace_n_dias","n":2}.');
+    expect(mensaje).toContain('"antier": periodo {"tipo":"hace_n_dias","n":2}.');
     expect(mensaje).toContain("<mensaje_del_dueno>\n¿y antier?\n</mensaje_del_dueno>");
     expect(segunda.textos).toEqual(["El martes 17 de noviembre de 2026 no hay ventas de Gallo."]);
     // La nueva consulta reemplaza a la anterior.
@@ -642,7 +652,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
       { llamadas: [BUSCAR_GALLO] }, { texto: `${pregunta}\n<opciones>${JSON.stringify([opcion(1), opcion(2)])}</opciones>` },
     ], { entorno });
     // La pregunta la escribe el servidor con los nombres del catálogo de las opciones (A2-16).
-    expect(primera.textos).toEqual(["¿De cuál: Gallo o Gallo lata? Puede contestar con el nombre o «los dos»."]);
+    expect(primera.textos).toEqual(['¿De cuál: Gallo o Gallo lata? Puede contestar con el nombre o "los dos".']);
     expect(primera.registros.map((r) => r.evento)).toEqual(["herramienta", "aclaracion_guardada", "mensaje"]);
     const crudo = (await aclaracionGuardada(chat))!;
     expect(JSON.parse(crudo).opciones).toEqual([{ ...opcion(1), nombre: "gallo" }, { ...opcion(2), nombre: "gallo lata" }]);
@@ -804,7 +814,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("con herramientas contra Postgres �
     expect(red.peticiones).toHaveLength(2);
     const primera = mensajeRecibido(red.peticiones[0]!);
     expect(primera).toContain(pregunta);
-    expect(primera).toContain("«gallitos»: busque «gallo».");
+    expect(primera).toContain('"gallitos": busque "gallo".');
     expect(primera).toContain(PREVIA_HECHA + '\n- buscar_productos {"texto":"gallo"}\n  Resultado: {"texto_buscado":"gallo","productos":[{"producto_id":1,"nombre":"Gallo"');
     expect(primera).toContain('"nombre_coincide":"exacto"');
     const ultima = JSON.stringify(red.peticiones[1]!.cuerpo);
@@ -859,7 +869,7 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("respuesta directa, sin segunda pet
     ["mandame el reporte de ayer", RESUMEN_AYER,
       "Ayer vendió Q575 y ganó Q146 (antes de gastos fijos).\nCosto: Q309 | Pérdidas: Q120\nEl reporte en PDF llega cada mañana a las 6:47."],
     ["¿qué se perdió ayer?", { nombre: "perdidas", argumentos: { periodo: periodo("ayer") } },
-      "Ayer se perdieron Q120:\n• 6 Gallo | Q72 | faltó en el conteo\n• 4 Gallo | Q48 | «quebradas»"],
+      'Ayer se perdieron Q120:\n• 6 Gallo | Q72 | faltó en el conteo\n• 4 Gallo | Q48 | "quebradas"'],
     ["¿qué se vendió más ayer?", { nombre: "ventas", argumentos: { producto_ids: null, categorias: null, periodo: periodo("ayer"), orden: "mas", limite: null } },
       "Lo más vendido ayer:\n1. Cubetazo gallo: 2 | Q300\n2. Gallo: 10 | Q200\n3. Gallo lata: 5 | Q75"],
   ])("%s", async (pregunta, consulta, respuesta) => {
@@ -987,6 +997,6 @@ describe.skipIf(!CON_BASE).each(PROVEEDORES)("búsqueda previa del servidor cont
     const bloque = `ACLARAR\n<opciones>${JSON.stringify([opcion(1), opcion(2)])}</opciones>`;
     const { textos, peticiones } = await conPrevia("¿cuántos gallos quedan?", [{ texto: bloque }]);
     expect(peticiones).toHaveLength(1);
-    expect(textos).toEqual(["¿De cuál: Gallo o Gallo lata? Puede contestar con el nombre o «los dos»."]);
+    expect(textos).toEqual(['¿De cuál: Gallo o Gallo lata? Puede contestar con el nombre o "los dos".']);
   });
 });

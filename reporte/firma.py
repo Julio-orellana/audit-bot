@@ -38,9 +38,24 @@ _EMITIDO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 MAX_ANTIGUEDAD = timedelta(minutes=15)
 MAX_ADELANTO = timedelta(minutes=2)  # por si el reloj del bot va un poco adelantado
 
+# La normalización del secreto (plan §1.1), la misma de `bot/src/firma.ts`. De los extremos se
+# recortan SOLO el espacio ASCII (U+0020) y los saltos de línea (U+000A y U+000D).
+RECORTE = " \n\r"
+# Lo que no puede quedar en un extremo después de recortar: controles (también el tabulador),
+# espacios que no son el ASCII y caracteres que no se ven. Es una lista explícita de códigos, y
+# no una categoría de Unicode, para que los dos lenguajes decidan igual con cualquier versión.
+_INVISIBLES = (r"\u0000-\u001f\u007f-\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f"
+               r"\u205f-\u206f\u3000\ufeff\ufff9-\ufffb")
+_EXTREMO_INVALIDO = re.compile(rf"\A[{_INVISIBLES}]|[{_INVISIBLES}]\Z")
+# Un byte que no es UTF-8 llega del entorno como sustituto suelto: no tiene una sola escritura.
+_SUSTITUTO_SUELTO = re.compile(r"[\ud800-\udfff]")
+
 
 class ErrorSecreto(RuntimeError):
-    """Falta `PDF_FIRMA_SECRETO` en el entorno, o es demasiado corto."""
+    """`PDF_FIRMA_SECRETO` no sirve: falta, es demasiado corto o sus extremos no son los que se aceptan.
+
+    El mensaje dice solo el motivo, nunca el valor.
+    """
 
 
 class PedidoAjeno(RuntimeError):
@@ -93,9 +108,22 @@ def leer_emitido(valor: str) -> datetime | None:
 
 
 def secreto_de(entorno: Mapping[str, str]) -> str:
-    secreto = entorno.get(SECRETO_ENV, "").strip()
+    """El secreto normalizado, igual que `secretoDeFirma` del bot (plan §1.1). Si no sirve, no se sigue.
+
+    De los extremos se recortan solo el espacio ASCII y los saltos de línea. Cualquier otro
+    carácter que no se ve en un extremo es un error de configuración y no se adivina: con
+    `str.strip()` aquí y `trim()` allá, el mismo secreto daba dos firmas (auditoría A4b-13).
+    """
+    secreto = entorno.get(SECRETO_ENV, "").strip(RECORTE)
+    if not secreto:
+        raise ErrorSecreto(f"falta {SECRETO_ENV}")
+    if _SUSTITUTO_SUELTO.search(secreto):
+        raise ErrorSecreto(f"{SECRETO_ENV} no es texto UTF-8 válido")
+    if _EXTREMO_INVALIDO.search(secreto):
+        raise ErrorSecreto(f"{SECRETO_ENV} empieza o termina con un carácter que no se ve "
+                           "(solo se recortan espacios y saltos de línea)")
     if len(secreto) < SECRETO_MINIMO:
-        raise ErrorSecreto(f"falta {SECRETO_ENV} o tiene menos de {SECRETO_MINIMO} caracteres")
+        raise ErrorSecreto(f"{SECRETO_ENV} tiene menos de {SECRETO_MINIMO} caracteres")
     return secreto
 
 

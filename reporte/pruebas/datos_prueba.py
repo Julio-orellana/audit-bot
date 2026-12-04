@@ -9,6 +9,7 @@ Todo es de prueba.
 from __future__ import annotations
 
 import copy
+import functools
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -19,6 +20,55 @@ D = date(2026, 11, 18)
 
 def hora(dia: date, h: int, m: int = 0) -> datetime:
     return datetime(dia.year, dia.month, dia.day, h, m, tzinfo=GT)
+
+
+# ------------------------------------------------------------------ lo que las consultas ya traen contado
+#
+# Estas funciones hacen aquí lo que en la base hacen las consultas (auditoría A4b-16): marcar el
+# mejor y el peor día, contar los días sin ventas y contar los asuntos para revisar. Están en las
+# pruebas, no en `reporte/`: el reporte solo lee esas columnas.
+
+
+def destacar(por_dia: list[dict]) -> list[dict]:
+    """Las columnas `mejor_dia`, `peor_dia`, `sin_ventas` y `dias_sin_ventas` de `resumen_por_dia.sql`."""
+    con_ventas = [f for f in por_dia if f["lineas_venta"] > 0]
+    mejor = max(con_ventas, key=lambda f: f["vendio"]) if con_ventas else None
+    peor = min(con_ventas, key=lambda f: f["vendio"]) if len(con_ventas) > 1 else None
+    for fila in por_dia:
+        fila.update(mejor_dia=fila is mejor, peor_dia=fila is peor, sin_ventas=fila["lineas_venta"] == 0,
+                    dias_sin_ventas=len(por_dia) - len(con_ventas))
+    return por_dia
+
+
+def destacar_semanas(por_semana: list[dict]) -> list[dict]:
+    """La columna `mejor_semana` de `resumen_por_semana.sql`."""
+    con_ventas = [f for f in por_semana if f["lineas_venta"] > 0]
+    mejor = max(con_ventas, key=lambda f: f["vendio"]) if con_ventas else None
+    for fila in por_semana:
+        fila["mejor_semana"] = fila is mejor
+    return por_semana
+
+
+def contar_asuntos(leido: dict) -> int:
+    """La columna `asuntos` de `asuntos_para_revisar.sql`: los de reloj mal puesto cuentan como uno."""
+    reloj = [f for f in leido["revisar"] if f["tipo"] == "reloj_mal_puesto"]
+    return len(leido["revisar"]) - len(reloj) + (1 if reloj else 0) + len(leido["tardios"])
+
+
+def completar(leido: dict) -> dict:
+    """Deja `leido` como lo entrega `generar.leer`. Se vuelve a llamar si la prueba cambia sus filas."""
+    destacar(leido["por_dia"])
+    destacar_semanas(leido.get("por_semana", []))
+    leido["asuntos"] = contar_asuntos(leido)
+    return leido
+
+
+def _completo(funcion):
+    """Cada juego de datos sale ya completo."""
+    @functools.wraps(funcion)
+    def envuelta(*args, **kwargs):
+        return completar(funcion(*args, **kwargs))
+    return envuelta
 
 
 def comparado(vendio="575.00", costo="309.00", perdida="120.00", ganancia="146.00", *,
@@ -129,6 +179,7 @@ _REFERENCIA = {
 }
 
 
+@_completo
 def referencia() -> dict:
     return copy.deepcopy(_REFERENCIA)
 
@@ -137,6 +188,7 @@ NOMBRE_40 = "Cerveza artesanal de temporada edición 1"  # 40 caracteres
 assert len(NOMBRE_40) == 40
 
 
+@_completo
 def con_un_dia_en_cero() -> dict:
     """El día de referencia con sus 7 días de gráfico; el domingo 15 no vendió nada."""
     leido = referencia()
@@ -148,12 +200,14 @@ def con_un_dia_en_cero() -> dict:
     return leido
 
 
+@_completo
 def una_categoria() -> dict:
     leido = referencia()
     leido["categorias"] = [categoria_vendida(1, "Cervezas", "575.00", "575.00")]
     return leido
 
 
+@_completo
 def muchas_categorias(n: int = 14) -> dict:
     """Más categorías de las que caben como barras: las demás salen en «Y N más»."""
     leido = referencia()
@@ -166,6 +220,7 @@ def nombre_40(i: int) -> str:
     return f"{NOMBRE_40[:-2]} {i % 10}"
 
 
+@_completo
 def extremo(revisar_n: int = 12, perdidas_n: int = 6) -> dict:
     """Nombres de 40 caracteres, muchas cosas para revisar y ganancia negativa."""
     leido = referencia()
@@ -208,6 +263,7 @@ def extremo(revisar_n: int = 12, perdidas_n: int = 6) -> dict:
     return leido
 
 
+@_completo
 def sin_ventas() -> dict:
     leido = referencia()
     leido["comparado"] = comparado("0.00", "0.00", "0.00", "0.00", vendio_ant="0.00", productos=0, lineas=0)
@@ -220,6 +276,7 @@ def sin_ventas() -> dict:
     return leido
 
 
+@_completo
 def sin_perdidas_ni_categorias() -> dict:
     """Un día con ventas, sin pérdidas y sin ninguna categoría con ventas."""
     leido = referencia()
@@ -230,6 +287,7 @@ def sin_perdidas_ni_categorias() -> dict:
     return leido
 
 
+@_completo
 def resumen(tipo: str, desde: date, hasta: date) -> dict:
     """Un semanal o mensual de prueba: un día con ventas cada tanto y uno sin ventas."""
     leido = referencia()

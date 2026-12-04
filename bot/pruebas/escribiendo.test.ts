@@ -92,14 +92,13 @@ describe("mostrarEscribiendo", () => {
     expect(deEscribiendo()).toHaveLength(1);
   });
 
-  test("los siguientes no se esperan, van a waitUntil y parar no corta lo que ya salió", async () => {
+  test("los siguientes no se esperan y van a waitUntil; al parar se cancelan los que siguen en vuelo (A4b-15)", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const senales: AbortSignal[] = [];
-    const pendientes: ((r: Response) => void)[] = [];
     vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
       senales.push(init!.signal!);
       if (senales.length === 1) return Promise.resolve(Response.json({ ok: true }));
-      return new Promise((resolver) => pendientes.push(resolver));
+      return sinContestar(init!.signal);
     });
     const ctx = { waitUntil: vi.fn<(p: Promise<unknown>) => void>() };
     const parar = await mostrarEscribiendo(env, DUENO, CHAT, ctx);
@@ -107,10 +106,48 @@ describe("mostrarEscribiendo", () => {
     await vi.advanceTimersByTimeAsync(8_000);
     expect(senales).toHaveLength(3);
     expect(ctx.waitUntil).toHaveBeenCalledTimes(3);
-    parar();
     expect(senales.map((s) => s.aborted)).toEqual([false, false, false]);
-    for (const contestar of pendientes) contestar(Response.json({ ok: true }));
-    await expect(Promise.all(ctx.waitUntil.mock.calls.map(([p]) => p))).resolves.toEqual(["ok", "ok", "ok"]);
+    parar();
+    // Los dos que seguían en vuelo se cortan en el acto: no esperan a Telegram ni a su plazo de 3 s.
+    expect(senales.slice(1).map((s) => s.aborted)).toEqual([true, true]);
+    await expect(Promise.all(ctx.waitUntil.mock.calls.map(([p]) => p))).resolves.toEqual(["ok", "error", "error"]);
+    // Y no sale ninguno más.
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(senales).toHaveLength(3);
+  });
+
+  test("A4b-15: el primero, si todavía no contestó cuando se empieza a responder, también se cancela", async () => {
+    const senales: AbortSignal[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+      senales.push(init!.signal!);
+      return sinContestar(init!.signal);
+    });
+    const ctx = { waitUntil: vi.fn<(p: Promise<unknown>) => void>() };
+    const parar = await mostrarEscribiendo(env, DUENO, CHAT, ctx);
+    expect(deEscribiendo()).toMatchObject([{ escribiendo_estado: "tope" }]);
+    expect(senales[0]!.aborted).toBe(false);
+    parar();
+    expect(senales[0]!.aborted).toBe(true);
+    await expect(ctx.waitUntil.mock.calls[0]![0]).resolves.toBe("error");
+  });
+
+  test("A4b-15: si algo falla adentro, no queda un temporizador vivo ni una petición en vuelo", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const senales: AbortSignal[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+      senales.push(init!.signal!);
+      return sinContestar(init!.signal);
+    });
+    // `waitUntil` falla en la repetición: el contexto ya se cerró.
+    let llamadas = 0;
+    const ctx = { waitUntil: () => { if (++llamadas > 1) throw new Error("contexto cerrado"); } };
+    vi.spyOn(console, "error").mockImplementation(() => { throw new Error("registro caído"); });
+    const parar = await mostrarEscribiendo(env, DUENO, CHAT, ctx);
+    // El registro del primero falló: todo quedó detenido antes de devolver el control.
+    expect(senales.map((s) => s.aborted)).toEqual([true]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(senales).toHaveLength(1);
+    parar();
   });
 
   test.each([

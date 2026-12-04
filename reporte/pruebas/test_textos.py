@@ -13,7 +13,7 @@ from decimal import Decimal
 import pytest
 
 from reporte import textos
-from reporte.periodos import periodo
+from reporte.periodos import periodo, periodo_general
 from reporte.pruebas import datos_prueba as dp
 from reporte.pruebas.ayudas_texto import afirmar, afirmar_igual, afirmar_sin_prohibidas
 
@@ -411,14 +411,75 @@ def test_mejor_y_peor_dia_solo_eligen_filas():
     p = periodo("semanal", date(2026, 11, 22))
     filas = [dp.dia_resumen(p.desde + timedelta(i), "100.00", "10.00", 3) for i in range(7)]
     filas[3] = dp.dia_resumen(p.desde + timedelta(3), "100.00", "50.00", 3)
-    k = textos.armar({**dp.resumen("semanal", p.desde, p.hasta), "por_dia": filas}, p)
+    k = textos.armar({**dp.resumen("semanal", p.desde, p.hasta), "por_dia": dp.destacar(filas)}, p)
     afirmar_igual(k.destacados, ("Mejor día: lunes 16, vendió Q100.", "Peor día: lunes 16, vendió Q100."),
                   "con empate gana el primero; nada se suma")
-    sin_nada = [dp.dia_resumen(p.desde + timedelta(i)) for i in range(7)]
+    sin_nada = dp.destacar([dp.dia_resumen(p.desde + timedelta(i)) for i in range(7)])
     k = textos.armar({**dp.sin_ventas(), "por_dia": sin_nada}, p)
     afirmar_igual(k.destacados, (), "sin ventas en toda la semana no hay mejor ni peor día")
     afirmar(k.sin_ventas.startswith("No hay ventas registradas para la semana del lunes 16 al domingo 22"),
             "aviso de semana sin ventas")
+
+
+def test_a4b_16_el_mejor_y_el_peor_dia_son_los_que_marca_la_consulta():
+    """Si Python volviera a comparar importes, elegiría el martes (Q900) y el lunes (Q100)."""
+    p = periodo("semanal", date(2026, 11, 22))
+    filas = [dp.dia_resumen(p.desde + timedelta(i), f"{100 + 100 * i}.00", "10.00", 3) for i in range(7)]
+    filas[1]["vendio"] = Q("900.00")
+    for i, fila in enumerate(filas):
+        fila.update(mejor_dia=i == 4, peor_dia=i == 5, sin_ventas=False, dias_sin_ventas=0)
+    k = textos.armar({**dp.resumen("semanal", p.desde, p.hasta), "por_dia": filas}, p)
+    afirmar_igual(k.destacados, ("Mejor día: viernes 20, vendió Q500.", "Peor día: sábado 21, vendió Q600."),
+                  "los días que marcó la consulta, con su importe")
+    afirmar_igual([pt.resaltado for pt in k.grafico], [i == 4 for i in range(7)], "y en menta, el que marcó como mejor")
+
+
+def test_a4b_16_los_dias_sin_ventas_son_los_que_cuenta_la_consulta():
+    """El número es `dias_sin_ventas`; los nombres, las filas con `sin_ventas`. Aquí no se cuenta `lineas_venta`."""
+    p = periodo("semanal", date(2026, 11, 22))
+    base = dp.resumen("semanal", p.desde, p.hasta)
+
+    def con(cuantos: int, marcados: tuple[int, ...]) -> tuple[str, ...]:
+        filas = [dp.dia_resumen(p.desde + timedelta(i), "100.00", "10.00", 3) for i in range(7)]
+        for i, fila in enumerate(filas):
+            fila.update(mejor_dia=i == 0, peor_dia=False, sin_ventas=i in marcados, dias_sin_ventas=cuantos)
+        return textos.armar({**base, "por_dia": filas}, p).destacados
+
+    afirmar_igual(con(0, ())[-1], "Mejor día: lunes 16, vendió Q100.", "sin días sin ventas no hay frase")
+    afirmar_igual(con(1, (2,))[-1], "1 día sin ventas registradas: miércoles 18.", "uno, con su nombre")
+    afirmar_igual(con(3, (1, 3, 6))[-1], "3 días sin ventas registradas: martes 17, jueves 19 y domingo 22.", "tres")
+    afirmar_igual(con(6, (1, 2, 3, 4, 5, 6))[-1], "6 días sin ventas registradas.", "más de tres: solo cuántos")
+    # Todas las filas tienen 3 ventas: si aquí se contara `lineas_venta`, la frase no saldría.
+    afirmar_igual(con(4, ())[-1], "4 días sin ventas registradas.", "el número que dice la consulta")
+
+
+def test_a4b_16_los_asuntos_para_revisar_son_los_que_cuenta_la_consulta():
+    """`leido["asuntos"]` viene de `asuntos_para_revisar.sql`: es el número del mensaje y de la página 1."""
+    leido = dp.extremo(revisar_n=12)
+    frases = len(textos.ordenar_revisar(leido["revisar"], leido["tardios"], D))
+    afirmar_igual(leido["asuntos"], frases, "en los datos de prueba, tantos asuntos como frases")
+    k = textos.armar(leido, periodo("diario", D))
+    afirmar(k.leyenda.endswith(f"· {frases} cosas para revisar"), "la leyenda")
+    afirmar_igual(k.remite_a_pagina_4(), f"Vea los {frases} en la página 4.", "la remisión")
+    # Un número distinto del de las frases se escribe tal cual: aquí no se cuenta la lista.
+    k = textos.armar({**leido, "asuntos": 77}, periodo("diario", D))
+    afirmar_igual(k.asuntos, 77, "el de la consulta")
+    afirmar(k.leyenda.endswith("· 77 cosas para revisar"), "la leyenda dice el de la consulta")
+    afirmar_igual(k.remite_a_pagina_4(), "Vea los 77 en la página 4.", "y la remisión también")
+    k = textos.armar({**dp.sin_ventas(), "asuntos": 0}, periodo("diario", D))
+    afirmar(k.leyenda.endswith("· nada para revisar"), "con cero")
+
+
+def test_a4b_16_la_mejor_semana_es_la_que_marca_la_consulta():
+    p = periodo_general(date(2026, 8, 19), D)
+    semanas = [{"desde": p.desde + timedelta(7 * i), "hasta": p.desde + timedelta(7 * i + 6),
+                "vendio": Q(f"{1000 * (i + 1)}.00"), "lineas_venta": 5, "mejor_semana": i == 2} for i in range(5)]
+    leido = {**dp.resumen("", p.desde, p.hasta), "por_semana": semanas}
+    leido["comparado"] = {**leido["comparado"], "costo_ant": Q("1.00"), "perdida_ant": Q("0.00"),
+                          "ganancia_ant": Q("1.00"), "dias_con_datos_ant": 9}
+    k = textos.armar(leido, p)
+    afirmar_igual([pt.resaltado for pt in k.grafico], [False, False, True, False, False],
+                  "resalta la que marcó la consulta, no la que más vendió (la última)")
 
 
 def test_sin_flecha_si_el_periodo_anterior_no_vendio():

@@ -86,6 +86,7 @@ on:
     - cron: "47 12 * * *"   # 6:47 a. m. Guatemala: lejos del minuto 00, que es la hora más cargada
     - cron: "27 13 * * *"   # 7:27 a. m.: respaldo por si la primera se retrasó mucho o se perdió
   workflow_dispatch:        # entradas: fecha, tipo, destino (julio|duenos; por defecto julio), forzar
+                            # julio = solo el chat de administrador, y solo si está en TELEGRAM_CHAT_IDS
 concurrency: { group: reporte-diario, cancel-in-progress: false }
 permissions: { contents: read, actions: read }
 ```

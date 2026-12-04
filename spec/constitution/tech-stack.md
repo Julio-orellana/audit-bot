@@ -26,10 +26,10 @@ Nunca en el repositorio.
 | Dónde | Secretos |
 | --- | --- |
 | GitHub | `REPORTES_DATABASE_URL` (rol de solo lectura), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_IDS`, `TELEGRAM_CHAT_ID_ADMIN`, `PDF_FIRMA_SECRETO` (005, el mismo valor que en el Worker), `INTERNO_SECRETO` (004, el mismo valor que en el Worker), `BOT_INTERNO_URL` (004); variable `REPORTES_ROL` |
-| Worker | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_CHAT_IDS`, `TELEGRAM_CHAT_ID_ADMIN`, `OPENAI_API_KEY` o `ANTHROPIC_API_KEY` (según `MODELO_PROVEEDOR`), `INTERNO_SECRETO` (004), `PDF_FIRMA_SECRETO` (005); conexión por Hyperdrive con el rol de solo lectura |
+| Worker | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_CHAT_IDS`, `TELEGRAM_CHAT_ID_ADMIN`, `OPENAI_API_KEY` o `ANTHROPIC_API_KEY` (según `MODELO_PROVEEDOR`), `INTERNO_SECRETO` (004), `PDF_FIRMA_SECRETO` (005), `APRENDIZAJE_SECRETO` (008, solo durante la prueba); conexión por Hyperdrive con el rol de solo lectura |
 | Worker, solo producción | `GITHUB_DISPATCH_TOKEN` (002): token *fine-grained* de GitHub, solo del repositorio `audit-bot`, con permiso **Actions: Read and write** y nada más, que vence al año. Lo usa el Cron Trigger para lanzar `reporte-diario.yml`. Cómo crearlo y cargarlo: `bot/README.md` |
 
-**Configuración visible** (no es secreta; va en `[vars]` de `bot/wrangler.toml`, decisión del 29/11/2026): `MODELO_PROVEEDOR`, `MODELO_ID`, `PRESUPUESTO_DIARIO_USD`, precios por millón de tokens y límites de mensajes. El repositorio es público, así que aquí nunca va un chat id, un token ni una URL.
+**Configuración visible** (no es secreta; va en `[vars]` de `bot/wrangler.toml`, decisión del 29/11/2026): `MODELO_PROVEEDOR`, `MODELO_ID`, `PRESUPUESTO_DIARIO_USD`, precios por millón de tokens, límites de mensajes y `APRENDIZAJE_HASTA` (008). El repositorio es público, así que aquí nunca va un chat id, un token ni una URL.
 
 ## Reglas técnicas
 

@@ -30,8 +30,11 @@
 
 1. **Admisión** de 003 sin cambios: duplicados y cupo del chat.
 2. Más de 60 s → texto fijo.
-3. **Reserva** de un minuto de audio. Si no queda presupuesto para un minuto entero, el texto del tope. Después se cambia por la duración real; si no se sabe si OpenAI cobró (se cortó la conexión), se queda el minuto.
-4. A la vez: `getFile` y la descarga (5 MB como máximo), y el catálogo. Los nombres del catálogo salen de `existencias.sql`, que ya existe, y se guardan 24 horas en KV (`voz:catalogo`): una consulta a Neon al día como mucho. Si la base no contesta en 3 s, van solo los apodos.
+3. **Reserva** de un minuto de audio, que es la nota más larga que se acepta. Si no queda presupuesto para un minuto entero, el texto del tope. Cada petición a la transcripción lleva la suya (auditoría A5-03): la que se repite sin palabras clave reserva otro minuto antes de salir, y sin saldo no sale. Al terminar:
+   - si contestó, se cobra la duración más larga conocida: la que declaró Telegram o la que informa OpenAI. Lo que pase del minuto reservado va en un cargo aparte (`…-exceso`) y deja la línea `uso_sobre_reserva` en el registro, sin cifras;
+   - si OpenAI dijo que no la procesó (un 4xx), la reserva se suelta;
+   - si no se sabe (un 5xx, se cortó la conexión, se acabó el tiempo o la respuesta no se entiende), se queda el minuto.
+4. A la vez: `getFile` y la descarga, y el catálogo. El tamaño (5 MB como máximo) se comprueba antes de pedir el cuerpo (auditoría A5-01): el que trae el update, el que informa `getFile` y el `Content-Length` de la descarga; al leer se siguen contando los bytes. La extensión se valida con la ruta de `getFile`, antes de descargar; solo se descargan rutas con la forma `carpeta/archivo.ext`, y ni `getFile` ni la descarga siguen redirecciones (auditoría A5-02). Los nombres del catálogo salen de `existencias.sql`, que ya existe, y se guardan 24 horas en KV (`voz:catalogo`): una consulta a Neon al día como mucho. Si la base no contesta en 3 s, van solo los apodos.
 5. Transcripción, guardar el texto pendiente y enviar `Entendí: …`.
 6. **Botón.** `callback_data` es `voz:<ok|no>:<id>:<hash del chat>`, 40 bytes. Con otro hash no se hace nada. `tomarVoz` lee y borra el texto en una operación atómica y anota el update del botón, sin día ni minuto: así no gasta cupo, no se procesa dos veces y las aclaraciones saben qué mensaje fue el último.
 7. **Correcto** sigue por la misma función que una pregunta escrita. **Corregir** manda el texto.

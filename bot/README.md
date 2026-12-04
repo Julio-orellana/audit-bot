@@ -253,7 +253,8 @@ npm run banco:voz -- --modelo=real --sin-pistas    # para ver cuánto ayudan las
 - **Preguntas por un PDF ya pedido** («¿ya está mi pdf?», «no me ha llegado»): las contesta el servidor con un texto fijo, sin modelo y sin pedir otro. El estado sale del último pedido guardado: qué PDF es y a qué hora se pidió.
 - **El modelo solo dice qué se pide.** `pedir_pdf` se le ofrece solo si el dueño pidió un PDF. El servidor valida, revisa los topes, firma y dispara una vez por mensaje, y todos los textos son fijos.
 - **Topes:** 3 por chat al día, 10 entre todos y 1 en preparación por chat, que se libera a los 5 minutos. No cuentan los que GitHub rechazó. Dos pedidos en el mismo instante no pasan de ningún tope.
-- **Lo que ve GitHub** (el repositorio es público): ids, fechas, la hora del pedido, la referencia del chat y la firma. Nunca nombres ni el chat id.
+- **Lo que ve GitHub** (el repositorio es público): ids, fechas, la hora del pedido, la referencia del chat, la identidad del pedido y la firma. Nunca nombres ni el chat id.
+- **Un pedido, una vez.** Antes de leer la base, el flujo le pide al bot que anote la identidad del pedido (`POST /interno/reclamar-pdf`, con `INTERNO_SECRETO`). Si ya estaba anotada, termina sin enviar nada: volver a ejecutar el mismo pedido en GitHub no manda otro PDF. Si el bot no contesta, el PDF no se genera, y Julio y el chat reciben el aviso de falla.
 - **Si GitHub rechaza el pedido**, se reintenta una vez; si tampoco, Julio recibe un aviso fijo, el chat lo sabe y ese pedido no cuenta.
 - **Si la respuesta de GitHub se pierde**, no se reintenta: el pedido pudo salir y llegarían dos PDF. Sigue contando y el dueño recibe «Si en 5 minutos no le llega, pídamelo de nuevo.» En los registros queda `pdf_incierto`.
 - **«En pdf» después de una respuesta** («mándamelo en pdf», «¿y en pdf?») pide el PDF de la consulta anterior, sin modelo. Sin consulta anterior, el bot pregunta de qué fecha.
@@ -275,9 +276,13 @@ npx --no-install wrangler deploy --env produccion
 
 Usa también `GITHUB_DISPATCH_TOKEN`, el mismo del reporte diario. Sin alguno de los dos, el bot no llama a GitHub y Julio recibe el aviso. Con valores distintos no hay aviso: el flujo termina sin enviar nada y el PDF no llega.
 
+El flujo del PDF usa además `BOT_INTERNO_URL` e `INTERNO_SECRETO`, los mismos secretos de GitHub que el flujo diario (abajo, «Apodos»): con ellos reclama el pedido en el bot. Sin ellos, todos los pedidos terminan en el aviso de falla.
+
+El bot y el flujo se despliegan juntos: la firma lleva la identidad del pedido desde el 4/12/2026, y un bot anterior no la manda. Después de fusionar un cambio de la firma, despliegue el Worker enseguida.
+
 ## Apodos (004)
 
-Todos los días, el flujo diario llama a `POST /interno/proponer` con los ids de los productos nuevos, si hay. Julio recibe una propuesta de apodos por cada uno y, aparte, las palabras que el bot no encontró 2 veces o más. Si no hay nada, el bot no escribe ni gasta. Detalles: `spec/features/004-catalogo-vivo/plan.md` §1.2 y §1.3.
+Todos los días, el flujo diario llama a `POST /interno/proponer` con los ids de los productos que esperan apodos, si hay. Julio recibe una propuesta de apodos por cada uno y, aparte, las palabras que el bot no encontró 2 veces o más (5 por día como mucho). Si no hay nada, el bot no escribe ni gasta. Un producto que no salió por una falla pasajera se vuelve a pedir en la revisión siguiente, hasta 5 veces. Detalles: `spec/features/004-catalogo-vivo/plan.md` §1.2 y §1.3.
 
 **Aprobar.** Nada se aprueba solo. Funciona solo en el chat de `TELEGRAM_CHAT_ID_ADMIN`, que además tiene que estar en `TELEGRAM_CHAT_IDS`:
 
@@ -290,21 +295,21 @@ Todos los días, el flujo diario llama a `POST /interno/proponer` con los ids de
 | Un producto, en una palabra no encontrada | La palabra queda como apodo de ese producto |
 | `quitar: <apodo>` | Borra un apodo aprobado, en cualquier momento |
 
-El bot usa el cambio desde la siguiente pregunta, sin desplegar. Una propuesta sin respuesta se recuerda a los 3 días y se archiva a los 7.
+El bot usa el cambio desde la siguiente pregunta, sin desplegar. Una propuesta sin respuesta se recuerda a los 3 días y se archiva a los 7: desde entonces sus botones ya no guardan nada. Un apodo es de un solo producto: si ya lo tiene otro, no se guarda y Julio lo lee en la respuesta.
 
 **Respaldo.** Antes de cada cambio, la versión anterior queda en KV 90 días. Los lunes, Julio recibe el JSON completo por Telegram. Para volver a una versión:
 
 ```bash
 npx --no-install wrangler kv key list --binding ESTADO --env produccion --remote --prefix "sinonimos:respaldo:"
-npx --no-install wrangler kv key get --binding ESTADO --env produccion --remote "sinonimos:respaldo:<fecha>" > /tmp/apodos.json
+npx --no-install wrangler kv key get --binding ESTADO --env produccion --remote "sinonimos:respaldo:<fecha>:<identificador>" > /tmp/apodos.json
 npx --no-install wrangler kv key put --binding ESTADO --env produccion --remote "sinonimos:aprobados" --path /tmp/apodos.json
 ```
 
-El archivo de los lunes sirve igual en el último comando. El bot lo toma en unos minutos.
+Cada clave trae la fecha y un identificador: copie el nombre entero de la lista. El archivo de los lunes sirve igual en el último comando. El bot lo toma en unos minutos.
 
 ### Configurar la propuesta
 
-`INTERNO_SECRETO` tiene que ser **el mismo valor** en el Worker y en GitHub. `BOT_INTERNO_URL` es la dirección completa, con `https://` y `/interno/proponer`; va como secreto porque el registro de Actions es público.
+`INTERNO_SECRETO` tiene que ser **el mismo valor** en el Worker y en GitHub. `BOT_INTERNO_URL` es la dirección completa, con `https://` y `/interno/proponer`; va como secreto porque el registro de Actions es público. Los usan el flujo diario (apodos) y el del PDF a pedido, que saca de esa dirección la de `/interno/reclamar-pdf`.
 
 ```bash
 openssl rand -hex 32                                                       # el valor, para los dos sitios

@@ -39,7 +39,8 @@ function simularRed(caidos: readonly number[] = []) {
     }
     const { chat_id, text } = JSON.parse(String(init?.body));
     enviados.push({ chat_id, text });
-    return Response.json({}, { status: caidos.includes(chat_id) ? 403 : 200 });
+    // Telegram confirma con `ok: true`; a un chat que bloqueó al bot le contesta 403 con `ok: false`.
+    return caidos.includes(chat_id) ? Response.json({ ok: false, error_code: 403 }, { status: 403 }) : Response.json({ ok: true, result: {} });
   });
   /** Los mensajes que recibió un chat desde la última vez que se preguntó por él. */
   const nuevos = (chat = DUENO) => {

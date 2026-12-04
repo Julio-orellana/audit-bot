@@ -236,6 +236,7 @@ export async function procesar(
       env, chat, mensaje.text!, ahora, { trabajo, entrega: plazo }, topes, reserva, opciones,
     );
     const delPdf = pdf && await pedirPdf(env, { chatId, chat, id: reserva.id, pedido: pdf, ahora, plazo });
+    // Al empezar a responder: se detiene la repetición y se cancelan los que sigan en vuelo (A4b-15).
     dejarDeEscribir();
     const antesDeEnviar = reloj();
     const entregado = await contestar(delPdf?.texto ?? texto);

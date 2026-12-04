@@ -114,7 +114,8 @@ PRECIO_AUDIO_USD_MIN = "0.0045"
 LIMITE_MENSAJES_DIA = "40"
 LIMITE_MENSAJES_MINUTO = "6"
 # Modo aprendizaje (008): último día, AAAA-MM-DD en Guatemala. Vacía: apagado.
-APRENDIZAJE_HASTA = ""
+# La semana de prueba es del 6 al 12 de diciembre de 2026. Sin APRENDIZAJE_SECRETO sigue apagado.
+APRENDIZAJE_HASTA = "2026-12-12"
 
 # Reporte diario en PDF (002): a las 6:47 a. m. de Guatemala (12:47 UTC) el Worker lanza
 # `reporte-diario.yml` con workflow_dispatch (src/despachar.ts). Solo en producción: el

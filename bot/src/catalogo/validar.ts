@@ -1,6 +1,6 @@
 /**
  * Las reglas fijas de los apodos (004 R5), sin modelo: un apodo genérico o repetido nunca
- * llega como recomendado (CA-4). Funciones puras: L2 las vuelve a correr al aprobar, porque
+ * llega como recomendado (CA-4). Funciones puras: `aprobar.ts` las vuelve a correr, porque
  * entre la propuesta y la aprobación el catálogo pudo cambiar.
  */
 import banco from "../../banco/preguntas.json";
@@ -19,8 +19,8 @@ export interface Producto {
   factor: number;
 }
 
-/** Los apodos ya aprobados (KV `sinonimos:aprobados`, plan §2). Los escribe L2. */
-export type Aprobados = Readonly<Record<string, unknown>>;
+/** Los apodos ya aprobados y el id de su producto (KV `sinonimos:aprobados`, plan §2). */
+export type Aprobados = Readonly<Record<string, number>>;
 
 export type Motivo = "corto" | "largo" | "generico" | "diccionario" | "categoria" | "producto";
 
@@ -28,7 +28,7 @@ export const MIN_LETRAS = 3;
 export const MAX_APODO = 40;
 
 /** Las palabras de un apodo como las compara el diccionario: sin tildes, signos ni la «s» final. */
-const clave = (texto: string) => palabrasDe(texto).map(sinPlural).join(" ");
+export const clave = (texto: string) => palabrasDe(texto).map(sinPlural).join(" ");
 
 /** Palabras que no distinguen un producto de otro: un apodo hecho solo de ellas no vale. */
 export const GENERICAS: ReadonlySet<string> = new Set([
@@ -45,6 +45,9 @@ const esGenerica = (palabra: string) => GENERICAS.has(palabra) || /^[0-9]+$/.tes
 const DICCIONARIO: ReadonlySet<string> = new Set(
   [...SINONIMOS_PRODUCTOS, ...SINONIMOS_INTENCIONES, ...SINONIMOS_PERIODOS].flatMap((e) => e.frases.map(clave)),
 );
+
+/** ¿El diccionario del repositorio ya tiene esta frase? Entonces gana sobre un apodo aprobado. */
+export const estaEnElDiccionario = (apodo: string) => DICCIONARIO.has(clave(apodo));
 
 /** El apodo como se guarda: en minúsculas, sin tildes ni signos. */
 export const normalizarApodo = (texto: string) => palabrasDe(texto).join(" ");

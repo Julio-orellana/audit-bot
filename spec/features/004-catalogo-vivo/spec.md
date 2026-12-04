@@ -53,12 +53,14 @@ Un producto nuevo se encuentra por su nombre desde el primer día, porque `busca
 
   Las preguntas de prueba se corren con el bot; si alguna falla o una del banco existente deja de pasar, el apodo se marca con advertencia.
 - **R6. Aprobación (004-b).** Mensaje a Julio con botones **Aprobar**, **Elegir** y **Rechazar**:
-  - **Elegir** permite marcar apodos uno por uno y escribir `agregar: <apodo>`.
-  - Solo se aceptan pulsaciones del chat de administrador, con un código de propuesta que sirve una sola vez.
+  - **Aprobar** guarda los apodos sin advertencia. Los que tienen advertencia vuelven en otro mensaje para elegirlos.
+  - **Elegir** permite marcar apodos uno por uno, escribir `agregar: <apodo>` (pasa por las reglas de R5) y **Guardar**.
+  - **Rechazar** archiva la propuesta. Lo archivado no se propone otra vez en 90 días.
+  - Solo se aceptan pulsaciones del chat de administrador, que además tiene que estar en `TELEGRAM_CHAT_IDS`, con un código de propuesta que sirve una sola vez.
   - Sin respuesta, hay un recordatorio a los 3 días y se archiva a los 7. **Nunca se aprueba sola.**
 - **R7. Aplicación inmediata (004-b).** Lo aprobado se guarda en KV (`sinonimos:aprobados`) y el bot lo usa desde la siguiente pregunta, sin redesplegar. `quitar: <apodo>` lo borra al momento.
-- **R8. Respaldo (004-b).** Una vez por semana, un flujo de GitHub copia los apodos aprobados de KV a `bot/catalogo/sinonimos-aprobados.json`, con un commit propio. **Contradice la regla de no publicar nombres** (el repositorio es público): ver `plan.md` §5; lo resuelve L2 antes de T9.
-- **R9. Palabras no encontradas (004-b).** Cuando `buscar_productos` no encuentra nada, se guarda **solo el término normalizado** (por ejemplo `pilsener`) con un contador, en KV y sin el resto del mensaje. Los términos que se repitan 2 veces o más entran al mismo flujo de propuesta y aprobación. El flujo diario llama al bot todos los días, haya o no productos nuevos (decisión de Julio, 3/12/2026).
+- **R8. Respaldo (004-b, decisión de Julio del 4/12/2026).** No se publica nada en el repositorio. Antes de cada cambio, la versión anterior de `sinonimos:aprobados` queda en KV con la fecha, 90 días. Los lunes, el Worker le manda a Julio el JSON completo como archivo por Telegram, solo si su chat está en `TELEGRAM_CHAT_IDS`.
+- **R9. Palabras no encontradas (004-b).** Cuando `buscar_productos` no encuentra nada, se guarda **solo el término normalizado** (por ejemplo `pilsener`) con un contador, en KV y sin el resto del mensaje. Los términos que se repitan 2 veces o más le llegan a Julio uno por mensaje, con los 5 productos más parecidos como botones: al tocar uno, el término queda como su apodo. El flujo diario llama al bot todos los días, haya o no productos nuevos (decisión de Julio, 3/12/2026).
 
 ## 4. Criterios de aceptación
 
@@ -69,7 +71,7 @@ Un producto nuevo se encuentra por su nombre desde el primer día, porque `busca
 | CA-3 | Los dueños no reciben ningún aviso de catálogo | Prueba con chats simulados |
 | CA-4 | Un apodo genérico o repetido nunca llega como recomendado | `pytest` / `vitest` con los casos «litro», «marinero grande» y «light» |
 | CA-5 | Una pulsación de un chat que no es el de administrador no cambia nada | `vitest` |
-| CA-6 | Tras aprobar, la siguiente pregunta con el apodo se resuelve bien, sin redesplegar | Prueba de punta a punta en el Worker de prueba |
+| CA-6 | Tras aprobar, la siguiente pregunta con el apodo se resuelve bien, sin redesplegar | Prueba local de punta a punta (`bot/pruebas/aprobar.test.ts`) |
 | CA-7 | `quitar:` deshace un apodo al momento | Ídem |
 | CA-8 | Ninguna propuesta se aprueba sin una acción de Julio | Prueba con reloj simulado: a los 7 días queda archivada |
 | CA-9 | En KV solo hay términos sueltos, nunca texto de conversación | Revisión de claves y valores en la prueba |

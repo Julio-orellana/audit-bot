@@ -214,8 +214,8 @@ export interface Plazo {
  * Un trozo consta como enviado solo con HTTP 2xx y `ok: true` en el JSON (A4b-14). Un 200 con
  * `ok: false`, con otro cuerpo o sin cuerpo no es una entrega.
  *
- * Es el único lugar por donde el bot le escribe a alguien: aquí se cambian las comillas
- * angulares que pudiera traer el texto (`comillasRectas`).
+ * Aquí se cambian las comillas angulares que pudiera traer el texto (`comillasRectas`). El bot
+ * solo escribe por otro lado en `enviarArchivo`, que hace lo mismo.
  *
  * `extra` son otros campos de `sendMessage` (botones, formato), para textos que caben en un mensaje.
  */
@@ -254,13 +254,12 @@ const TIEMPO_METODO_MS = 8_000;
 const senalHasta = (plazo: Plazo) =>
   AbortSignal.timeout(Math.max(0, Math.min(TIEMPO_METODO_MS, Math.floor(plazo.vence - (plazo.reloj ?? Date.now)()))));
 
-/** Un método de Telegram que no envía texto al chat. Nunca lanza: `null` si falló. */
+/** Los demás métodos de Telegram. Un `FormData` lleva un archivo. Nunca lanza: `null` si falló. */
 async function llamar(env: Env, metodo: string, cuerpo: unknown, plazo: Plazo): Promise<unknown> {
   try {
     const respuesta = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${metodo}`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(cuerpo),
+      ...(cuerpo instanceof FormData ? { body: cuerpo } : { headers: { "content-type": "application/json" }, body: JSON.stringify(cuerpo) }),
       signal: senalHasta(plazo),
     });
     const bytes = await leerBytes(respuesta.body, MAX_RESPUESTA_BYTES);
@@ -287,14 +286,29 @@ export async function bajarArchivo(
   }
 }
 
-/** Contesta el toque de un botón, con un aviso opcional, y le quita los botones a su mensaje. Nunca lanza. */
-export async function cerrarBotones(env: Env, boton: Boton, plazo: Plazo, aviso?: string): Promise<void> {
+/** Un archivo con un texto corto. `false` si Telegram no confirmó que lo entregó. Nunca lanza. */
+export async function enviarArchivo(env: Env, chatId: number, nombre: string, contenido: string, texto: string, plazo: Plazo): Promise<boolean> {
+  const cuerpo = new FormData();
+  cuerpo.append("chat_id", String(chatId));
+  cuerpo.append("caption", comillasRectas(texto));
+  cuerpo.append("document", new Blob([contenido], { type: "application/json" }), nombre);
+  return await llamar(env, "sendDocument", cuerpo, plazo) !== null;
+}
+
+/** Una fila de botones por cada lista. */
+export type Filas = readonly (readonly { text: string; callback_data: string }[])[];
+
+/** Contesta el toque de un botón, con un aviso opcional. Con `filas`, cambia los botones de su mensaje. Nunca lanza. */
+export async function contestarBoton(env: Env, boton: Boton, plazo: Plazo, aviso?: string, filas?: Filas): Promise<void> {
   const { message_id, chat } = boton.message;
   await Promise.all([
     llamar(env, "answerCallbackQuery", { callback_query_id: boton.id, ...(aviso !== undefined && { text: aviso }) }, plazo),
-    llamar(env, "editMessageReplyMarkup", { chat_id: chat.id, message_id, reply_markup: { inline_keyboard: [] } }, plazo),
+    filas && llamar(env, "editMessageReplyMarkup", { chat_id: chat.id, message_id, reply_markup: { inline_keyboard: filas } }, plazo),
   ]);
 }
+
+/** Contesta el toque y le quita los botones a su mensaje. Nunca lanza. */
+export const cerrarBotones = (env: Env, boton: Boton, plazo: Plazo, aviso?: string) => contestarBoton(env, boton, plazo, aviso, []);
 
 /** Lo más que dura una petición de `sendChatAction`, aunque ya nadie la espere. */
 const TIEMPO_ACCION_MS = 3_000;

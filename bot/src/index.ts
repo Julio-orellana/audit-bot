@@ -16,6 +16,8 @@
  *   POST /interno/proponer: lo llama el flujo diario con los productos nuevos (004, catalogo/interno.ts).
  *   Cualquier otra ruta o método → 404.
  *
+ * Julio aprueba los apodos con botones, "agregar:" y "quitar:" (004, catalogo/aprobar.ts).
+ *
  * Una nota de voz se transcribe y espera a que el dueño toque un botón (007, voz.ts); el toque
  * llega como `callback_query` a esta misma ruta.
  *
@@ -24,9 +26,10 @@
  * Todo lo de una pregunta está en pregunta.ts.
  *
  * Cron Triggers (solo en [env.produccion]): `scheduled` pide a GitHub el reporte diario en PDF
- * (002, despachar.ts) o revisa el inventario (006, inventario_bajo.ts).
+ * (002, despachar.ts) y revisa las propuestas de apodos, o revisa el inventario (006, inventario_bajo.ts).
  */
 import { guardarAclaracion, type Opcion } from "./aclaracion";
+import { atenderBotonApodo, atenderComandoApodo, PREFIJO_BOTON, revisarApodos } from "./catalogo/aprobar";
 import { atenderProponer, ENCABEZADO_INTERNO, RUTA_PROPONER } from "./catalogo/interno";
 import { CRON_REPORTE, despacharReporte } from "./despachar";
 import { chatsAutorizados } from "./destinatarios";
@@ -231,12 +234,16 @@ export function procesar(
   });
 }
 
-/** El toque de un botón de una nota de voz (007). «Correcto» contesta la pregunta igual que si la hubieran escrito. */
+/**
+ * El toque de un botón: de una propuesta de apodos (004), o de una nota de voz (007). «Correcto»
+ * contesta la pregunta igual que si la hubieran escrito.
+ */
 export function procesarBoton(
   env: Env, updateId: number, boton: Boton, ahora = new Date(), opciones: OpcionesPregunta = {},
   ctx?: Pick<ExecutionContext, "waitUntil">,
 ): Promise<void> {
   return conTurno(env, updateId, boton.message.chat.id, ahora, opciones, ctx, async (turno) => {
+    if (boton.data.startsWith(PREFIJO_BOTON)) return atenderBotonApodo(turno, boton);
     const pregunta = await atenderBoton(turno, boton);
     if (pregunta !== null) await contestarTexto(turno, pregunta, String(updateId));
   });
@@ -245,6 +252,7 @@ export function procesarBoton(
 /** Contesta un mensaje ya admitido. `cargo` es el id de su gasto. */
 async function contestarTexto(turno: Turno, mensaje: string | undefined, cargo: string): Promise<void> {
   const { env, updateId, chatId, chat, ahora, opciones, ctx, reloj, inicio, trabajo, plazo, topes, contestar } = turno;
+  if (mensaje !== undefined && await atenderComandoApodo(turno, mensaje)) return;
   // «¿ya está mi pdf?» tampoco pasa por el modelo: no pide otro.
   const fija = respuestaFija(mensaje) ?? await estadoDelPdf(env, chat, mensaje!, ahora, trabajo);
   if (fija !== null) {
@@ -333,8 +341,10 @@ export default {
     return vacia(200);
   },
 
-  /** El cron del reporte lo despacha; cualquier otro de wrangler.toml revisa el inventario. Nunca lanza. */
+  /** El cron del reporte lo despacha y revisa las propuestas de apodos; cualquier otro revisa el inventario. Nunca lanza. */
   async scheduled(controlador, env, ctx): Promise<void> {
-    ctx.waitUntil(controlador.cron === CRON_REPORTE ? despacharReporte(env) : revisarInventario(env));
+    if (controlador.cron !== CRON_REPORTE) return ctx.waitUntil(revisarInventario(env));
+    ctx.waitUntil(despacharReporte(env));
+    ctx.waitUntil(revisarApodos(env));
   },
 } satisfies ExportedHandler<Env>;

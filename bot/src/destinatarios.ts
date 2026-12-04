@@ -12,3 +12,9 @@ import type { Env } from "./env";
 export function chatsAutorizados(env: Env): Set<string> {
   return new Set((env.TELEGRAM_CHAT_IDS ?? "").split(/[\s,]+/).filter((id) => /^-?\d+$/.test(id)));
 }
+
+/** El chat de administrador, si también está en la lista: el único que propone y aprueba apodos (004). Si no, `null`. */
+export function adminConDatos(env: Env): number | null {
+  const admin = env.TELEGRAM_CHAT_ID_ADMIN.trim();
+  return chatsAutorizados(env).has(admin) ? Number(admin) : null;
+}

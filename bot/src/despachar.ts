@@ -17,6 +17,7 @@
  * cortas: hay un dueño esperando la respuesta.
  */
 import type { Env } from "./env";
+import { registrar, type CodigoError } from "./registro";
 import { enviarMensaje, type Plazo } from "./telegram";
 
 /** El Cron Trigger del reporte, igual que en wrangler.toml: `scheduled` lo distingue por este texto. */
@@ -42,14 +43,9 @@ type EventoDespacho =
   | "despacho_reporte" | "despacho_reporte_fallido" | "despacho_pdf" | "despacho_pdf_fallido"
   | "despacho_aviso_enviado" | "despacho_aviso_fallido";
 
-function registrarDespacho(evento: EventoDespacho, datos: { intento?: number; http?: number; codigo_error?: string } = {}) {
-  const linea: Record<string, string | number> = { evento };
-  if (datos.intento !== undefined) linea.intento = datos.intento;
-  if (datos.http !== undefined) linea.http = datos.http;
-  if (datos.codigo_error !== undefined) linea.codigo_error = datos.codigo_error;
-  const texto = JSON.stringify(linea);
-  if (evento.endsWith("_fallido")) console.error(texto);
-  else console.log(texto);
+/** Por `registrar()`, como todo lo que el Worker escribe en la consola: solo campos de listas cerradas. */
+function registrarDespacho(evento: EventoDespacho, datos: { intento?: number; http?: number; codigo_error?: CodigoError } = {}) {
+  registrar({ evento, ...datos });
 }
 
 export interface OpcionesDespacho {

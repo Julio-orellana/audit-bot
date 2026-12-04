@@ -3,6 +3,7 @@
  * que se leen, el envío de mensajes y la partición de textos largos (003-T14).
  */
 import type { Env } from "./env";
+import { registrar } from "./registro";
 
 export interface Chat {
   id: number;
@@ -218,12 +219,10 @@ async function enviarEscribiendo(env: Env, chatId: number, corte: AbortSignal): 
 
 /**
  * La línea del primer «escribiendo…», para verla con `wrangler tail`. Sin texto: el hash del
- * chat, los milisegundos y un estado de los de `EstadoEscribiendo`.
+ * chat, los milisegundos y un estado de los de `EstadoEscribiendo`. Sale por `registrar()`.
  */
 function registrarEscribiendo(chat: string, ms: number, estado: EstadoEscribiendo): void {
-  const linea = JSON.stringify({ evento: "escribiendo", chat, escribiendo_ms: ms, escribiendo_estado: estado });
-  if (estado === "ok") console.log(linea);
-  else console.error(linea);
+  registrar({ evento: "escribiendo", chat, escribiendo_ms: ms, escribiendo_estado: estado });
 }
 
 /**

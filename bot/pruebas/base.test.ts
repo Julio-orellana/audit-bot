@@ -178,6 +178,7 @@ describe.skipIf(!CON_BASE)("contra Postgres", () => {
       ["1.2.0", null],
       ["1.10.0", null], // más nueva, aunque como texto sea «menor»
     ])("versión menor %s: rechaza solo la más vieja, y dice cuál es", async (version, mensaje) => {
+      // (La línea del registro sale por registrar(): abajo se compara entera.)
       const original = Client.prototype.query;
       const espia = vi.spyOn(Client.prototype, "query").mockImplementation(async function (this: Client, ...args: unknown[]) {
         const resultado = await (original as (...a: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>).apply(this, args);
@@ -190,7 +191,10 @@ describe.skipIf(!CON_BASE)("contra Postgres", () => {
         const error = await otro.consulta("categorias").then(() => null, (e: unknown) => e as ErrorBase);
         expect(error?.message ?? null).toBe(mensaje);
         if (mensaje !== null) expect(error!.codigo).toBe("base_version_incompatible");
-        expect(consola.mock.calls.map(([l]) => JSON.parse(String(l)).mensaje)).toEqual(mensaje === null ? [] : [mensaje]);
+        // El diagnóstico sale por registrar(): el evento y las dos versiones, sin texto libre.
+        expect(consola.mock.calls.map(([l]) => JSON.parse(String(l)))).toEqual(mensaje === null ? [] : [
+          { evento: "base_version_vieja", version_base: version, version_necesaria: "1.2.0" },
+        ]);
       } finally {
         espia.mockRestore();
         consola.mockRestore();

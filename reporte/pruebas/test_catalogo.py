@@ -594,3 +594,41 @@ def test_r7_el_registro_y_las_salidas_del_flujo_no_traen_nombres(tmp_path, caplo
     afirmar(todo.strip() != "", "hay registro")
     capturado = capsys.readouterr()
     _registro_limpio(todo + caplog.text + capturado.out + capturado.err + corrida.salida_github.read_text())
+
+
+# ------------------------------------------------------------------ las bibliotecas, en WARNING (pendiente de M1)
+
+
+@pytest.fixture
+def registros_en_debug():
+    """Como si alguien hubiera bajado el nivel de todo: la raíz y cada biblioteca, en DEBUG y con su manejador."""
+    captura = io.StringIO()
+    manejador = logging.StreamHandler(captura)
+    registros = [logging.getLogger(nombre) for nombre in ("", *generar.BIBLIOTECAS, "otra_biblioteca_de_prueba")]
+    niveles = [registro.level for registro in registros]
+    for registro in registros:
+        registro.setLevel(logging.DEBUG)
+        registro.addHandler(manejador)
+    yield captura
+    for registro, nivel in zip(registros, niveles):
+        registro.setLevel(nivel)
+        registro.removeHandler(manejador)
+
+
+def test_el_catalogo_deja_las_bibliotecas_en_warning_al_arrancar(tmp_path, registros_en_debug):
+    """Antes solo subía httpx: psycopg quedaba como estuviera, y en DEBUG anota el servidor de la base."""
+    corrida = Corrida(tmp_path)
+    entorno = {k: v for k, v in ENTORNO.items() if k != "TELEGRAM_BOT_TOKEN"}
+    afirmar_igual(corrida(SABADO, entorno=entorno), 1, "sin configuración termina antes de la base y de Telegram")
+    afirmar_igual(corrida.aperturas, 0, "no llegó a abrir la base: lo hizo al arrancar")
+    for nombre in ("", *generar.BIBLIOTECAS, "otra_biblioteca_de_prueba"):
+        afirmar_igual(logging.getLogger(nombre).level, logging.WARNING, f"{nombre or 'la raíz'}, en WARNING")
+
+
+def test_una_revision_del_catalogo_no_deja_nada_de_las_bibliotecas_en_el_registro(tmp_path, registros_en_debug):
+    corrida = Corrida(tmp_path)
+    corrida(SABADO)
+    logging.getLogger("psycopg").debug("conexión a base-secreta.ejemplo:5432")
+    logging.getLogger("httpx").info("POST https://api.telegram.org/bot%s/sendMessage", TOKEN)
+    afirmar_igual(registros_en_debug.getvalue(), "", "ni psycopg ni httpx escriben por debajo de WARNING")
+

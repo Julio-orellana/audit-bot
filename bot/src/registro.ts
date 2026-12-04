@@ -48,6 +48,17 @@ export type Evento =
   | "inventario_fallido"
   /** El texto fijo para Julio tampoco salió. */
   | "inventario_falla_sin_aviso"
+  /** El primer «escribiendo…» de una pregunta (telegram.ts): cuánto tardó y cómo le fue. */
+  | "escribiendo"
+  /** Un pedido a GitHub (despachar.ts): el reporte diario o un PDF a pedido, y el aviso fijo a Julio si no salió. */
+  | "despacho_reporte"
+  | "despacho_reporte_fallido"
+  | "despacho_pdf"
+  | "despacho_pdf_fallido"
+  | "despacho_aviso_enviado"
+  | "despacho_aviso_fallido"
+  /** La base tiene una versión menor de `reportes` más vieja que la que necesita el código (consultas.ts). */
+  | "base_version_vieja"
   | "error";
 
 export type CodigoError =
@@ -70,6 +81,10 @@ export type CodigoError =
   | "aviso_incierto"
   /** El estado guardado en KV no se entendía y se empezó de nuevo. */
   | "estado_invalido"
+  /** Un pedido a GitHub que no salió: falta el token, se acabó el plazo o no hubo respuesta. */
+  | "sin_token"
+  | "sin_tiempo"
+  | "red"
   /** Fallas de la conversación con el modelo (`modelo/tipos.ts` y `modelo/conversar.ts`). */
   | CodigoConversacion;
 
@@ -102,6 +117,14 @@ export interface Registro {
   ms_envio?: number;
   /** Código cerrado del error que devolvió una herramienta (`CODIGOS_ERROR`). */
   error_herramienta?: string;
+  /** Número de intento de un pedido a GitHub. */
+  intento?: number;
+  /** Lo que tardó el primer «escribiendo…» y cómo le fue: `ok`, `error`, `tope` o `http_<código>`. */
+  escribiendo_ms?: number;
+  escribiendo_estado?: string;
+  /** Solo en `base_version_vieja`: la versión de `reportes` de la base y la que pide el código. Tres números. */
+  version_base?: string;
+  version_necesaria?: string;
 }
 
 const EVENTOS = new Set<string>([
@@ -109,18 +132,36 @@ const EVENTOS = new Set<string>([
   "no_privado", "mensaje", "tope_mensajes_dia", "tope_mensajes_minuto", "tope_gasto", "envio_fallido",
   "herramienta", "respuesta_sin_consulta", "cifra_sin_respaldo", "fuera_de_tiempo_plantilla",
   "aclaracion_guardada", "aclaracion_invalida", "aclaracion_no_entregada", "aclaracion_elegida",
-  "inventario_inicio", "inventario_revisado", "inventario_fallido", "inventario_falla_sin_aviso", "error",
+  "inventario_inicio", "inventario_revisado", "inventario_fallido", "inventario_falla_sin_aviso",
+  "escribiendo", "despacho_reporte", "despacho_reporte_fallido", "despacho_pdf", "despacho_pdf_fallido",
+  "despacho_aviso_enviado", "despacho_aviso_fallido", "base_version_vieja", "error",
+]);
+/** Estos van siempre a `console.error`, aunque no lleven un código. */
+const EVENTOS_DE_FALLA = new Set<string>([
+  "envio_fallido", "inventario_fallido", "inventario_falla_sin_aviso", "despacho_reporte_fallido", "despacho_pdf_fallido",
+  "despacho_aviso_fallido", "base_version_vieja",
 ]);
 const CODIGOS = new Set<string>([
   "config_invalida", "kv", "estado", "precio_modelo", "telegram_http", "telegram_red", "telegram_tiempo", "inesperado",
   "base_no_disponible", "base_rol_incorrecto", "base_version_incompatible", "base_tiempo_agotado", "base_error",
-  "aviso_pendiente", "aviso_incierto", "estado_invalido",
+  "aviso_pendiente", "aviso_incierto", "estado_invalido", "sin_token", "sin_tiempo", "red",
   ...CODIGOS_MODELO, "tiempo_total", "herramienta", "presupuesto",
 ]);
+/**
+ * Las dos listas que salen de `herramientas/` se arman al primer uso, no al cargar este archivo:
+ * `consultas.ts` registra aquí su diagnóstico de versión y las herramientas importan `consultas.ts`,
+ * así que este módulo puede cargarse antes de que `herramientas/` haya terminado.
+ */
+let codigosHerramienta: Set<string> | undefined;
+let funciones: Set<string> | undefined;
 /** Lo único que puede salir en `error_herramienta`: los códigos cerrados de las herramientas. */
-const CODIGOS_HERRAMIENTA = new Set<string>([...CODIGOS_ERROR, "demasiadas_llamadas"]);
+const codigosDeHerramienta = () => (codigosHerramienta ??= new Set<string>([...CODIGOS_ERROR, "demasiadas_llamadas"]));
 const HASH = /^[0-9a-f]{16}$/;
 const FUNCION = /^[a-z_]{1,40}$/;
+/** `EstadoEscribiendo` de telegram.ts: una lista cerrada, con el código HTTP como único dato. */
+const ESTADO_ESCRIBIENDO = /^(?:ok|error|tope|http_[1-5]\d\d)$/;
+/** Una versión de `reportes`: tres números y nada más. Lo que venga de la base con otra forma no sale. */
+const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 
 /**
  * Los motivos internos que pueden ir en `funcion`, además de las herramientas: qué
@@ -140,7 +181,7 @@ export const FUNCIONES_INTERNAS = [
  * el proveedor del modelo: uno que no sea de las nuestras es texto ajeno, aunque parezca un
  * nombre, y en su lugar sale `FUNCION_DESCONOCIDA`.
  */
-const FUNCIONES = new Set<string>([...HERRAMIENTAS_CON_PDF.map((h) => h.name), ...FUNCIONES_INTERNAS]);
+const funcionesConocidas = () => (funciones ??= new Set<string>([...HERRAMIENTAS_CON_PDF.map((h) => h.name), ...FUNCIONES_INTERNAS]));
 export const FUNCION_DESCONOCIDA = "desconocida";
 
 function numero(valor: unknown): number | undefined {
@@ -157,11 +198,11 @@ export function depurar(entrada: Registro): Record<string, string | number | num
   };
   if (typeof entrada.chat === "string" && HASH.test(entrada.chat)) salida.chat = entrada.chat;
   if (typeof entrada.funcion === "string" && FUNCION.test(entrada.funcion)) {
-    salida.funcion = FUNCIONES.has(entrada.funcion) ? entrada.funcion : FUNCION_DESCONOCIDA;
+    salida.funcion = funcionesConocidas().has(entrada.funcion) ? entrada.funcion : FUNCION_DESCONOCIDA;
   }
   for (const campo of [
     "duracion_ms", "tokens_entrada", "tokens_salida", "costo_usd", "http", "rondas", "peticiones",
-    "ms_admision", "ms_busqueda_previa", "ms_guarda", "ms_envio",
+    "ms_admision", "ms_busqueda_previa", "ms_guarda", "ms_envio", "intento", "escribiendo_ms",
   ] as const) {
     const valor = numero(entrada[campo]);
     if (valor !== undefined) salida[campo] = valor;
@@ -173,15 +214,29 @@ export function depurar(entrada: Registro): Record<string, string | number | num
   if (typeof entrada.codigo_error === "string" && CODIGOS.has(entrada.codigo_error)) {
     salida.codigo_error = entrada.codigo_error;
   }
-  if (typeof entrada.error_herramienta === "string" && CODIGOS_HERRAMIENTA.has(entrada.error_herramienta)) {
+  if (typeof entrada.error_herramienta === "string" && codigosDeHerramienta().has(entrada.error_herramienta)) {
     salida.error_herramienta = entrada.error_herramienta;
+  }
+  if (typeof entrada.escribiendo_estado === "string" && ESTADO_ESCRIBIENDO.test(entrada.escribiendo_estado)) {
+    salida.escribiendo_estado = entrada.escribiendo_estado;
+  }
+  for (const campo of ["version_base", "version_necesaria"] as const) {
+    const valor = entrada[campo];
+    if (typeof valor === "string" && VERSION.test(valor)) salida[campo] = valor;
   }
   return salida;
 }
 
+/**
+ * La única salida del Worker a la consola: todo pasa por aquí (decisión de Julio, 3/12/2026), también
+ * lo que antes escribían por su cuenta el despacho, «escribiendo…» y la comprobación de versión.
+ */
 export function registrar(entrada: Registro): void {
-  const linea = JSON.stringify(depurar(entrada));
-  if (entrada.codigo_error || entrada.error_herramienta) console.error(linea);
+  const limpio = depurar(entrada);
+  const linea = JSON.stringify(limpio);
+  const falla = entrada.codigo_error || entrada.error_herramienta || EVENTOS_DE_FALLA.has(String(limpio.evento))
+    || (limpio.escribiendo_estado !== undefined && limpio.escribiendo_estado !== "ok");
+  if (falla) console.error(linea);
   else console.log(linea);
 }
 

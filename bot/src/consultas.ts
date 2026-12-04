@@ -11,6 +11,7 @@
  */
 import { Client, types as tiposPg, type CustomTypesConfig } from "pg";
 
+import { registrar } from "./registro";
 import type { Plazo } from "./telegram";
 
 import buscar_productos from "../../db/consultas/buscar_productos.sql";
@@ -330,7 +331,9 @@ export async function abrirLector(cadena: string, opciones: OpcionesLector = {})
     // Una base más nueva que el código sí sirve (CONTRATO §5); una más vieja, no.
     if (menor < Number(VERSION_NECESARIA.split(".")[1])) {
       const mensaje = `la base está en reportes ${version}; este código necesita ${VERSION_NECESARIA}`;
-      console.error(JSON.stringify({ evento: "base_version_vieja", mensaje }));
+      // El diagnóstico sale por `registrar()`, que solo deja pasar una versión de tres números: lo
+      // que diga la base con otra forma no llega al registro.
+      registrar({ evento: "base_version_vieja", version_base: version, version_necesaria: VERSION_NECESARIA });
       throw new ErrorBase("base_version_incompatible", undefined, mensaje);
     }
     verificada = true;

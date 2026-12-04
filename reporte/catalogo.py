@@ -28,7 +28,9 @@ token, la lista vieja ya no se puede leer y se reinicia.
   `continue-on-error`, y `generar.py` no importa este módulo.
 
 R7: el registro no muestra nombres de productos. Si la revisión sale bien,
-solo dice «catálogo: N cambios, M señales».
+solo dice «catálogo: N cambios, M señales». Las bibliotecas tampoco escriben
+nada: su registro queda en WARNING o más alto desde que arranca, igual que
+en el diario y en el PDF a pedido.
 
 Al terminar bien escribe `guardar=true` en `GITHUB_OUTPUT` para que el flujo
 guarde la lista en la caché.
@@ -56,8 +58,8 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from reporte import datos as modulo_datos
 from reporte.fechas import GUATEMALA
-from reporte.generar import ADMIN_ENV, FALLO, SALIO_BIEN, TOKEN_ENV, Registro, causa_segura
-from reporte.telegram import LARGO_MENSAJE, Telegram, silenciar_httpx
+from reporte.generar import ADMIN_ENV, FALLO, SALIO_BIEN, TOKEN_ENV, Registro, causa_segura, silenciar_bibliotecas
+from reporte.telegram import LARGO_MENSAJE, Telegram
 from reporte.textos import dia_mes, plural
 
 ESTADO = Path(__file__).resolve().parent / "estado" / "catalogo.bin"  # la ruta que cachea el flujo
@@ -413,7 +415,9 @@ def main(
     entorno = os.environ if entorno is None else entorno
     hoy = (ahora or datetime.now(GUATEMALA)).astimezone(GUATEMALA).date()
     args = _argumentos(argv)
-    silenciar_httpx()
+    # Antes de leer la configuración: psycopg anota en DEBUG el servidor de cada intento de conexión y
+    # httpx, en INFO, la URL con el token. Lo mismo que el diario y el PDF a pedido (auditoría A4a-11).
+    silenciar_bibliotecas()
 
     token = entorno.get(TOKEN_ENV, "")
     # El único chat que este módulo lee: TELEGRAM_CHAT_IDS (los dueños) no se usa (CA-3).

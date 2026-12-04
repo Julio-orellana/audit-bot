@@ -64,6 +64,9 @@ export type Evento =
   | "propuesta_fallida"
   /** Una petición costó más de lo que tenía reservado (A5-03): el exceso va en un cargo aparte del gasto del día. Sin cifras. */
   | "uso_sobre_reserva"
+  /** El flujo del PDF a pedido reclamó un pedido antes de generarlo, o llegó uno que ya estaba reclamado o vencido (A5-13). */
+  | "pdf_reclamado"
+  | "pdf_repetido"
   | "error";
 
 export type CodigoError =
@@ -140,7 +143,7 @@ const EVENTOS = new Set<string>([
   "inventario_inicio", "inventario_revisado", "inventario_fallido", "inventario_falla_sin_aviso",
   "escribiendo", "despacho_reporte", "despacho_reporte_fallido", "despacho_pdf", "despacho_pdf_fallido",
   "despacho_aviso_enviado", "despacho_aviso_fallido", "base_version_vieja", "propuesta", "propuesta_fallida", "error",
-  "uso_sobre_reserva",
+  "uso_sobre_reserva", "pdf_reclamado", "pdf_repetido",
 ]);
 /** Estos van siempre a `console.error`, aunque no lleven un código. */
 const EVENTOS_DE_FALLA = new Set<string>([

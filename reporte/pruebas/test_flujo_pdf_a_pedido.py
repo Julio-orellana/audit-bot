@@ -92,7 +92,7 @@ def _validar(trabajo, tmp_path, evento) -> subprocess.CompletedProcess:
 
 BIEN = {"productos": "12,34", "categorias": "", "desde": "2026-12-01", "hasta": "2026-12-01",
         "emitido": "2026-12-02T15:04:05Z", "destino_ref": "FdL4GEfE_VWdFFYjvuYHxx",
-        "firma": "YOrq4YAf_3XSBcJWNhtyNEP0M0Y4J1F5ud24HviS5H8"}
+        "pedido_id": "MndWi0nRp-XSxsibyT3vpk", "firma": "P0ofRZF3TQBo3WjLmQfvSoYMnMNBKx11SEOYapToy9Y"}
 
 
 @pytest.mark.parametrize("cambios", [

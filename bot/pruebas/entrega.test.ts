@@ -117,7 +117,7 @@ describe("el PDF que no se pudo pedir", () => {
   };
   const entorno: Env = { ...env, GITHUB_DISPATCH_TOKEN: "github_pat_inventado", PDF_FIRMA_SECRETO: "secreto-de-prueba-0123456789abcdef" };
   const pedir = async () => pedirPdf(entorno, {
-    chatId: DUENO, chat: await hashChat(DUENO, SECRETO), id: "1", pedido: PEDIDO,
+    chatId: DUENO, chat: await hashChat(DUENO, SECRETO), id: "1", mensaje: 1, pedido: PEDIDO,
     ahora: new Date("2026-11-19T12:00:00-06:00"), plazo: { vence: Date.now() + 29_000 }, esperar: async () => undefined,
   });
 

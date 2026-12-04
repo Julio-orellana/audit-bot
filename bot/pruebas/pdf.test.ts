@@ -8,7 +8,7 @@ import type { Consultor, Fila } from "../src/consultas";
 import { URL_DESPACHO_PDF } from "../src/despachar";
 import type { Env } from "../src/env";
 import { estadoGlobal } from "../src/estado";
-import { escribirEmitido, firmar, referencia, secretoDeFirma, type Entradas } from "../src/firma";
+import { escribirEmitido, firmar, identidadDelPedido, referencia, secretoDeFirma, type Entradas } from "../src/firma";
 import { crearContexto, ejecutarHerramienta, HERRAMIENTAS, herramientasPara } from "../src/herramientas";
 import type { Resultado } from "../src/herramientas/pedir_pdf";
 import { procesar } from "../src/index";
@@ -40,17 +40,19 @@ afterEach(() => {
 // ------------------------------------------------------------------ firma
 
 describe("la firma es la de reporte/firma.py (plan §1.1)", () => {
-  const VECTORES: [string, number, Omit<Entradas, "destino_ref">, string, string][] = [
+  /** Nombre, chat, entradas, `destino_ref`, firma y el mensaje (update) del que sale `pedido_id`. */
+  const VECTORES: [string, number, Omit<Entradas, "destino_ref">, string, string, number][] = [
     ["vector 1", 123456789,
-      { categorias: "", desde: "2026-12-01", emitido: "2026-12-02T15:04:05Z", hasta: "2026-12-01", productos: "12,34" },
-      "FdL4GEfE_VWdFFYjvuYHxx", "YOrq4YAf_3XSBcJWNhtyNEP0M0Y4J1F5ud24HviS5H8"],
+      { categorias: "", desde: "2026-12-01", emitido: "2026-12-02T15:04:05Z", hasta: "2026-12-01", pedido_id: "MndWi0nRp-XSxsibyT3vpk", productos: "12,34" },
+      "FdL4GEfE_VWdFFYjvuYHxx", "P0ofRZF3TQBo3WjLmQfvSoYMnMNBKx11SEOYapToy9Y", 1001],
     ["vector 2", -1001234567890,
-      { categorias: "7", desde: "2026-11-30", emitido: "2026-12-03T03:59:58Z", hasta: "2026-12-02", productos: "" },
-      "fnkwuHDOtWWVfGevgH36Sn", "VyMjfymwOiRMcmiJQcDRnpGNRyQ2E3njyL3c6dBRkJw"],
+      { categorias: "7", desde: "2026-11-30", emitido: "2026-12-03T03:59:58Z", hasta: "2026-12-02", pedido_id: "iF_4MPGs9_vj8PB3M5ra5i", productos: "" },
+      "fnkwuHDOtWWVfGevgH36Sn", "wYO4h8H9-tmrNuwlUXssHkjgw4WY2m1dmyK-Ja0XaxM", 1002],
   ];
 
-  test.each(VECTORES)("%s", async (_nombre, chat, entradas, ref, firma) => {
+  test.each(VECTORES)("%s", async (_nombre, chat, entradas, ref, firma, mensaje) => {
     expect(await referencia(FIRMA_SECRETO, chat)).toBe(ref);
+    expect(await identidadDelPedido(FIRMA_SECRETO, chat, mensaje)).toBe(entradas.pedido_id);
     expect(await firmar(FIRMA_SECRETO, { ...entradas, destino_ref: ref })).toBe(firma);
   });
 
@@ -315,10 +317,10 @@ const PEDIDO: Resultado = {
   categoria_ids: [], categorias: [],
 };
 let siguiente = 1;
-async function pedir(opciones: { chatId?: number; pedido?: Resultado; entorno?: Env; ahora?: Date } = {}) {
+async function pedir(opciones: { chatId?: number; pedido?: Resultado; entorno?: Env; ahora?: Date; mensaje?: number } = {}) {
   const chatId = opciones.chatId ?? DUENO;
   return pedirPdf(opciones.entorno ?? entorno, {
-    chatId, chat: await hashChat(chatId, SECRETO), id: String(siguiente++), pedido: opciones.pedido ?? PEDIDO,
+    chatId, chat: await hashChat(chatId, SECRETO), id: String(siguiente), mensaje: opciones.mensaje ?? siguiente++, pedido: opciones.pedido ?? PEDIDO,
     ahora: opciones.ahora ?? AHORA, plazo: { vence: Date.now() + 29_000 }, esperar: async () => undefined,
   });
 }
@@ -339,6 +341,7 @@ describe("el disparo (T8)", () => {
     expect(entradas).toEqual({
       productos: "12,34", categorias: "", desde: "2026-11-18", hasta: "2026-11-18",
       emitido: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/), destino_ref: await referencia(FIRMA_SECRETO, DUENO),
+      pedido_id: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/),
     });
     expect(firma).toBe(await firmar(FIRMA_SECRETO, entradas as Entradas));
     const visible = JSON.stringify(red.disparos) + red.lineas.join() + (await clavesKv()).join();
@@ -456,13 +459,15 @@ describe("el disparo (T8)", () => {
     try {
       const chat = await hashChat(DUENO, SECRETO);
       await pedirPdf(entorno, {
-        chatId: DUENO, chat, id: "1", pedido: PEDIDO, ahora: AHORA, plazo: { vence: Date.now() + 29_000 },
+        chatId: DUENO, chat, id: "1", mensaje: 1, pedido: PEDIDO, ahora: AHORA, plazo: { vence: Date.now() + 29_000 },
         esperar: async () => void vi.setSystemTime(Date.now() + 2_000),
       });
     } finally {
       vi.useRealTimers();
     }
     expect(red.disparos.map((d) => d.inputs.emitido)).toEqual(["2026-11-19T18:00:00Z", "2026-11-19T18:00:02Z"]);
+    // A5-13: los dos intentos son el mismo pedido.
+    expect(red.disparos[0]!.inputs.pedido_id).toBe(red.disparos[1]!.inputs.pedido_id);
     for (const { inputs: { firma, ...entradas } } of red.disparos) expect(firma).toBe(await firmar(FIRMA_SECRETO, entradas as Entradas));
     expect(red.textos).toEqual([]);
   });
@@ -496,7 +501,7 @@ describe("el disparo (T8)", () => {
   test("sin tiempo para pedirlo, no se anota ni se dispara", async () => {
     const red = simular();
     await expect(pedirPdf(entorno, {
-      chatId: DUENO, chat: await hashChat(DUENO, SECRETO), id: "1", pedido: PEDIDO, ahora: AHORA, plazo: { vence: Date.now() + 3_900 },
+      chatId: DUENO, chat: await hashChat(DUENO, SECRETO), id: "1", mensaje: 1, pedido: PEDIDO, ahora: AHORA, plazo: { vence: Date.now() + 3_900 },
     })).rejects.toThrow("estado_tiempo");
     expect(red.disparos).toEqual([]);
     expect(await filasGlobales("SELECT id FROM pdf")).toEqual([]);

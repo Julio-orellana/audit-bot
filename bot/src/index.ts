@@ -14,6 +14,8 @@
  *        Si se acaba el tiempo con resultados en mano (no solo de buscar_productos), se
  *        envía la plantilla con ellos y un aviso de que puede faltar información.
  *   POST /interno/proponer: lo llama el flujo diario con los productos nuevos (004, catalogo/interno.ts).
+ *   POST /interno/reclamar-pdf: lo llama el flujo del PDF a pedido antes de leer la base (005, pdf.ts).
+ *   Las dos rutas internas piden INTERNO_SECRETO en X-Interno-Secreto; sin él, 401.
  *   Cualquier otra ruta o método → 404.
  *
  * Julio aprueba los apodos con botones, "agregar:" y "quitar:" (004, catalogo/aprobar.ts).
@@ -42,7 +44,7 @@ import type { Env } from "./env";
 import { aTiempo, estadoDelChat, type Entrega } from "./estado";
 import { revisarInventario } from "./inventario_bajo";
 import { LIMITES } from "./modelo";
-import { estadoDelPdf, pedirPdf } from "./pdf";
+import { atenderReclamo, estadoDelPdf, pedirPdf, RUTA_RECLAMO } from "./pdf";
 import { responderPregunta, type OpcionesPregunta } from "./pregunta";
 import { hashChat, registrar, type Evento, type Registro } from "./registro";
 import { formatoPedido } from "./sinonimos";
@@ -316,7 +318,7 @@ async function contestarTexto(turno: Turno, mensaje: string | undefined, cargo: 
       env, chat, mensaje!, ahora, { trabajo, entrega: plazo }, topes, reserva, opciones,
     );
     const { registro, aclaracion, pdf, cierre } = respuesta;
-    const delPdf = pdf && await pedirPdf(env, { chatId, chat, id: reserva.id, pedido: pdf, ahora, plazo });
+    const delPdf = pdf && await pedirPdf(env, { chatId, chat, id: reserva.id, mensaje: updateId, pedido: pdf, ahora, plazo });
     // Al empezar a responder: se detiene la repetición y se cancelan los que sigan en vuelo (A4b-15).
     dejarDeEscribir();
     const antesDeEnviar = reloj();
@@ -341,10 +343,13 @@ async function contestarTexto(turno: Turno, mensaje: string | undefined, cargo: 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const { pathname } = new URL(request.url);
-    if (request.method === "POST" && pathname === RUTA_PROPONER) {
-      if (await secretoValido(request.headers.get(ENCABEZADO_INTERNO), env.INTERNO_SECRETO?.trim())) return atenderProponer(env, await leerCuerpo(request));
-      registrar({ evento: "secreto_invalido" });
-      return vacia(401);
+    if (request.method === "POST" && (pathname === RUTA_PROPONER || pathname === RUTA_RECLAMO)) {
+      if (!(await secretoValido(request.headers.get(ENCABEZADO_INTERNO), env.INTERNO_SECRETO?.trim()))) {
+        registrar({ evento: "secreto_invalido" });
+        return vacia(401);
+      }
+      const cuerpo = await leerCuerpo(request);
+      return pathname === RUTA_PROPONER ? atenderProponer(env, cuerpo) : atenderReclamo(env, cuerpo);
     }
     if (request.method !== "POST" || pathname !== RUTA_WEBHOOK) return vacia(404);
 

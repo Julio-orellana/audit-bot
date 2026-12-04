@@ -11,10 +11,12 @@ import { motivoDeRechazo, type Producto } from "../src/catalogo/validar";
 import * as consultasBase from "../src/consultas";
 import type { Env } from "../src/env";
 import { resolverPeriodo } from "../src/fechas";
+import { ENTRADAS, identidadDelPedido, referencia } from "../src/firma";
 import { crearContexto } from "../src/herramientas";
 import { resolverCategorias } from "../src/herramientas/categorias";
 import { ErrorHerramienta } from "../src/herramientas/errores";
 import { entregaDe, procesar, procesarBoton } from "../src/index";
+import { atenderReclamo } from "../src/pdf";
 import { deError } from "../src/plantilla";
 import { busquedaPrevia } from "../src/pregunta";
 import { hashChat } from "../src/registro";
@@ -870,4 +872,98 @@ test("A5-14: al quitar un apodo del texto, las comas de la lista se conservan pa
   const texto = "¿Cuánto se vendió de relampaguito, Gallo, Michelada?";
   expect(sinApodos(texto, ["relampaguito"]).split(",").map((t) => t.trim()).filter(Boolean))
     .toEqual(["cuanto se vendio de", "gallo", "michelada"]);
+});
+
+// ------------------------------------------------------------------ A5-13: un pedido de PDF, una sola vez
+
+const RECLAMANTE = "0123456789abcdef0123456789abcdef";
+const OTRO_RECLAMANTE = "fedcba9876543210fedcba9876543210";
+const PEDIDO_ID = "MndWi0nRp-XSxsibyT3vpk";
+const EMITIDO = "2026-12-04T14:59:00Z";
+const reclamo = (cambios: Record<string, unknown> = {}) => ({ pedido_id: PEDIDO_ID, emitido: EMITIDO, reclamante: RECLAMANTE, ...cambios });
+const reclamar = async (cuerpo: unknown, ahora = AHORA) => {
+  const respuesta = await atenderReclamo(entorno, cuerpo, ahora);
+  return [respuesta.status, respuesta.status === 200 ? await respuesta.json() : null];
+};
+
+test("A5-13: el mismo pedido se reclama una sola vez, y quien lo reclamó puede repetir el reclamo", async () => {
+  expect(await reclamar(reclamo())).toEqual([200, { reclamado: true }]);
+  // Otra ejecución del mismo pedido firmado, dentro de su vigencia.
+  expect(await reclamar(reclamo({ reclamante: OTRO_RECLAMANTE }))).toEqual([200, { reclamado: false }]);
+  // La misma ejecución, que no recibió la respuesta y lo intenta otra vez.
+  expect(await reclamar(reclamo())).toEqual([200, { reclamado: true }]);
+  // Otro pedido no tiene nada que ver.
+  expect(await reclamar(reclamo({ pedido_id: "iF_4MPGs9_vj8PB3M5ra5i", reclamante: OTRO_RECLAMANTE }))).toEqual([200, { reclamado: true }]);
+  expect(await filasGlobales("SELECT pedido_id, reclamante FROM pdf_reclamados ORDER BY pedido_id")).toEqual([
+    { pedido_id: PEDIDO_ID, reclamante: RECLAMANTE }, { pedido_id: "iF_4MPGs9_vj8PB3M5ra5i", reclamante: OTRO_RECLAMANTE },
+  ]);
+});
+
+test("A5-13: de dos reclamos simultáneos del mismo pedido, pasa uno", async () => {
+  const respuestas = await Promise.all([RECLAMANTE, OTRO_RECLAMANTE].map((reclamante) => reclamar(reclamo({ reclamante }))));
+  expect(respuestas.map(([, cuerpo]) => (cuerpo as { reclamado: boolean }).reclamado).sort()).toEqual([false, true]);
+});
+
+test("A5-13: el reclamo se guarda hasta que la firma ya no sirve, y después se borra", async () => {
+  expect(await reclamar(reclamo())).toEqual([200, { reclamado: true }]);
+  const [{ caduca }] = await filasGlobales("SELECT caduca FROM pdf_reclamados") as [{ caduca: number }];
+  expect(caduca).toBe(Date.parse(EMITIDO) + 30 * 60_000);
+  // Un pedido que llega con la firma ya vencida no se atiende ni se anota.
+  expect(await reclamar(reclamo({ pedido_id: "pedido-viejo-000000001", emitido: "2026-12-04T14:29:59Z" }))).toEqual([200, { reclamado: false }]);
+  // Ni uno con la hora muy adelantada.
+  expect(await reclamar(reclamo({ pedido_id: "pedido-futuro-00000001", emitido: "2026-12-04T15:05:01Z" }))).toEqual([200, { reclamado: false }]);
+  expect(await filasGlobales("SELECT pedido_id FROM pdf_reclamados")).toEqual([{ pedido_id: PEDIDO_ID }]);
+  // Lo caducado se borra con el siguiente reclamo.
+  await filasGlobales("UPDATE pdf_reclamados SET caduca = 1");
+  expect(await reclamar(reclamo({ pedido_id: "iF_4MPGs9_vj8PB3M5ra5i" }))).toEqual([200, { reclamado: true }]);
+  expect(await filasGlobales("SELECT pedido_id FROM pdf_reclamados")).toEqual([{ pedido_id: "iF_4MPGs9_vj8PB3M5ra5i" }]);
+});
+
+test.each([
+  ["sin un campo", { pedido_id: PEDIDO_ID, emitido: EMITIDO }],
+  ["con un campo de más", reclamo({ chat: 5550001111 })],
+  ["con un pedido_id de otra forma", reclamo({ pedido_id: "corto" })],
+  ["con un pedido_id que no es texto", reclamo({ pedido_id: 12345 })],
+  ["con la hora en otro formato", reclamo({ emitido: "2026-12-04T14:59:00+00:00" })],
+  ["con una hora que no existe", reclamo({ emitido: "2026-13-40T99:99:99Z" })],
+  ["con un reclamante de otra forma", reclamo({ reclamante: "quien-sea" })],
+  ["con una lista", [reclamo()]],
+  ["sin cuerpo", undefined],
+])("A5-13: un reclamo %s se rechaza y no anota nada", async (_caso, cuerpo) => {
+  expect(await reclamar(cuerpo)).toEqual([400, null]);
+  expect(await filasGlobales("SELECT pedido_id FROM pdf_reclamados")).toEqual([]);
+});
+
+test("A5-13: el endpoint pide el secreto interno, y el registro no lleva la identidad del pedido", async () => {
+  red();
+  const pedir = (secreto: string | null) => {
+    const req = solicitud(reclamo(), { ruta: "/interno/reclamar-pdf", secreto: null });
+    if (secreto !== null) req.headers.set("X-Interno-Secreto", secreto);
+    return llamar(req, entorno);
+  };
+  for (const secreto of [null, "", "interno-de-pruebA", SECRETO]) expect((await pedir(secreto)).status).toBe(401);
+  expect(await filasGlobales("SELECT pedido_id FROM pdf_reclamados")).toEqual([]);
+  // `emitido` es de hace mucho para el reloj de verdad: contesta, y dice que no.
+  const respuesta = await pedir("interno-de-prueba");
+  expect([respuesta.status, await respuesta.json()]).toEqual([200, { reclamado: false }]);
+  const lineas = registros.flat().map(String);
+  expect(lineas.filter((l) => l.includes("pdf_repetido"))).toEqual(['{"evento":"pdf_repetido"}']);
+  for (const dato of [PEDIDO_ID, RECLAMANTE, EMITIDO]) expect(lineas.join()).not.toContain(dato);
+  // Las demás rutas siguen igual: otro método o otra ruta interna, 404.
+  expect((await llamar(solicitud(reclamo(), { ruta: "/interno/reclamar-pdf", metodo: "GET" }), entorno)).status).toBe(404);
+  expect((await llamar(solicitud(reclamo(), { ruta: "/interno/otra" }), entorno)).status).toBe(404);
+});
+
+test("A5-13: la identidad del pedido sale del chat y del mensaje: estable entre intentos, distinta entre mensajes", async () => {
+  const secreto = "secreto-de-prueba-0123456789abcdef";
+  const id = await identidadDelPedido(secreto, DUENO, 1001);
+  expect(id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+  expect(await identidadDelPedido(secreto, DUENO, 1001)).toBe(id);
+  expect(await identidadDelPedido(secreto, DUENO, "1001")).toBe(id);
+  expect(await identidadDelPedido(secreto, DUENO, 1002)).not.toBe(id);
+  expect(await identidadDelPedido(secreto, ADMIN, 1001)).not.toBe(id);
+  expect(await identidadDelPedido(`${secreto}x`, DUENO, 1001)).not.toBe(id);
+  // No es la referencia del chat ni se deduce de ella.
+  expect(id).not.toBe(await referencia(secreto, DUENO));
+  expect(ENTRADAS).toEqual(["categorias", "desde", "destino_ref", "emitido", "hasta", "pedido_id", "productos"]);
 });

@@ -5,8 +5,9 @@
  *   `EstadoChat`    uno por chat (su nombre es el hash del chat): qué mensajes se admitieron,
  *                   cuáles terminaron, la aclaración pendiente, las notas de voz por confirmar y,
  *                   en el de Julio, las propuestas de apodos (004).
- *   `EstadoGlobal`  uno solo: los cargos del gasto diario, los PDF pedidos, el turno para cambiar
- *                   los apodos aprobados y las preguntas del modo aprendizaje (008).
+ *   `EstadoGlobal`  uno solo: los cargos del gasto diario, los PDF pedidos y los que el flujo ya
+ *                   reclamó, el turno para cambiar los apodos aprobados y las preguntas del modo
+ *                   aprendizaje (008).
  *
  * Un objeto corre en un solo lugar y atiende una operación a la vez. Cada método de aquí es
  * síncrono —lee, decide y escribe sin esperar nada—, así que dos llamadas simultáneas nunca
@@ -505,6 +506,9 @@ export class EstadoGlobal extends DurableObject<Env> {
         id INTEGER PRIMARY KEY, chat TEXT NOT NULL, valor BLOB NOT NULL, vence INTEGER NOT NULL, caso INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS apodos_escritos (unica INTEGER PRIMARY KEY CHECK (unica = 1), valor TEXT NOT NULL, en INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS pdf_reclamados (
+        pedido_id TEXT PRIMARY KEY, reclamante TEXT NOT NULL, caduca INTEGER NOT NULL
+      ) WITHOUT ROWID;
     `);
   }
 
@@ -584,6 +588,20 @@ export class EstadoGlobal extends DurableObject<Env> {
   /** GitHub no aceptó el pedido: no cuenta ni queda en preparación. */
   soltarPdf(id: string): void {
     this.ctx.storage.sql.exec("DELETE FROM pdf WHERE id = ?", id);
+  }
+
+  /**
+   * El flujo reclama un pedido de PDF antes de generarlo (A5-13). `true` para el primero que llega
+   * con ese `pedidoId`, y para él mismo si repite el reclamo; `false` para cualquier otro: de dos
+   * ejecuciones del mismo pedido firmado, sigue una. Se guarda hasta `caduca`, cuando su firma ya
+   * no sirve; lo caducado se borra aquí.
+   */
+  reclamarPdf(pedidoId: string, reclamante: string, caduca: number, vence?: number): boolean {
+    vigente(vence);
+    const { sql } = this.ctx.storage;
+    sql.exec("DELETE FROM pdf_reclamados WHERE caduca <= ?", Date.now());
+    sql.exec("INSERT OR IGNORE INTO pdf_reclamados (pedido_id, reclamante, caduca) VALUES (?, ?, ?)", pedidoId, reclamante, caduca);
+    return sql.exec<{ reclamante: string }>("SELECT reclamante FROM pdf_reclamados WHERE pedido_id = ?", pedidoId).one().reclamante === reclamante;
   }
 
   /** El PDF en preparación del chat, si se pidió hace menos de `enCursoMs`. */

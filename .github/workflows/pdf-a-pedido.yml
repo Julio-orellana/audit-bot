@@ -12,6 +12,10 @@
 # un `run`), y Python comprueba la firma y las valida antes de usarlas
 # (plan §1.1).
 #
+# Un pedido se atiende una sola vez (auditoría A5-13): `pedido_id` va firmado y
+# Python lo reclama en el bot antes de leer la base. Volver a ejecutar el mismo
+# pedido, también dentro de los 15 minutos que vale su firma, no envía nada.
+#
 # Es otro flujo que el reporte diario, con su propia concurrencia: no toca las
 # marcas `enviado-…` ni espera a que termine (R6). El límite de un pedido en
 # curso por chat lo pone el bot, no este flujo (decisión de Julio, 3/12/2026).
@@ -44,6 +48,10 @@ on:
         type: string
       destino_ref:
         description: 'Referencia firmada del chat'
+        required: true
+        type: string
+      pedido_id:
+        description: 'Identidad del pedido: se atiende una sola vez'
         required: true
         type: string
       firma:
@@ -88,6 +96,7 @@ jobs:
               "hasta": FECHA,
               "emitido": FECHA + "T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",
               "destino_ref": "[A-Za-z0-9_-]{22}",
+              "pedido_id": "[A-Za-z0-9_-]{22}",
               "firma": "[A-Za-z0-9_-]{43}",
           }
           try:
@@ -127,8 +136,13 @@ jobs:
           ENTRADA_HASTA: ${{ inputs.hasta }}
           ENTRADA_EMITIDO: ${{ inputs.emitido }}
           ENTRADA_DESTINO_REF: ${{ inputs.destino_ref }}
+          ENTRADA_PEDIDO_ID: ${{ inputs.pedido_id }}
           ENTRADA_FIRMA: ${{ inputs.firma }}
           PDF_FIRMA_SECRETO: ${{ secrets.PDF_FIRMA_SECRETO }}
+          # El pedido se reclama en el bot antes de leer la base (auditoría A5-13): son la
+          # dirección y el secreto del endpoint interno, los mismos del flujo diario.
+          BOT_INTERNO_URL: ${{ secrets.BOT_INTERNO_URL }}
+          INTERNO_SECRETO: ${{ secrets.INTERNO_SECRETO }}
           REPORTES_DATABASE_URL: ${{ secrets.REPORTES_DATABASE_URL }}
           REPORTES_ROL: ${{ vars.REPORTES_ROL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -153,6 +167,7 @@ jobs:
           ENTRADA_HASTA: ${{ inputs.hasta }}
           ENTRADA_EMITIDO: ${{ inputs.emitido }}
           ENTRADA_DESTINO_REF: ${{ inputs.destino_ref }}
+          ENTRADA_PEDIDO_ID: ${{ inputs.pedido_id }}
           ENTRADA_FIRMA: ${{ inputs.firma }}
           PDF_FIRMA_SECRETO: ${{ secrets.PDF_FIRMA_SECRETO }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

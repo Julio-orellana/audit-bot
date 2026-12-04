@@ -8,6 +8,7 @@ Con la base de verdad: `db/pruebas/test_pdf_pedido.py`.
 from __future__ import annotations
 
 import io
+import json
 import logging
 import re
 import subprocess
@@ -18,6 +19,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
+import httpx
 import pytest
 
 from reporte import a_pedido, aviso_pedido, firma, generar, pdf, pdf_pedido, telegram, textos_pedido
@@ -35,7 +37,10 @@ from reporte.pruebas.test_generar import ADMIN, DUENOS, ENTORNO, JUEVES, TOKEN, 
 Q = Decimal
 D = dp.D
 SECRETO = "secreto-de-prueba-que-no-debe-salir"
-BIEN = {"productos": "1", "categorias": "", "desde": D.isoformat(), "hasta": D.isoformat()}
+PEDIDO_ID = "pedido-de-prueba-00001"  # 22 caracteres, como los que firma el bot
+BIEN = {"productos": "1", "categorias": "", "desde": D.isoformat(), "hasta": D.isoformat(), "pedido_id": PEDIDO_ID}
+BOT_URL = "https://bot.ejemplo/interno/proponer"
+INTERNO = "interno-de-prueba-que-no-debe-salir"
 AVISOS = [("sendMessage", ADMIN, aviso_pedido.PARA_JULIO),
           ("sendMessage", DUENOS[0], "No pude generar el PDF. Ya le avisé a Julio.")]
 COMPLETOS = "aviso_julio=enviado\naviso_chat=enviado\navisos=completos\n"  # lo que se le anota al flujo
@@ -93,11 +98,36 @@ class DatosPedido(DatosFalsos):
 
 
 class Corrida:
-    def __init__(self, tmp_path, *, error=None, telegram=None):
+    """Una o varias ejecuciones del paso, con Telegram y el bot simulados.
+
+    El bot (`POST /interno/reclamar-pdf`, auditoría A5-13) hace lo mismo que el de verdad:
+    anota quién reclamó cada `pedido_id` y solo a ese le dice que sí. `reclamo` cambia lo que
+    contesta: una lista de respuestas (o excepciones) que se usan en orden antes de eso.
+    """
+
+    def __init__(self, tmp_path, *, error=None, telegram=None, reclamo=()):
         self.datos = DatosPedido(dp.referencia())
         self.error, self.telegram = error, telegram or Simulado()
         self.salida, self.abierta = io.StringIO(), 0
         self.resultado = tmp_path / "salida-del-paso"
+        self.reclamos: list[httpx.Request] = []  # las peticiones al bot, aparte de las de Telegram
+        self.reclamados: dict[str, str] = {}
+        self.respuestas_del_bot = list(reclamo)
+        self.abierta_al_reclamar: list[int] = []
+
+    def _red(self, solicitud: httpx.Request) -> httpx.Response:
+        if solicitud.url.host != "bot.ejemplo":
+            return self.telegram(solicitud)
+        self.reclamos.append(solicitud)
+        self.abierta_al_reclamar.append(self.abierta)
+        if self.respuestas_del_bot:
+            respuesta = self.respuestas_del_bot.pop(0)
+            if isinstance(respuesta, Exception):
+                raise respuesta
+            return httpx.Response(respuesta[0], json=respuesta[1])
+        cuerpo = json.loads(solicitud.content)
+        quien = self.reclamados.setdefault(cuerpo["pedido_id"], cuerpo["reclamante"])
+        return httpx.Response(200, json={"reclamado": quien == cuerpo["reclamante"]})
 
     def abrir(self, url, rol, **_):
         self.abierta += 1
@@ -109,10 +139,11 @@ class Corrida:
         valores = {**BIEN, "destino_ref": firma.referencia(SECRETO, chat),
                    "emitido": firma.escribir_emitido(ahora - timedelta(minutes=1)), **entradas}
         completo = {**ENTORNO, "PDF_FIRMA_SECRETO": SECRETO, "GITHUB_OUTPUT": str(self.resultado),
+                    "BOT_INTERNO_URL": BOT_URL, "INTERNO_SECRETO": INTERNO,
                     "ENTRADA_FIRMA": firma.firmar(SECRETO, valores),
                     **{f"ENTRADA_{k.upper()}": v for k, v in valores.items()}, **(entorno or {})}
         return a_pedido.main(entorno=completo, ahora=ahora, abrir=self.abrir, salida=self.salida,
-                             cliente_http=self.telegram.cliente(), esperar=lambda _s: None)
+                             cliente_http=httpx.Client(transport=httpx.MockTransport(self._red)), esperar=lambda _s: None)
 
     @property
     def enviados(self) -> list[tuple[str, str, str]]:
@@ -758,7 +789,7 @@ def test_a4a_08_el_limite_es_el_de_telegram_y_justo_en_el_limite_si_sale(corrida
     afirmar(corrida() == 0, "con el tamaño justo, sale")
     afirmar_igual([m for m, _c, _t in corrida.enviados], ["sendDocument"], "el documento")
     monkeypatch.setattr(a_pedido, "MAX_DOCUMENTO", len(documento) - 1)
-    afirmar(corrida() == 1, "con un byte de más, no")
+    afirmar(corrida(pedido_id="otro-pedido-de-prueba1") == 1, "con un byte de más, no")
     afirmar_igual([m for m, _c, _t in corrida.enviados], ["sendDocument", "sendMessage", "sendMessage"],
                   "ningún otro documento")
 

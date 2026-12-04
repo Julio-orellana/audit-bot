@@ -10,11 +10,13 @@
 import { abrirLector, type Lector } from "../consultas";
 import { adminConDatos } from "../destinatarios";
 import type { Env } from "../env";
-import { aTiempo, estadoDelChat, estadoGlobal, type Propuesta } from "../estado";
+import {
+  aTiempo, conVencimiento, DIAS_ARCHIVO, diaDeGuatemala, estadoDelChat, estadoGlobal,
+  type OpcionesPropuesta, type Propuesta, type PropuestaAnotada,
+} from "../estado";
 import type { Turno } from "../index";
 import { hashChat, registrar } from "../registro";
 import { cerrarBotones, comillasRectas, contestarBoton, enviarMensaje, type Boton, type Filas, type Plazo } from "../telegram";
-import { momentoGuatemala } from "../topes";
 import { enviarRespaldo, leerAprobados } from "./aprobados";
 import type { Advertencia, Apodo } from "./proponer";
 import { clave, motivoDeRechazo, normalizarApodo, type Motivo, type Producto } from "./validar";
@@ -24,8 +26,7 @@ const DATOS = /^apodo:(aprobar|elegir|marcar|desmarcar|guardar|rechazar|producto
 const COMANDO = /^\s*(agregar|quitar)\s*:\s*(\S.*)$/is;
 const MAX_PARECIDOS = 5;
 export const DIAS_RECORDATORIO = 3;
-export const DIAS_ARCHIVO = 7;
-const DIA_MS = 86_400_000;
+export { DIAS_ARCHIVO };
 const TIEMPO_REVISION_MS = 25_000;
 
 // ------------------------------------------------------------------ textos para Julio
@@ -58,6 +59,7 @@ const MOTIVOS: Record<Motivo, string> = {
   diccionario: "ya es un apodo",
   categoria: "es el nombre de una categoría",
   producto: "se confunde con el nombre de un producto",
+  compuesto: "junta los nombres de varios productos o categorías",
 };
 
 /** Un nombre del catálogo, como va en un mensaje o en un botón. */
@@ -118,20 +120,25 @@ export function botonesDe(codigo: string, propuesta: Propuesta, eligiendo = fals
   ];
 }
 
+/** `repetida` y `cupo`: no se guardó ni se envió (A5-06). `no_entregada`: Telegram no la recibió y se borró. */
+export type Entregada = "entregada" | "no_entregada" | Exclude<PropuestaAnotada, "guardada">;
+
 /** Guarda la propuesta con un código al azar y se la manda a Julio. Si no le llega, no queda guardada. */
 export async function entregar(
   env: Env, admin: number, propuesta: Omit<Propuesta, "apodos"> & { apodos: readonly Apodo[] }, ahora: Date,
-  { eligiendo = false, plazo }: { eligiendo?: boolean; plazo?: Plazo } = {},
-): Promise<boolean> {
+  { plazo, ...opciones }: OpcionesPropuesta & { plazo?: Plazo } = {},
+): Promise<Entregada> {
   const codigo = crypto.randomUUID().replaceAll("-", "");
   const guardada: Propuesta = { ...propuesta, apodos: propuesta.apodos.map((a) => ({ ...a, marcado: a.advertencias.length === 0 })) };
   const estado = estadoDelChat(env, await hashChat(admin, env.TELEGRAM_WEBHOOK_SECRET));
-  await aTiempo<void>(estado.guardarPropuesta(codigo, guardada, ahora.getTime(), eligiendo), plazo);
-  const envio = await enviarMensaje(env, admin, propuesta.texto, plazo, { reply_markup: { inline_keyboard: botonesDe(codigo, guardada, eligiendo) } });
-  if (envio.ok) return true;
+  const anotada = await conVencimiento<PropuestaAnotada>((vence) => estado.guardarPropuesta(codigo, guardada, ahora.getTime(), opciones, vence), plazo);
+  if (anotada !== "guardada") return anotada;
+  const botones = { reply_markup: { inline_keyboard: botonesDe(codigo, guardada, opciones.eligiendo) } };
+  const envio = await enviarMensaje(env, admin, propuesta.texto, plazo, botones);
+  if (envio.ok) return "entregada";
   registrar({ evento: "envio_fallido", codigo_error: envio.http === undefined ? "telegram_red" : "telegram_http", http: envio.http });
   await aTiempo<void>(estado.borrarPropuesta(codigo), plazo);
-  return false;
+  return "no_entregada";
 }
 
 // ------------------------------------------------------------------ guardar
@@ -147,6 +154,15 @@ async function datosDeHoy({ env, trabajo }: Turno) {
   }
 }
 
+/**
+ * Cambia los apodos aprobados y devuelve los que no se guardaron porque ya son de otro producto.
+ * Esa comprobación es del objeto global, en la misma operación que escribe (A5-10).
+ */
+async function cambiarAprobados({ env, ahora, trabajo }: Turno, cambio: Record<string, number | null>): Promise<string[]> {
+  const global = estadoGlobal(env);
+  return conVencimiento<string[]>(async (vence) => (await global.cambiarAprobados(cambio, ahora.getTime(), vence)).conflictos, trabajo);
+}
+
 /** Guarda los que siguen pasando las reglas. Devuelve lo que se le contesta a Julio. */
 async function guardar(turno: Turno, { id, nombre }: { id: number; nombre: string }, apodos: readonly string[]): Promise<string> {
   const { catalogo, aprobados } = await datosDeHoy(turno);
@@ -154,13 +170,13 @@ async function guardar(turno: Turno, { id, nombre }: { id: number; nombre: strin
   if (producto === undefined) return textoSinProducto(nombre);
   const revisados = apodos.map((apodo) => ({ apodo, motivo: motivoDeRechazo(apodo, producto, catalogo, aprobados) }));
   const buenos = revisados.filter((r) => r.motivo === null).map((r) => r.apodo);
-  if (buenos.length > 0) {
-    const cambio = Object.fromEntries(buenos.map((a) => [a, id]));
-    await aTiempo<void>(estadoGlobal(turno.env).cambiarAprobados(cambio, turno.ahora.getTime()), turno.trabajo);
-  }
+  // Entre la lectura de arriba y esta escritura otra aprobación pudo llevarse el apodo: vale la que llegó primero.
+  const ocupados = buenos.length > 0 ? await cambiarAprobados(turno, Object.fromEntries(buenos.map((a) => [a, id]))) : [];
+  const guardados = buenos.filter((a) => !ocupados.includes(a));
   return [
-    ...(buenos.length > 0 ? [textoGuardado(buenos, producto.nombre)] : []),
+    ...(guardados.length > 0 ? [textoGuardado(guardados, producto.nombre)] : []),
     ...revisados.flatMap((r) => (r.motivo === null ? [] : [textoNoVale(r.apodo, r.motivo)])),
+    ...ocupados.map((apodo) => textoNoVale(apodo, "diccionario")),
   ].join("\n");
 }
 
@@ -175,13 +191,14 @@ export async function atenderBotonApodo(turno: Turno, boton: Boton): Promise<voi
 
   if (accion === "elegir" || accion === "marcar" || accion === "desmarcar") {
     const cambio = accion === "elegir" ? undefined : { apodo: Number(indice), marcado: accion === "marcar" };
-    const propuesta = await aTiempo<Propuesta | null>(estado.elegir(codigo, ahora.getTime(), cambio), trabajo);
+    // Cerrada o vencida: el objeto lo comprueba en la misma operación, con la hora del toque (A5-04).
+    const propuesta = await conVencimiento<Propuesta | null>((vence) => estado.elegir(codigo, ahora.getTime(), cambio, vence), trabajo);
     if (propuesta === null) await cerrarBotones(env, boton, plazo, TEXTOS_APODOS.cerrada);
     else await contestarBoton(env, boton, plazo, undefined, botonesDe(codigo, propuesta, true));
     return;
   }
 
-  const propuesta = await aTiempo<Propuesta | null>(estado.cerrarPropuesta(codigo), trabajo);
+  const propuesta = await conVencimiento<Propuesta | null>((vence) => estado.cerrarPropuesta(codigo, ahora.getTime(), vence), trabajo);
   if (propuesta === null) return cerrarBotones(env, boton, plazo, TEXTOS_APODOS.cerrada);
   if (accion === "rechazar") {
     await Promise.all([cerrarBotones(env, boton, plazo), contestar(TEXTOS_APODOS.rechazada)]);
@@ -225,16 +242,14 @@ export async function atenderComandoApodo(turno: Turno, mensaje: string): Promis
 
   if (comando!.toLowerCase() === "quitar") {
     const suyos = Object.keys(await leerAprobados(env, trabajo)).filter((a) => clave(a) === clave(apodo));
-    if (suyos.length > 0) {
-      const cambio = Object.fromEntries(suyos.map((a) => [a, null]));
-      await aTiempo<void>(estadoGlobal(env).cambiarAprobados(cambio, ahora.getTime()), trabajo);
-    }
+    if (suyos.length > 0) await cambiarAprobados(turno, Object.fromEntries(suyos.map((a) => [a, null])));
     await contestar(suyos.length > 0 ? textoQuitado(suyos) : textoNoEstaba(apodo));
     return true;
   }
 
   const estado = estadoDelChat(env, chat);
-  const abierta = await aTiempo<{ codigo: string; producto: Propuesta["producto"] } | null>(estado.enEleccion(), trabajo);
+  // Solo una propuesta abierta y vigente recibe apodos (A5-04).
+  const abierta = await aTiempo<{ codigo: string; producto: Propuesta["producto"] } | null>(estado.enEleccion(ahora.getTime()), trabajo);
   if (abierta === null) {
     await contestar(TEXTOS_APODOS.sinEleccion);
     return true;
@@ -243,7 +258,8 @@ export async function atenderComandoApodo(turno: Turno, mensaje: string): Promis
   const producto = catalogo.find((p) => p.id === abierta.producto?.id) ?? null;
   const motivo = motivoDeRechazo(apodo, producto, catalogo, aprobados);
   const propuesta = motivo === null
-    ? await aTiempo<Propuesta | null>(estado.elegir(abierta.codigo, ahora.getTime(), { apodo, marcado: true }), trabajo) : null;
+    ? await conVencimiento<Propuesta | null>((vence) => estado.elegir(abierta.codigo, ahora.getTime(), { apodo, marcado: true }, vence), trabajo)
+    : null;
   if (motivo !== null) await contestar(textoNoVale(apodo, motivo));
   else if (propuesta === null) await contestar(TEXTOS_APODOS.cerrada);
   else await contestar(textoAgregado(apodo), { reply_markup: { inline_keyboard: botonesDe(abierta.codigo, propuesta, true) } });
@@ -252,22 +268,22 @@ export async function atenderComandoApodo(turno: Turno, mensaje: string): Promis
 
 // ------------------------------------------------------------------ cada mañana (cron)
 
-const diaDe = (ms: number) => Date.parse(momentoGuatemala(new Date(ms)).dia);
-
 /**
  * Recuerda las propuestas de 3 días, archiva las de 7 y, los lunes, manda la copia de los apodos.
  * Cuenta días de Guatemala: la propuesta llega unos minutos después de esta revisión. Nunca lanza.
+ *
+ * Archivar ya no depende de que esto corra (A5-04): el objeto del chat archiva las vencidas cada
+ * vez que se leen o se tocan. Aquí se leen, y con eso quedan al día.
  */
 export async function revisarApodos(env: Env, ahora = new Date()): Promise<void> {
   try {
     const plazo: Plazo = { vence: Date.now() + TIEMPO_REVISION_MS };
     const admin = adminConDatos(env);
     const estado = estadoDelChat(env, await hashChat(env.TELEGRAM_CHAT_ID_ADMIN.trim(), env.TELEGRAM_WEBHOOK_SECRET));
-    for (const p of await aTiempo(estado.propuestas())) {
-      const dias = (diaDe(ahora.getTime()) - diaDe(p.creada)) / DIA_MS;
+    for (const p of await aTiempo(estado.propuestas(ahora.getTime()))) {
+      const dias = diaDeGuatemala(ahora.getTime()) - diaDeGuatemala(p.creada);
       if (!p.abierta || dias < DIAS_RECORDATORIO) continue;
-      if (dias >= DIAS_ARCHIVO) await aTiempo(estado.cerrarPropuesta(p.codigo));
-      else if (admin !== null && !p.recordada) {
+      if (admin !== null && !p.recordada) {
         const botones = { reply_markup: { inline_keyboard: botonesDe(p.codigo, p) } };
         const envio = await enviarMensaje(env, admin, `${TEXTOS_APODOS.recordatorio}\n\n${p.texto}`, plazo, botones);
         if (envio.ok) await aTiempo<void>(estado.anotarRecordatorio(p.codigo));

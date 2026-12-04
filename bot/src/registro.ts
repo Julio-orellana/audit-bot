@@ -62,6 +62,11 @@ export type Evento =
   /** Una propuesta de apodos (004): terminó, con sus tokens y su costo, o falló. */
   | "propuesta"
   | "propuesta_fallida"
+  /** Una petición costó más de lo que tenía reservado (A5-03): el exceso va en un cargo aparte del gasto del día. Sin cifras. */
+  | "uso_sobre_reserva"
+  /** El flujo del PDF a pedido reclamó un pedido antes de generarlo, o llegó uno que ya estaba reclamado o vencido (A5-13). */
+  | "pdf_reclamado"
+  | "pdf_repetido"
   | "error";
 
 export type CodigoError =
@@ -138,11 +143,12 @@ const EVENTOS = new Set<string>([
   "inventario_inicio", "inventario_revisado", "inventario_fallido", "inventario_falla_sin_aviso",
   "escribiendo", "despacho_reporte", "despacho_reporte_fallido", "despacho_pdf", "despacho_pdf_fallido",
   "despacho_aviso_enviado", "despacho_aviso_fallido", "base_version_vieja", "propuesta", "propuesta_fallida", "error",
+  "uso_sobre_reserva", "pdf_reclamado", "pdf_repetido",
 ]);
 /** Estos van siempre a `console.error`, aunque no lleven un código. */
 const EVENTOS_DE_FALLA = new Set<string>([
   "envio_fallido", "inventario_fallido", "inventario_falla_sin_aviso", "despacho_reporte_fallido", "despacho_pdf_fallido",
-  "despacho_aviso_fallido", "base_version_vieja", "propuesta_fallida",
+  "despacho_aviso_fallido", "base_version_vieja", "propuesta_fallida", "uso_sobre_reserva",
 ]);
 const CODIGOS = new Set<string>([
   "config_invalida", "kv", "estado", "precio_modelo", "telegram_http", "telegram_red", "telegram_tiempo", "inesperado",

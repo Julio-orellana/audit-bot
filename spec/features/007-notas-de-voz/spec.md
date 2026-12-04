@@ -14,8 +14,8 @@ El bot no responde con voz.
 
 ## Reglas
 
-- **R1. Qué recibe.** Mensajes `voice` y `audio` de un chat de `TELEGRAM_CHAT_IDS`, de hasta 60 segundos. Más largo: texto fijo, sin descargar el audio.
-- **R2. Topes.** La nota cuenta como un mensaje del chat (por día y por minuto). Tocar un botón no cuenta otra vez. El audio se cobra del presupuesto diario, con su precio por minuto en `PRECIO_AUDIO_USD_MIN`, y se reserva antes de enviarlo. La pregunta confirmada reserva su gasto aparte, como cualquiera.
+- **R1. Qué recibe.** Mensajes `voice` y `audio` de un chat de `TELEGRAM_CHAT_IDS`, de hasta 60 segundos y 5 MB. Más largo: texto fijo, sin descargar el audio. Más pesado, con un formato que la transcripción no acepta o con una ruta que no es la de un archivo de Telegram: tampoco se descarga.
+- **R2. Topes.** La nota cuenta como un mensaje del chat (por día y por minuto). Tocar un botón no cuenta otra vez. El audio se cobra del presupuesto diario, con su precio por minuto en `PRECIO_AUDIO_USD_MIN`, y cada petición a la transcripción sale con un minuto reservado. Se cobra la duración más larga que se conoce, la declarada o la que informa el proveedor; si no se sabe si cobró, cuenta el minuto entero (decisión de Julio, 4/12/2026). La pregunta confirmada reserva su gasto aparte, como cualquiera.
 - **R3. Transcripción.** OpenAI `gpt-transcribe`, en español, con palabras clave: los nombres de productos y categorías del catálogo, los apodos y abreviaturas del diccionario de sinónimos ("Quetza", "chelas", "cubetazos") y las palabras de los pedidos ("PDF", "ayer", "antier", "quincena").
 - **R4. Texto pendiente.** Se guarda en el Durable Object del chat, con un id al azar. Vence a los 10 minutos y se usa una sola vez: dos toques casi simultáneos ejecutan la pregunta una vez.
 - **R5. Botones ajenos.** Un botón tocado en un chat no autorizado, o que es de una nota de otro chat, no hace nada: ni respuesta, ni consulta.

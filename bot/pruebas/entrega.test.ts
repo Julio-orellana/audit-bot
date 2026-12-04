@@ -82,7 +82,7 @@ describe("enviarMensaje: cuándo consta una entrega", () => {
     let n = 0;
     const destinos = telegramContesta(() => Response.json({ ok: ++n < 2 }));
     expect(await enviarMensaje(env, DUENO, `${"a".repeat(4000)} ${"b".repeat(4000)} ${"c".repeat(4000)}`))
-      .toEqual({ ok: false, http: 200, rechazado: true });
+      .toEqual({ ok: false, http: 200, rechazado: true, parcial: true });
     expect(destinos).toHaveLength(2);
   });
 });
@@ -117,7 +117,7 @@ describe("el PDF que no se pudo pedir", () => {
   };
   const entorno: Env = { ...env, GITHUB_DISPATCH_TOKEN: "github_pat_inventado", PDF_FIRMA_SECRETO: "secreto-de-prueba-0123456789abcdef" };
   const pedir = async () => pedirPdf(entorno, {
-    chatId: DUENO, chat: await hashChat(DUENO, SECRETO), id: "1", pedido: PEDIDO,
+    chatId: DUENO, chat: await hashChat(DUENO, SECRETO), id: "1", mensaje: 1, pedido: PEDIDO,
     ahora: new Date("2026-11-19T12:00:00-06:00"), plazo: { vence: Date.now() + 29_000 }, esperar: async () => undefined,
   });
 

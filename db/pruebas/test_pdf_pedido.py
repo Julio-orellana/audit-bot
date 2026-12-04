@@ -188,8 +188,11 @@ def test_un_id_que_no_existe_no_da_un_pdf_vacio(dueno, pedido):
 
 def _entorno(url: str, productos: str, chat: str, dia: date = D, dias: int = 1) -> dict:
     entradas = {"productos": productos, "categorias": "", "desde": (dia - timedelta(dias - 1)).isoformat(), "hasta": dia.isoformat(),
-                "emitido": firma.escribir_emitido(JUEVES), "destino_ref": firma.referencia(SECRETO, chat)}
+                "emitido": firma.escribir_emitido(JUEVES), "destino_ref": firma.referencia(SECRETO, chat),
+                "pedido_id": "pedido-de-prueba-00001"}
+    # El reclamo del pedido (auditoría A5-13) lo contesta el bot simulado de `Simulado`.
     return {"REPORTES_DATABASE_URL": url, "REPORTES_ROL": LECTOR, "TELEGRAM_BOT_TOKEN": TOKEN,
+            "BOT_INTERNO_URL": "https://bot.ejemplo/interno/proponer", "INTERNO_SECRETO": "interno-de-prueba",
             "TELEGRAM_CHAT_ID_ADMIN": ADMIN, "TELEGRAM_CHAT_IDS": ",".join(DUENOS), "PDF_FIRMA_SECRETO": SECRETO,
             "ENTRADA_FIRMA": firma.firmar(SECRETO, entradas),
             **{f"ENTRADA_{k.upper()}": v for k, v in entradas.items()}}

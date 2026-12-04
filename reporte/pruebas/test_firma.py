@@ -24,14 +24,14 @@ SECRETO = "secreto-de-prueba-0123456789abcdef"
 RAIZ = Path(__file__).resolve().parents[2]
 PLAN = RAIZ / "spec/features/005-pdf-a-pedido/plan.md"
 
-# (chat, entradas sin destino_ref, destino_ref, firma)
+# (chat, entradas sin destino_ref, destino_ref, firma, el mensaje del que el bot saca `pedido_id`)
 VECTORES = [
     ("123456789", {"productos": "12,34", "categorias": "", "desde": "2026-12-01", "hasta": "2026-12-01",
-                   "emitido": "2026-12-02T15:04:05Z"},
-     "FdL4GEfE_VWdFFYjvuYHxx", "YOrq4YAf_3XSBcJWNhtyNEP0M0Y4J1F5ud24HviS5H8"),
+                   "emitido": "2026-12-02T15:04:05Z", "pedido_id": "MndWi0nRp-XSxsibyT3vpk"},
+     "FdL4GEfE_VWdFFYjvuYHxx", "P0ofRZF3TQBo3WjLmQfvSoYMnMNBKx11SEOYapToy9Y", "1001"),
     ("-1001234567890", {"productos": "", "categorias": "7", "desde": "2026-11-30", "hasta": "2026-12-02",
-                        "emitido": "2026-12-03T03:59:58Z"},
-     "fnkwuHDOtWWVfGevgH36Sn", "VyMjfymwOiRMcmiJQcDRnpGNRyQ2E3njyL3c6dBRkJw"),
+                        "emitido": "2026-12-03T03:59:58Z", "pedido_id": "iF_4MPGs9_vj8PB3M5ra5i"},
+     "fnkwuHDOtWWVfGevgH36Sn", "wYO4h8H9-tmrNuwlUXssHkjgw4WY2m1dmyK-Ja0XaxM", "1002"),
 ]
 EMITIDO = datetime(2026, 12, 2, 15, 4, 5, tzinfo=timezone.utc)  # el del vector 1
 UN_MINUTO_DESPUES = EMITIDO + timedelta(minutes=1)
@@ -46,13 +46,31 @@ def _entorno(chat="123456789", secreto=SECRETO, emitido=None, **cambios) -> dict
     return {**entorno, "ENTRADA_FIRMA": firma.firmar(SECRETO, entradas), "PDF_FIRMA_SECRETO": secreto, **cambios}
 
 
-@pytest.mark.parametrize(("chat", "entradas", "ref", "esperada"), VECTORES, ids=["productos", "categoría"])
-def test_vectores_del_plan(chat, entradas, ref, esperada):
+@pytest.mark.parametrize(("chat", "entradas", "ref", "esperada", "mensaje"), VECTORES, ids=["productos", "categoría"])
+def test_vectores_del_plan(chat, entradas, ref, esperada, mensaje):
     afirmar_igual(firma.referencia(SECRETO, chat), ref, "destino_ref")
+    afirmar_igual(firma.identidad_del_pedido(SECRETO, chat, mensaje), entradas["pedido_id"], "pedido_id")
     afirmar_igual(firma.firmar(SECRETO, {**entradas, "destino_ref": ref}), esperada, "firma")
     plan = PLAN.read_text(encoding="utf-8")
-    afirmar(all(f"`{valor}`" in plan for valor in (SECRETO, chat, ref, esperada, entradas["emitido"])),
+    afirmar(all(f"`{valor}`" in plan for valor in (SECRETO, chat, ref, esperada, entradas["emitido"], entradas["pedido_id"],
+                                                    mensaje)),
             "el plan trae el mismo vector")
+
+
+def test_a5_13_la_identidad_del_pedido_va_firmada_y_tiene_que_tener_su_forma():
+    afirmar("pedido_id" in firma.ENTRADAS, "va en el mensaje que se firma")
+    chats = ["123456789"]
+    for otro in ("MndWi0nRp-XSxsibyT3vpl", ""):
+        with pytest.raises(firma.PedidoAjeno, match="firma inválida"):
+            firma.chat_del_pedido(_entorno(ENTRADA_PEDIDO_ID=otro), chats, UN_MINUTO_DESPUES)
+    # Bien firmada, pero con otra forma: tampoco se atiende.
+    for raro in ("", "corta", "con espacios  dentro  de22", "x" * 23):
+        entradas = {**VECTORES[0][1], "destino_ref": VECTORES[0][2], "pedido_id": raro}
+        entorno = {**{f"ENTRADA_{k.upper()}": v for k, v in entradas.items()},
+                   "ENTRADA_FIRMA": firma.firmar(SECRETO, entradas), "PDF_FIRMA_SECRETO": SECRETO}
+        with pytest.raises(firma.PedidoAjeno, match="identidad del pedido inválida"):
+            firma.chat_del_pedido(entorno, chats, UN_MINUTO_DESPUES)
+    afirmar_igual(firma.pedido_id_de(_entorno()), VECTORES[0][1]["pedido_id"], "la que llegó")
 
 
 def test_el_mensaje_es_el_del_plan():
@@ -89,7 +107,8 @@ def test_ca4_un_chat_que_no_esta_autorizado():
 
 
 def test_la_hora_del_pedido_va_firmada():
-    afirmar("emitido" in firma.ENTRADAS and list(firma.ENTRADAS) == sorted(firma.ENTRADAS), "seis entradas, en orden")
+    afirmar("emitido" in firma.ENTRADAS and list(firma.ENTRADAS) == sorted(firma.ENTRADAS), "siete entradas, en orden")
+    afirmar_igual(len(firma.ENTRADAS), 7, "siete")
     afirmar_igual(firma.escribir_emitido(datetime(2026, 12, 2, 9, 4, 5, 987654, tzinfo=timezone(timedelta(hours=-6)))),
                   VECTORES[0][1]["emitido"], "en UTC, al segundo y con Z")
     afirmar_igual(firma.leer_emitido(VECTORES[0][1]["emitido"]), EMITIDO, "y se lee igual")

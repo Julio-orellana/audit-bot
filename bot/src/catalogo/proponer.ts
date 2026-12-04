@@ -44,6 +44,24 @@ export interface Apodo {
 }
 export type SinPropuesta = "presupuesto" | "falla" | "sin_apodos";
 
+/** Un producto que se quedó sin propuesta. */
+export interface Fallida {
+  motivo: SinPropuesta;
+  /**
+   * La falla es pasajera (A5-12): se acabó el presupuesto de hoy, o el modelo no contestó (sin
+   * respuesta, sin tiempo, o un error de su servidor). El producto queda pendiente para otra
+   * ejecución. `false` es un resultado definitivo: repetirlo daría lo mismo.
+   */
+  pendiente: boolean;
+}
+
+/** ¿Una falla del modelo que otro día puede no repetirse? Un 4xx que no es de cupo ni de tiempo es de configuración. */
+function esPasajera(error: unknown): boolean {
+  if (!(error instanceof ErrorModelo)) return false;
+  if (error.codigo === "modelo_red" || error.codigo === "modelo_tiempo") return true;
+  return error.codigo === "modelo_http" && error.http !== undefined && (error.http >= 500 || error.http === 429 || error.http === 408);
+}
+
 export interface Datos {
   catalogo: readonly Producto[];
   aprobados: Aprobados;
@@ -120,7 +138,8 @@ async function pedirIdea(env: Env, producto: Producto, datos: Datos, reserva: nu
   const cobrar = (uso: Uso) => gastar(uso.entrada * precios.entrada + uso.salida * precios.salida, uso);
   try {
     const { http, ok, json } = await pedirJson(URL_OPENAI, { authorization: `Bearer ${clave}` }, cuerpo, AbortSignal.timeout(TIEMPO_MODELO_MS));
-    if (!ok) throw new ErrorModelo("modelo_http", http);
+    // Un 4xx dice que la petición no se procesó. Con un 5xx no se sabe: cuenta como gastada (A5-12).
+    if (!ok) throw new ErrorModelo("modelo_http", http, http >= 500 ? null : undefined);
     const turno = leerRespuestaOpenai(json);
     cobrar(turno.uso);
     const idea = leerIdea(turno.texto);
@@ -172,15 +191,15 @@ async function probar(
   return { paso: ids.length > 0 && ids.every(soloEste), uso: conversacion.uso };
 }
 
-/** Los apodos de un producto nuevo, o por qué no hay. Nunca lanza por una falla del modelo. */
-export async function proponer(env: Env, producto: Producto, datos: Datos): Promise<Apodo[] | SinPropuesta> {
+/** Los apodos de un producto nuevo, o por qué no hay y si queda pendiente. Nunca lanza por una falla del modelo. */
+export async function proponer(env: Env, producto: Producto, datos: Datos): Promise<Apodo[] | Fallida> {
   const inicio = Date.now();
   const topes = leerTopes(env);
   const cargo = `propuesta-${crypto.randomUUID()}`;
   const reserva = await reservarGasto(
     env, datos.ahora, { ...topes, presupuestoUsd: topes.presupuestoUsd * PARTE_DEL_PRESUPUESTO }, cargo, TOPE_MICRO,
   );
-  if (reserva === 0) return "presupuesto";
+  if (reserva === 0) return { motivo: "presupuesto", pendiente: true };
   let micro = 0;
   let tokens: Uso = SIN_USO;
   const gastar = (costo: number, uso: Uso) => {
@@ -192,7 +211,7 @@ export async function proponer(env: Env, producto: Producto, datos: Datos): Prom
     const idea = await pedirIdea(env, producto, datos, reserva, gastar);
     const apodos = [...new Set(idea.apodos.map(normalizarApodo))]
       .filter((a) => motivoDeRechazo(a, producto, datos.catalogo, datos.aprobados) === null).slice(0, MAX_APODOS);
-    if (apodos.length === 0) return "sin_apodos";
+    if (apodos.length === 0) return { motivo: "sin_apodos", pendiente: false };
 
     const preguntas = idea.preguntas.map((p) => ({ apodo: normalizarApodo(p.apodo), texto: p.texto }))
       .filter((p) => apodos.includes(p.apodo) && diceElApodo(p.texto, p.apodo)).slice(0, MAX_PREGUNTAS);
@@ -214,7 +233,9 @@ export async function proponer(env: Env, producto: Producto, datos: Datos): Prom
     });
   } catch (error) {
     codigo = error instanceof SinPresupuesto ? "presupuesto" : error instanceof ErrorModelo ? error.codigo : "inesperado";
-    return codigo === "presupuesto" ? "presupuesto" : "falla";
+    // Con la reserva entera y sin alcanzar, el producto no cabe en el tope de ningún día.
+    if (codigo === "presupuesto") return { motivo: "presupuesto", pendiente: reserva < TOPE_MICRO };
+    return { motivo: "falla", pendiente: esPasajera(error) };
   } finally {
     // Si esta escritura falla queda la reserva, que es mayor (A2-05).
     await liquidarGasto(env, datos.ahora, cargo, micro / 1_000_000).catch(() => registrar({ evento: "error", codigo_error: "estado" }));

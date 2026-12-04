@@ -619,6 +619,11 @@ export async function ejecutarCaso(
     const categorias = respuesta.tipo === "herramienta" ? categoriasDelServidor(catalogo, respuesta.llamada, caso.texto) : null;
     if (respuesta.tipo === "herramienta" && categorias !== null) {
       if ("error" in categorias) {
+        // No queda claro qué categorías abarca la pregunta (A5-09): el servidor pregunta, sin otra ronda.
+        if (categorias.error.codigo === "categoria_dudosa") {
+          final = { tipo: "texto", texto: "ACLARAR" };
+          break;
+        }
         historial.push({ rol: "llamada", llamada: respuesta.llamada });
         historial.push({ rol: "resultado", nombre: respuesta.llamada.nombre, resultado: categorias });
         sinCorregir = respuesta;
@@ -942,8 +947,9 @@ export function modeloErrado(banco: Banco, catalogo: Catalogo): Modelo {
       const i = posicion.get(entrada.texto)!;
       const caso = banco.casos[i]!;
       if (respuesta.tipo === "texto") {
-        // Debía responder sin herramientas y llama a `ventas`.
-        return { tipo: "herramienta", llamada: { nombre: "ventas", argumentos: { producto_ids: null, categorias: ["Cervezas"], periodo: completarPeriodo({ tipo: "ayer" }), orden: null, limite: null } } };
+        // Debía responder sin herramientas y llama a `ventas`. Con una categoría que ninguna pregunta acota:
+        // si no, el servidor preguntaría él mismo (A5-09) y el fallo no se vería.
+        return { tipo: "herramienta", llamada: { nombre: "ventas", argumentos: { producto_ids: null, categorias: ["Gaseosas"], periodo: completarPeriodo({ tipo: "ayer" }), orden: null, limite: null } } };
       }
       const { llamada } = respuesta;
       // El paso intermedio de búsqueda se deja pasar: el error va en la llamada final.

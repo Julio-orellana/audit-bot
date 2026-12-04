@@ -14,6 +14,8 @@
  *        Si se acaba el tiempo con resultados en mano (no solo de buscar_productos), se
  *        envía la plantilla con ellos y un aviso de que puede faltar información.
  *   POST /interno/proponer: lo llama el flujo diario con los productos nuevos (004, catalogo/interno.ts).
+ *   POST /interno/reclamar-pdf: lo llama el flujo del PDF a pedido antes de leer la base (005, pdf.ts).
+ *   Las dos rutas internas piden INTERNO_SECRETO en X-Interno-Secreto; sin él, 401.
  *   Cualquier otra ruta o método → 404.
  *
  * Julio aprueba los apodos con botones, "agregar:" y "quitar:" (004, catalogo/aprobar.ts).
@@ -32,21 +34,21 @@
  */
 import { guardarAclaracion, type Opcion } from "./aclaracion";
 import {
-  aprender, atenderBotonAprendizaje, atenderComandoAprendizaje, conAviso, copiaDelUltimoDia, PREFIJO_APRENDIZAJE,
+  aprender, atenderBotonAprendizaje, atenderComandoAprendizaje, conAviso, copiaAlTerminar, PREFIJO_APRENDIZAJE,
 } from "./aprendizaje";
 import { atenderBotonApodo, atenderComandoApodo, PREFIJO_BOTON, revisarApodos } from "./catalogo/aprobar";
 import { atenderProponer, ENCABEZADO_INTERNO, RUTA_PROPONER } from "./catalogo/interno";
 import { CRON_REPORTE, despacharReporte } from "./despachar";
 import { chatsAutorizados } from "./destinatarios";
 import type { Env } from "./env";
-import { aTiempo, estadoDelChat } from "./estado";
+import { aTiempo, estadoDelChat, type Entrega } from "./estado";
 import { revisarInventario } from "./inventario_bajo";
 import { LIMITES } from "./modelo";
-import { estadoDelPdf, pedirPdf } from "./pdf";
+import { atenderReclamo, estadoDelPdf, pedirPdf, RUTA_RECLAMO } from "./pdf";
 import { responderPregunta, type OpcionesPregunta } from "./pregunta";
 import { hashChat, registrar, type Evento, type Registro } from "./registro";
 import { formatoPedido } from "./sinonimos";
-import { enviarMensaje, esUpdate, leerBytes, mostrarEscribiendo, type Boton, type Mensaje, type Plazo } from "./telegram";
+import { enviarMensaje, esUpdate, leerBytes, mostrarEscribiendo, type Boton, type Mensaje, type Plazo, type ResultadoEnvio } from "./telegram";
 import { noDisponible, TEXTOS } from "./textos";
 import { admitirMensaje, cotaDePregunta, leerTopes, MAX_PREGUNTA, reservarGasto, type Topes } from "./topes";
 import { atenderBoton, atenderNota } from "./voz";
@@ -127,7 +129,7 @@ export const PLAZO_ENTREGA_MS = 29_000;
 
 async function responder(
   env: Env, chatId: number, texto: string, chat: string, plazo: Plazo, extra?: Record<string, unknown>,
-): Promise<boolean> {
+): Promise<ResultadoEnvio> {
   const envio = await enviarMensaje(env, chatId, texto, plazo, extra);
   if (!envio.ok) {
     registrar({
@@ -136,7 +138,22 @@ async function responder(
       http: envio.http,
     });
   }
-  return envio.ok;
+  return envio;
+}
+
+/**
+ * Qué se sabe de una respuesta (A5-07). Es `rechazada` solo si Telegram contestó que no la entregó
+ * y nada de ella llegó al chat. Sin tiempo para enviarla tampoco se retoma: queda como `incierta`.
+ */
+export function entregaDe(envio: ResultadoEnvio): Entrega {
+  if (envio.ok) return "confirmada";
+  return envio.rechazado && !envio.parcial ? "rechazada" : "incierta";
+}
+
+/** Lo que se sabe de todas las respuestas de un mensaje: con una que llegó, o que pudo llegar, ya no es un rechazo. */
+function juntar(antes: Entrega | undefined, esta: Entrega): Entrega {
+  if (antes === "confirmada" || esta === "confirmada") return "confirmada";
+  return antes === "incierta" || esta === "incierta" ? "incierta" : "rechazada";
 }
 
 /**
@@ -176,7 +193,10 @@ export interface Turno {
   trabajo: Plazo;
   plazo: Plazo;
   topes: Topes;
-  /** Envía la respuesta y, a la vez, anota que el mensaje ya la tiene: si vuelve a llegar, no se retoma. */
+  /**
+   * Envía la respuesta y, a la vez, anota que el mensaje ya la tiene: si vuelve a llegar, no se
+   * retoma. Después anota cómo le fue (A5-07): solo si Telegram la rechazó se puede retomar, una vez.
+   */
   contestar(texto: string, extra?: Record<string, unknown>): Promise<boolean>;
 }
 
@@ -190,13 +210,26 @@ async function conTurno(
   const trabajo: Plazo = { vence: inicio + { ...LIMITES, ...opciones.limites }.totalMs, reloj };
   const plazo: Plazo = { vence: inicio + PLAZO_ENTREGA_MS, reloj };
   let chat: string | undefined;
+  /** Lo que se sabe de las respuestas de este mensaje, y lo que ya tiene anotado su objeto. */
+  let entrega: Entrega | undefined;
+  let anotada: Entrega | undefined;
+  const anotar = async (valor: Entrega) => {
+    try {
+      await aTiempo<void>(estadoDelChat(env, chat!).terminar(updateId, valor), plazo);
+      anotada = valor;
+    } catch {
+      registrar({ evento: "error", chat: chat!, codigo_error: "estado" });
+    }
+  };
   const contestar = async (texto: string, extra?: Record<string, unknown>): Promise<boolean> => {
-    const [entregado] = await Promise.all([
+    // Mientras sale, consta como incierta: si el trabajo se corta aquí, el mensaje no se retoma.
+    const [envio] = await Promise.all([
       responder(env, chatId, texto, chat!, plazo, extra),
-      aTiempo<void>(estadoDelChat(env, chat!).terminar(updateId), plazo)
-        .catch(() => registrar({ evento: "error", chat: chat!, codigo_error: "estado" })),
+      entrega === undefined || entrega === "rechazada" ? anotar("incierta") : undefined,
     ]);
-    return entregado;
+    entrega = juntar(entrega, entregaDe(envio));
+    if (entrega !== anotada) await anotar(entrega);
+    return envio.ok;
   };
   try {
     chat = await hashChat(chatId, env.TELEGRAM_WEBHOOK_SECRET);
@@ -285,7 +318,7 @@ async function contestarTexto(turno: Turno, mensaje: string | undefined, cargo: 
       env, chat, mensaje!, ahora, { trabajo, entrega: plazo }, topes, reserva, opciones,
     );
     const { registro, aclaracion, pdf, cierre } = respuesta;
-    const delPdf = pdf && await pedirPdf(env, { chatId, chat, id: reserva.id, pedido: pdf, ahora, plazo });
+    const delPdf = pdf && await pedirPdf(env, { chatId, chat, id: reserva.id, mensaje: updateId, pedido: pdf, ahora, plazo });
     // Al empezar a responder: se detiene la repetición y se cancelan los que sigan en vuelo (A4b-15).
     dejarDeEscribir();
     const antesDeEnviar = reloj();
@@ -310,10 +343,13 @@ async function contestarTexto(turno: Turno, mensaje: string | undefined, cargo: 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const { pathname } = new URL(request.url);
-    if (request.method === "POST" && pathname === RUTA_PROPONER) {
-      if (await secretoValido(request.headers.get(ENCABEZADO_INTERNO), env.INTERNO_SECRETO?.trim())) return atenderProponer(env, await leerCuerpo(request));
-      registrar({ evento: "secreto_invalido" });
-      return vacia(401);
+    if (request.method === "POST" && (pathname === RUTA_PROPONER || pathname === RUTA_RECLAMO)) {
+      if (!(await secretoValido(request.headers.get(ENCABEZADO_INTERNO), env.INTERNO_SECRETO?.trim()))) {
+        registrar({ evento: "secreto_invalido" });
+        return vacia(401);
+      }
+      const cuerpo = await leerCuerpo(request);
+      return pathname === RUTA_PROPONER ? atenderProponer(env, cuerpo) : atenderReclamo(env, cuerpo);
     }
     if (request.method !== "POST" || pathname !== RUTA_WEBHOOK) return vacia(404);
 
@@ -354,6 +390,6 @@ export default {
     if (controlador.cron !== CRON_REPORTE) return ctx.waitUntil(revisarInventario(env));
     ctx.waitUntil(despacharReporte(env));
     ctx.waitUntil(revisarApodos(env));
-    ctx.waitUntil(copiaDelUltimoDia(env));
+    ctx.waitUntil(copiaAlTerminar(env));
   },
 } satisfies ExportedHandler<Env>;

@@ -12,6 +12,7 @@ import json
 import logging
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -132,9 +133,9 @@ class Corrida:
     def se_guarda(self) -> bool:
         return self.salida_github.read_text() == "guardar=true\n"
 
-    def nuevos(self) -> str:
-        archivo = self.estado.with_name(catalogo.NUEVOS)
-        return archivo.read_text() if archivo.exists() else ""
+    def cola(self) -> dict[int, int]:
+        """Los productos que esperan apodos, como quedaron en la lista cifrada."""
+        return self.guardado().apodos
 
     def guardado(self) -> catalogo.Estado:
         estado, motivo = catalogo.leer_estado(self.estado, TOKEN)
@@ -171,11 +172,35 @@ def test_ca1_producto_nuevo_con_su_categoria_y_su_base(con_lista):
     afirmar("2 cambios desde la revisión del sábado 28 de noviembre." in aviso, "desde cuándo")
 
 
-def test_004b_los_ids_nuevos_quedan_en_un_archivo_y_no_en_la_salida(con_lista):
-    afirmar(con_lista.nuevos() == "", "sin nuevos, nada")
+def test_004b_los_ids_nuevos_quedan_en_la_lista_cifrada_y_no_en_la_salida(con_lista):
+    afirmar_igual(con_lista.cola(), {}, "sin nuevos, nada")
     con_lista(DOMINGO, filas=lista(CERVEZA, CUBETAZO, GASEOSA, JUGO, p(57, "Ron de prueba"), p(58, "Té de prueba", activo=False)))
-    afirmar_igual(con_lista.nuevos(), "57", "solo el id del activo")
+    afirmar_igual(con_lista.cola(), {57: 0}, "solo el id del activo")
     afirmar_igual(con_lista.salida_github.read_text(), "guardar=true\n", "la salida no lleva ids")
+    afirmar_igual([a.name for a in con_lista.estado.parent.iterdir()], [con_lista.estado.name], "ni un archivo en claro al lado")
+    afirmar(b"apodos_pendientes" not in con_lista.estado.read_bytes(), "y la cola va cifrada con la lista")
+
+
+def test_a5_12_la_cola_de_apodos_sigue_de_una_revision_a_la_siguiente(con_lista):
+    """Lo que el bot no atendió ayer se vuelve a pedir hoy, aunque hoy no haya productos nuevos."""
+    con_ron = lista(CERVEZA, CUBETAZO, GASEOSA, JUGO, p(57, "Ron de prueba"), p(59, "Vodka de prueba"))
+    con_lista(DOMINGO, filas=con_ron)
+    # `reporte.apodos` anotó un intento fallido del 57 y sacó el 59, que sí salió.
+    catalogo.guardar_estado(con_lista.estado, TOKEN, replace(con_lista.guardado(), apodos={57: 1}))
+    con_lista(DOMINGO + timedelta(days=1), filas=[*con_ron, *lista(p(60, "Gin de prueba"))])
+    afirmar_igual(con_lista.cola(), {57: 1, 60: 0}, "el pendiente con su cuenta, y el nuevo")
+    # Uno que se desactiva o desaparece ya no espera apodos.
+    con_lista(DOMINGO + timedelta(days=2), filas=lista(CERVEZA, CUBETAZO, GASEOSA, JUGO, p(57, "Ron de prueba", activo=False), p(59, "Vodka de prueba")))
+    afirmar_igual(con_lista.cola(), {}, "sin los que ya no están activos")
+
+
+def test_a5_12_una_lista_guardada_antes_se_lee_con_la_cola_vacia(con_lista):
+    crudo = json.loads(catalogo._cifrador(TOKEN).decrypt(con_lista.estado.read_bytes()))
+    del crudo["apodos_pendientes"]
+    con_lista.estado.write_bytes(catalogo._cifrador(TOKEN).encrypt(json.dumps(crudo).encode()))
+    afirmar_igual(con_lista.cola(), {}, "sin la clave, vacía; la lista no se reinicia")
+    afirmar_igual(con_lista(DOMINGO), 0, "y la revisión sigue")
+    afirmar("Se reinició" not in " ".join(con_lista.textos()), "sin reinicio")
 
 
 def test_un_producto_nuevo_desactivado_lo_dice(con_lista):

@@ -186,7 +186,7 @@ describe("sin la base", () => {
     await Promise.all([["truenito", 1], ["rayito", 2], ["centella", 3]].map(([a, id], i) => estadoGlobal(env).cambiarAprobados({ [a!]: Number(id) }, LUNES.getTime() + i)));
     expect(await env.ESTADO.get("sinonimos:aprobados", "json")).toEqual({ truenito: 1, rayito: 2, centella: 3 });
     const claves = (await clavesKv()).filter((k) => k.startsWith("sinonimos:respaldo:"));
-    expect(claves[0]).toBe("sinonimos:respaldo:2026-12-07T12:47:00.000Z");
+    expect(claves[0]).toMatch(/^sinonimos:respaldo:2026-12-07T12:47:00\.000Z:[0-9a-f-]{36}$/);
     expect(await Promise.all(claves.map((k) => env.ESTADO.get(k, "json")))).toEqual([{}, { truenito: 1 }, { truenito: 1, rayito: 2 }]);
     const { keys } = await env.ESTADO.list({ prefix: "sinonimos:respaldo:" });
     expect(keys[0]!.expiration! - Date.now() / 1000).toBeGreaterThan(89 * 86_400);
@@ -253,7 +253,7 @@ describe.skipIf(!CON_BASE)("con un producto nuevo inventado en la base", () => {
     const { enviados, modelo, boton } = red([idea, ventas, ventas, { texto: "SIN_DATO" }, busca, { texto: "SIN_DATO" }]);
     const interno = solicitud({ ids: [NUEVO] }, { ruta: "/interno/proponer", secreto: null });
     interno.headers.set("X-Interno-Secreto", "interno-de-prueba");
-    expect(await (await llamar(interno, entorno)).json()).toEqual({ faltan: [] });
+    expect(await (await llamar(interno, entorno)).json()).toEqual({ faltan: [], pendientes: [] });
     expect(enviados[0]!.text).toContain('Producto nuevo: "Trueno Azul"');
     expect(await aprobados(), "nada se aprueba solo").toEqual({});
 

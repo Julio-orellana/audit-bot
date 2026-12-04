@@ -5,8 +5,8 @@
 Lo corre `.github/workflows/pdf-a-pedido.yml`. Las entradas llegan por el `env` de
 este paso, después de que el primer paso del flujo comprobó su forma:
 `ENTRADA_PRODUCTOS`, `ENTRADA_CATEGORIAS`, `ENTRADA_DESDE`, `ENTRADA_HASTA`,
-`ENTRADA_EMITIDO`, `ENTRADA_DESTINO_REF` y `ENTRADA_FIRMA`. El orden importa
-(plan §1.4):
+`ENTRADA_EMITIDO`, `ENTRADA_DESTINO_REF`, `ENTRADA_PEDIDO_ID` y `ENTRADA_FIRMA`.
+El orden importa (plan §1.4):
 
 1. Se comprueba la firma, que el pedido sea reciente (`emitido`) y se busca el
    chat. Si algo no coincide, termina con código 0, sin leer la base ni
@@ -14,6 +14,12 @@ este paso, después de que el primer paso del flujo comprobó su forma:
    que llega vencido o con la hora adelantada le sigue un aviso a Julio, con
    un texto fijo y sin nada del pedido; al chat no se le escribe.
 2. Se validan las entradas: ids numéricos, fechas ISO y hasta 92 días.
+   Después, y **antes de abrir la base**, se reclama el pedido en el bot
+   (`POST /interno/reclamar-pdf`, con `INTERNO_SECRETO`): el bot anota su
+   `pedido_id` y solo el primero que lo reclama sigue. Si ya estaba reclamado
+   —el mismo pedido firmado, ejecutado otra vez dentro de su vigencia—,
+   termina con código 0 sin leer la base ni escribirle a nadie (auditoría
+   A5-13). Si no se puede saber, no se genera: es una falla del punto 6.
 3. Si el período tiene un día futuro (en la hora de Guatemala) o empieza antes
    del primer día con datos, no hay PDF: el chat recibe un texto fijo que lo
    dice, y el proceso termina con código 0 (auditoría A4a-03).
@@ -40,12 +46,14 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import sys
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import TextIO
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -72,6 +80,10 @@ class ErrorPedido(ValueError):
 
 class DocumentoGrande(RuntimeError):
     """El PDF pasa del límite de Telegram para un documento. El mensaje no dice de qué es ni cuánto pesa."""
+
+
+class ErrorReclamo(RuntimeError):
+    """No se pudo saber si el pedido ya estaba reclamado: no se genera. El mensaje no trae la URL ni el secreto."""
 
 
 @dataclass(frozen=True)
@@ -120,6 +132,57 @@ def validar(entradas: Mapping[str, str]) -> Pedido:
     if pedido.productos and pedido.categorias:
         raise ErrorPedido("llegaron productos y categorías a la vez")
     return pedido
+
+
+# ------------------------------------------------------------------ un pedido, una vez (A5-13)
+
+BOT_URL_ENV = "BOT_INTERNO_URL"  # la dirección de `/interno/proponer`: de ella sale la del bot
+INTERNO_SECRETO_ENV = "INTERNO_SECRETO"
+ENCABEZADO_INTERNO = "X-Interno-Secreto"
+RUTA_RECLAMO = "/interno/reclamar-pdf"
+INTENTOS_RECLAMO = 3
+ESPERA_RECLAMO_S = 2
+TIEMPO_RECLAMO = httpx.Timeout(10.0, connect=5.0)
+
+
+def url_del_reclamo(entorno: Mapping[str, str]) -> str:
+    """La dirección del reclamo en el mismo bot que propone apodos. Solo https."""
+    partes = urlsplit(entorno.get(BOT_URL_ENV, "").strip())
+    if partes.scheme != "https" or not partes.netloc or not entorno.get(INTERNO_SECRETO_ENV, "").strip():
+        raise ErrorReclamo(f"falta {BOT_URL_ENV} (con https) o {INTERNO_SECRETO_ENV}")
+    return urlunsplit(("https", partes.netloc, RUTA_RECLAMO, "", ""))
+
+
+def reclamar(cliente: httpx.Client, entorno: Mapping[str, str], esperar: Callable[[float], object],
+             *, reclamante: str | None = None) -> bool:
+    """Reclama el pedido en el bot. `True` si es la primera vez; `False` si ya estaba reclamado.
+
+    El bot comprueba y anota en una sola operación. `reclamante` identifica a esta ejecución:
+    si la respuesta se pierde y el reclamo se repite, el bot reconoce que es el mismo y vuelve
+    a decir que sí. Si el bot rechaza el reclamo o no contesta en `INTENTOS_RECLAMO` intentos,
+    lanza `ErrorReclamo`: sin saber si el pedido es repetido, no se genera nada.
+    """
+    url = url_del_reclamo(entorno)
+    cuerpo = {"pedido_id": firma.pedido_id_de(entorno), "emitido": entorno.get("ENTRADA_EMITIDO", ""),
+              "reclamante": reclamante or secrets.token_hex(16)}
+    encabezados = {ENCABEZADO_INTERNO: entorno[INTERNO_SECRETO_ENV].strip()}
+    for intento in range(INTENTOS_RECLAMO):
+        if intento:
+            esperar(ESPERA_RECLAMO_S)
+        try:
+            respuesta = cliente.post(url, headers=encabezados, json=cuerpo, timeout=TIEMPO_RECLAMO)
+        except (httpx.HTTPError, httpx.InvalidURL):  # el texto de httpx puede traer la URL
+            continue
+        if respuesta.status_code == 200:
+            try:
+                reclamado = respuesta.json()["reclamado"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if isinstance(reclamado, bool):
+                return reclamado
+        elif 400 <= respuesta.status_code < 500:
+            raise ErrorReclamo(f"el bot no aceptó el reclamo del pedido (contestó {respuesta.status_code})")
+    raise ErrorReclamo("el bot no contestó el reclamo del pedido")
 
 
 # ------------------------------------------------------------------ fechas sin datos (A4a-03)
@@ -271,6 +334,10 @@ def main(
             return SALIO_BIEN
         telegram = Telegram(token, cliente=cliente_http, esperar=esperar)
         pedido = validar(firma.entradas_de(entorno))
+        # Antes de abrir la base: el mismo pedido firmado se atiende una sola vez (auditoría A5-13).
+        if not reclamar(cliente_http or httpx.Client(), entorno, esperar):
+            registro("Pedido repetido: ya se había reclamado. No se leyó la base ni se envió nada.")
+            return SALIO_BIEN
         registro("Paso 1 de 2: leer la base y armar el PDF.")
         hoy = ahora.astimezone(GUATEMALA).date()
         con_movimientos, ultimo = True, None
@@ -301,7 +368,7 @@ def main(
         registro("Listo.")
         return SALIO_BIEN
     except Exception as error:  # noqa: BLE001 — cualquier falla es R5, y un traceback mostraría datos
-        propio = isinstance(error, (ErrorPedido, DocumentoGrande, firma.ErrorSecreto))
+        propio = isinstance(error, (ErrorPedido, DocumentoGrande, ErrorReclamo, firma.ErrorSecreto))
         registro(f"Falló: {error if propio else generar.causa_segura(error)}.")
         textos_del_aviso = aviso_pedido.GRANDE if isinstance(error, DocumentoGrande) else aviso_pedido.FALLA
     if token:

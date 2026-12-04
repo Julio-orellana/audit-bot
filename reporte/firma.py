@@ -8,6 +8,10 @@ Un pedido vale poco tiempo: `emitido` es la hora en que el bot lo firmó, y el
 flujo no atiende uno de más de 15 minutos ni uno con la hora adelantada más
 de 2 (auditoría A4a-01). Así, volver a ejecutar un pedido viejo no envía nada.
 
+Y vale una sola vez: `pedido_id` es la identidad del pedido, también firmada.
+`a_pedido.py` la reclama en el bot antes de leer la base, y un pedido que ya
+está reclamado no envía nada, aunque su firma siga vigente (auditoría A5-13).
+
 El bot calcula lo mismo en `bot/`: el formato exacto y los vectores de prueba
 están en `spec/features/005-pdf-a-pedido/plan.md` §1.1. Si algo cambia aquí,
 cambia allá.
@@ -30,7 +34,11 @@ SECRETO_MINIMO = 32  # caracteres
 LARGO_REF = 22  # 132 bits del HMAC: no se adivina ni se prueba chat por chat sin el secreto
 
 # Las entradas que se firman, en orden alfabético: el orden del mensaje.
-ENTRADAS = ("categorias", "desde", "destino_ref", "emitido", "hasta", "productos")
+ENTRADAS = ("categorias", "desde", "destino_ref", "emitido", "hasta", "pedido_id", "productos")
+
+# `pedido_id`: 22 caracteres de base64url, como `destino_ref`. El bot lo saca del chat y del
+# mensaje que pidió el PDF; aquí es un valor opaco que solo se compara.
+_PEDIDO_ID = re.compile(r"[A-Za-z0-9_-]{22}")
 
 # `emitido`: UTC, ISO 8601 al segundo y con «Z». Ni milisegundos ni «+00:00».
 FORMATO_EMITIDO = "%Y-%m-%dT%H:%M:%SZ"
@@ -92,6 +100,19 @@ def referencia(secreto: str, chat: str) -> str:
     return _hmac(secreto, _bytes(chat))[:LARGO_REF]
 
 
+def identidad_del_pedido(secreto: str, chat: str, mensaje: str) -> str:
+    """`pedido_id` como lo calcula el bot (`identidadDelPedido`): del chat y del mensaje que pidió el PDF.
+
+    El flujo no lo calcula: no conoce el mensaje. Está aquí para los vectores de prueba.
+    """
+    return _hmac(secreto, _bytes(f"pedido:{chat}:{mensaje}"))[:LARGO_REF]
+
+
+def pedido_id_de(entorno: Mapping[str, str]) -> str:
+    """La identidad del pedido, ya firmada. Se usa solo después de `chat_del_pedido`."""
+    return entorno.get("ENTRADA_PEDIDO_ID", "")
+
+
 def escribir_emitido(instante: datetime) -> str:
     """La hora de un pedido tal como se firma: `2026-12-02T15:04:05Z`."""
     return instante.astimezone(timezone.utc).strftime(FORMATO_EMITIDO)
@@ -148,6 +169,8 @@ def chat_del_pedido(entorno: Mapping[str, str], chats: Iterable[str], ahora: dat
     emitido = leer_emitido(entradas["emitido"])
     if emitido is None:
         raise PedidoAjeno("hora del pedido inválida")
+    if not _PEDIDO_ID.fullmatch(entradas["pedido_id"]):
+        raise PedidoAjeno("identidad del pedido inválida")
     if ahora - emitido > MAX_ANTIGUEDAD + gracia:
         raise PedidoFueraDeTiempo("pedido vencido")
     if emitido - ahora > MAX_ADELANTO:

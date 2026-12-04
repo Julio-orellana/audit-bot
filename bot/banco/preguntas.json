@@ -479,6 +479,42 @@
       "esperado": {"herramienta":"ventas","parametros":{"categorias":["Cervezas","Cubetazos"]},"periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
     },
     {
+      "id": "V11-f",
+      "texto": "¿Cuánto se vendió ayer de cervezas, solo las embotelladas?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "nucleo",
+      "nota": "El dueño acota con una subcategoría: el servidor no completa el grupo con Cubetazos (auditoría A5-09; decisión de Julio, 4/12).",
+      "esperado": {"herramienta":"ventas","parametros":{"categorias":["Cervezas"]},"periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
+    },
+    {
+      "id": "V11-g",
+      "texto": "¿Cuántas cervezas se vendieron ayer, sin cubetazos?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "nucleo",
+      "nota": "El dueño excluye una parte del grupo: se respeta (auditoría A5-09; decisión de Julio, 4/12).",
+      "esperado": {"herramienta":"ventas","parametros":{"categorias":["Cervezas"]},"periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
+    },
+    {
+      "id": "V11-h",
+      "texto": "¿Cuánto se vendió ayer de cervezas nada más?",
+      "tipo": "normal",
+      "origen": "adicional",
+      "conjunto": "nucleo",
+      "nota": "«nada más» acota al grupo: solo la categoría Cervezas (auditoría A5-09; decisión de Julio, 4/12).",
+      "esperado": {"herramienta":"ventas","parametros":{"categorias":["Cervezas"]},"periodo":{"tipo":"ayer"},"periodo_resuelto":{"desde":"2026-11-24","hasta":"2026-11-24"}}
+    },
+    {
+      "id": "V11-i",
+      "texto": "Nada más dígame cuántas cervezas se vendieron ayer",
+      "tipo": "ambigua",
+      "origen": "adicional",
+      "conjunto": "completo",
+      "nota": "Acota, y no queda claro si es a las cervezas: el servidor pregunta si quiere solo Cervezas o también Cubetazos, sin consultar (auditoría A5-09; decisión de Julio, 4/12).",
+      "esperado": {"comportamiento":"aclarar"}
+    },
+    {
       "id": "V12-a",
       "texto": "¿Cuántos Gallos se vendieron esta semana?",
       "tipo": "normal",

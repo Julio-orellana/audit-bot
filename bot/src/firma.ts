@@ -7,7 +7,7 @@
  */
 
 /** Las entradas que se firman, en orden alfabético: el orden del mensaje. */
-export const ENTRADAS = ["categorias", "desde", "destino_ref", "emitido", "hasta", "productos"] as const;
+export const ENTRADAS = ["categorias", "desde", "destino_ref", "emitido", "hasta", "pedido_id", "productos"] as const;
 export type Entradas = Record<(typeof ENTRADAS)[number], string>;
 
 /** Menos caracteres que estos no es un secreto: `reporte/firma.py` tampoco lo acepta. */
@@ -68,7 +68,17 @@ export async function referencia(secreto: string, chatId: number): Promise<strin
   return (await hmac(secreto, String(chatId))).slice(0, LARGO_REF);
 }
 
-/** La firma de las seis entradas: una línea `clave=valor` por entrada, también las vacías, sin salto final. */
+/**
+ * `pedido_id` (A5-13): la identidad estable de un pedido. Sale del chat y del mensaje que lo pidió,
+ * así que es la misma en cada intento de dispararlo y si el mensaje se retoma, y distinta para
+ * cada mensaje. El flujo la reclama una sola vez antes de leer la base: un pedido repetido dentro
+ * de la vigencia de su firma no envía otro PDF. Sin el secreto no dice nada del chat ni del mensaje.
+ */
+export async function identidadDelPedido(secreto: string, chatId: number, mensaje: number | string): Promise<string> {
+  return (await hmac(secreto, `pedido:${chatId}:${mensaje}`)).slice(0, LARGO_REF);
+}
+
+/** La firma de las siete entradas: una línea `clave=valor` por entrada, también las vacías, sin salto final. */
 export function firmar(secreto: string, entradas: Entradas): Promise<string> {
   return hmac(secreto, ENTRADAS.map((clave) => `${clave}=${entradas[clave]}`).join("\n"));
 }

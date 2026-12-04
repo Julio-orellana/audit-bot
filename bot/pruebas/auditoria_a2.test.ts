@@ -201,7 +201,7 @@ describe("A2-11 · el envío a Telegram usa el tiempo que queda", () => {
     const envio = await enviarMensaje(env, DUENO, largo, { vence: 7_000, reloj: () => reloj });
     expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([7_000, 3_000]);
     expect(red.enviados).toHaveLength(2);
-    expect(envio).toEqual({ ok: false, sinTiempo: true });
+    expect(envio).toEqual({ ok: false, sinTiempo: true, parcial: true });
   });
 });
 

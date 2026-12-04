@@ -24,7 +24,7 @@
  * Las palabras clave no se guardan: están aquí, fijas.
  */
 import type { Env } from "./env";
-import { aTiempo, estadoDelChat } from "./estado";
+import { aTiempo, conVencimiento, estadoDelChat } from "./estado";
 import { HERRAMIENTAS, type Contexto } from "./herramientas";
 import { errorDeEsquema, idsDeCategorias, type Definicion } from "./herramientas/comun";
 import * as existencias from "./herramientas/existencias";
@@ -299,7 +299,7 @@ export async function guardarAclaracion(
 ): Promise<boolean> {
   const valor = JSON.stringify({ en: ahora.getTime(), opciones: [...opciones] } satisfies Guardado);
   if (valor.length > MAX_CARACTERES) return false;
-  return aTiempo<boolean>(estadoDelChat(env, chat).guardarAclaracion(valor, updateId), plazo);
+  return conVencimiento<boolean>((vence) => estadoDelChat(env, chat).guardarAclaracion(valor, updateId, vence), plazo);
 }
 
 /**
@@ -308,7 +308,7 @@ export async function guardarAclaracion(
  * uno. Algo mal guardado cuenta como nada (lo guardado se vuelve a validar entero).
  */
 export async function tomarAclaracion(env: Env, chat: string, ahora: Date, plazo?: Plazo): Promise<Opcion[] | null> {
-  const crudo = await aTiempo<string | null>(estadoDelChat(env, chat).tomarAclaracion(), plazo);
+  const crudo = await conVencimiento<string | null>((vence) => estadoDelChat(env, chat).tomarAclaracion(vence), plazo);
   if (crudo === null) return null;
   try {
     const guardado = JSON.parse(crudo) as Partial<Guardado>;

@@ -15,6 +15,8 @@ export const CODIGOS_ERROR = [
   // validación del servidor (§4.4)
   "texto_muy_corto", "texto_muy_largo",
   "ids_invalidos", "demasiados_productos", "demasiadas_categorias", "categoria_desconocida",
+  // La pregunta acota las categorías y no queda claro cómo (A5-09): el servidor pregunta en lugar de consultar.
+  "categoria_dudosa",
   "limite_fuera_de_rango",
   // consultas.ts
   "base_no_disponible", "base_rol_incorrecto", "base_version_incompatible", "base_tiempo_agotado", "base_error",

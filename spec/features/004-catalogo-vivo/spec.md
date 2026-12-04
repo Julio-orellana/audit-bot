@@ -55,9 +55,10 @@ Un producto nuevo se encuentra por su nombre desde el primer día, porque `busca
 - **R6. Aprobación (004-b).** Mensaje a Julio con botones **Aprobar**, **Elegir** y **Rechazar**:
   - **Aprobar** guarda los apodos sin advertencia. Los que tienen advertencia vuelven en otro mensaje para elegirlos.
   - **Elegir** permite marcar apodos uno por uno, escribir `agregar: <apodo>` (pasa por las reglas de R5) y **Guardar**.
-  - **Rechazar** archiva la propuesta. Lo archivado no se propone otra vez en 90 días.
+  - **Rechazar** archiva la propuesta. Lo archivado no se propone otra vez en 90 días, contados desde que se cerró.
   - Solo se aceptan pulsaciones del chat de administrador, que además tiene que estar en `TELEGRAM_CHAT_IDS`, con un código de propuesta que sirve una sola vez.
-  - Sin respuesta, hay un recordatorio a los 3 días y se archiva a los 7. **Nunca se aprueba sola.**
+  - Sin respuesta, hay un recordatorio a los 3 días y se archiva a los 7: desde entonces sus botones y `agregar:` ya no sirven, haya corrido o no la revisión de la mañana. **Nunca se aprueba sola.**
+  - Un apodo es de un solo producto. Si dos aprobaciones llegan a la vez con el mismo apodo, vale la primera y la segunda se entera.
 - **R7. Aplicación inmediata (004-b).** Lo aprobado se guarda en KV (`sinonimos:aprobados`) y el bot lo usa desde la siguiente pregunta, sin redesplegar. `quitar: <apodo>` lo borra al momento.
 - **R8. Respaldo (004-b, decisión de Julio del 4/12/2026).** No se publica nada en el repositorio. Antes de cada cambio, la versión anterior de `sinonimos:aprobados` queda en KV con la fecha, 90 días. Los lunes, el Worker le manda a Julio el JSON completo como archivo por Telegram, solo si su chat está en `TELEGRAM_CHAT_IDS`.
 - **R9. Palabras no encontradas (004-b).** Cuando `buscar_productos` no encuentra nada, se guarda **solo el término normalizado** (por ejemplo `pilsener`) con un contador, en KV y sin el resto del mensaje. Los términos que se repitan 2 veces o más le llegan a Julio uno por mensaje, con los 5 productos más parecidos como botones: al tocar uno, el término queda como su apodo. El flujo diario llama al bot todos los días, haya o no productos nuevos (decisión de Julio, 3/12/2026).

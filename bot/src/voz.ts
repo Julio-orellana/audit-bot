@@ -10,14 +10,14 @@ import { aprenderVoz } from "./aprendizaje";
 import { leerAprobados } from "./catalogo/aprobados";
 import { abrirLector } from "./consultas";
 import type { Env } from "./env";
-import { aTiempo, estadoDelChat, type AccionVoz, type NotaTomada } from "./estado";
+import { aTiempo, conVencimiento, estadoDelChat, type AccionVoz, type NotaTomada } from "./estado";
 import type { Turno } from "./index";
-import { ErrorModelo } from "./modelo";
+import type { ErrorModelo } from "./modelo";
 import { registrar } from "./registro";
 import { bajarArchivo, cerrarBotones, comillasRectas, mostrarEscribiendo, type AudioRecibido, type Boton, type Plazo } from "./telegram";
 import { entendi, TEXTOS } from "./textos";
-import { liquidarGasto, MAX_PREGUNTA, reservarGasto } from "./topes";
-import { nombreDeAudio, palabrasClave, transcribir } from "./transcripcion";
+import { fijarCargo, liquidarGasto, MAX_PREGUNTA, reservarGasto } from "./topes";
+import { intentar, nombreDeAudio, palabrasClave, repetirSinPistas } from "./transcripcion";
 
 export const MAX_SEGUNDOS = 60;
 /** Un minuto de voz pesa menos de 1 MB; uno de música, hasta 2.5 MB. */
@@ -60,31 +60,67 @@ async function pistas({ env, reloj }: Turno): Promise<string[]> {
 
 // ------------------------------------------------------------------ la nota
 
-/** El texto de la nota, o `null` si no se entendió. Deja en el gasto del día lo que costó. */
+/**
+ * El texto de la nota, o `null` si no se entendió. Lleva el gasto de CADA petición a la API (A5-03):
+ *
+ *   - antes de salir, cada petición tiene reservado un minuto entero, que es la nota más larga que
+ *     se acepta; la primera lo trae de `atenderNota` en el cargo `cargo`, y la que se repite sin
+ *     palabras clave reserva el suyo (`cargo-b`). Sin saldo para ella, no sale;
+ *   - si contestó, se cobra la duración más larga que se conoce: la que declaró Telegram o la que
+ *     informa la API. Lo que pase del minuto reservado va en un cargo aparte (`…-exceso`) y deja
+ *     una línea en el registro, sin datos: el gasto del día lo cuenta y se distingue de lo previsto;
+ *   - si la API dijo que no la procesó (4xx), la reserva se suelta;
+ *   - si no se sabe (5xx, sin respuesta, sin tiempo o una respuesta que no se entiende), la reserva
+ *     se queda: cuenta como gastada.
+ */
 async function escuchar(turno: Turno, audio: AudioRecibido, cargo: string): Promise<string | null> {
   const { env, chat, ahora, trabajo, plazo, reloj, topes } = turno;
-  const cobrar = (segundos: number) => liquidarGasto(env, ahora, cargo, (segundos / 60) * topes.precioAudioUsdMin, plazo)
-    .catch(() => registrar({ evento: "error", chat, codigo_error: "estado" }));
-
-  const [archivo, palabras] = await Promise.all([bajarArchivo(env, audio.file_id, MAX_AUDIO_BYTES, trabajo), pistas(turno)]);
-  const nombre = archivo && nombreDeAudio(archivo.ruta);
-  if (!archivo || !nombre) {
-    registrar({ evento: "error", chat, funcion: "voz_no_entendida", codigo_error: "telegram_red" });
-    await cobrar(0);
-    return null;
-  }
-  try {
-    const senal = AbortSignal.timeout(Math.max(0, Math.floor(trabajo.vence - reloj())));
-    const { texto, segundos } = await transcribir(env.OPENAI_API_KEY, { bytes: archivo.bytes, nombre }, palabras, senal);
-    await cobrar(segundos ?? Math.max(1, audio.duration));
-    return comillasRectas(texto) || null;
-  } catch (error) {
-    if (!(error instanceof ErrorModelo)) throw error;
+  const minuto = Math.ceil(topes.precioAudioUsdMin * 1_000_000);
+  const fallaDeEstado = () => registrar({ evento: "error", chat, codigo_error: "estado" });
+  const cobrar = (id: string, micro: number) => fijarCargo(env, ahora, id, micro, plazo).catch(fallaDeEstado);
+  const noEntendida = (error: ErrorModelo) =>
     registrar({ evento: "error", chat, funcion: "voz_no_entendida", codigo_error: error.codigo, http: error.http });
-    // Si la API pudo haber cobrado, se queda la reserva: un minuto entero.
-    if (error.usoConocido) await cobrar(0);
+
+  const [archivo, palabras] = await Promise.all([
+    bajarArchivo(env, audio, MAX_AUDIO_BYTES, trabajo, (ruta) => nombreDeAudio(ruta) !== null), pistas(turno),
+  ]);
+  const nombre = archivo && nombreDeAudio(archivo.ruta);
+  const clave = env.OPENAI_API_KEY?.trim();
+  if (!archivo || !nombre || !clave) {
+    registrar({ evento: "error", chat, funcion: "voz_no_entendida", codigo_error: clave ? "telegram_red" : "modelo_config" });
+    // No salió ninguna petición a la API.
+    await cobrar(cargo, 0);
     return null;
   }
+  for (const [id, pistasDeEsta] of [[cargo, palabras], [`${cargo}-b`, []]] as const) {
+    if (id !== cargo && await reservarGasto(env, ahora, topes, id, minuto, trabajo).catch(() => 0) < minuto) {
+      await cobrar(id, 0);
+      registrar({ evento: "tope_gasto", chat, funcion: "tope" });
+      return null;
+    }
+    const senal = AbortSignal.timeout(Math.max(0, Math.floor(trabajo.vence - reloj())));
+    const intento = await intentar(clave, { bytes: archivo.bytes, nombre }, pistasDeEsta, senal);
+    if (intento.cobro === "cobrado") {
+      const segundos = Math.max(1, audio.duration, intento.segundos ?? 0);
+      const micro = Math.ceil((segundos / 60) * topes.precioAudioUsdMin * 1_000_000);
+      await cobrar(id, Math.min(micro, minuto));
+      if (micro > minuto) {
+        await cobrar(`${id}-exceso`, micro - minuto);
+        registrar({ evento: "uso_sobre_reserva", chat, funcion: "voz_entendi" });
+      }
+      return comillasRectas(intento.texto) || null;
+    }
+    if (intento.cobro === "incierto") {
+      noEntendida(intento.error);
+      return null;
+    }
+    await cobrar(id, 0);
+    if (!repetirSinPistas(intento, pistasDeEsta)) {
+      noEntendida(intento.error);
+      return null;
+    }
+  }
+  return null;
 }
 
 /** Una nota recién admitida: la transcribe y le pide al dueño que confirme. */
@@ -95,8 +131,13 @@ export async function atenderNota(turno: Turno, audio: AudioRecibido, cargo: str
     registrar({ evento: "mensaje", chat, funcion, duracion_ms: turno.reloj() - turno.inicio });
   };
   if (audio.duration > MAX_SEGUNDOS) return terminar(TEXTOS.vozLarga, "voz_larga");
+  // El tamaño que declara el update (A5-01): con uno que ya pasa del límite no se reserva ni se pide el archivo.
+  if (audio.file_size !== undefined && !(audio.file_size <= MAX_AUDIO_BYTES)) {
+    registrar({ evento: "error", chat, funcion: "voz_no_entendida", codigo_error: "telegram_red" });
+    return terminar(TEXTOS.vozNoEntendida, "voz_no_entendida");
+  }
 
-  // Se reserva un minuto entero antes de transcribir; después se cobra lo que duró.
+  // Se reserva un minuto entero antes de descargar y de transcribir; después se cobra lo que duró.
   const minuto = Math.ceil(topes.precioAudioUsdMin * 1_000_000);
   const reservado = await reservarGasto(env, ahora, topes, cargo, minuto, trabajo);
   if (reservado < minuto) {
@@ -111,7 +152,7 @@ export async function atenderNota(turno: Turno, audio: AudioRecibido, cargo: str
   if (texto.length > MAX_PREGUNTA) return terminar(TEXTOS.muyLargo, "muy_largo");
 
   const id = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  await aTiempo<void>(estadoDelChat(env, chat).guardarVoz(id, texto, ahora.getTime()), trabajo);
+  await conVencimiento<void>((vence) => estadoDelChat(env, chat).guardarVoz(id, texto, ahora.getTime(), vence), trabajo);
   const boton = (text: string, accion: "ok" | "no") => ({ text, callback_data: `voz:${accion}:${id}:${chat}` });
   return terminar(entendi(texto), "voz_entendi", {
     reply_markup: { inline_keyboard: [[boton(TEXTOS.botonCorrecto, "ok"), boton(TEXTOS.botonCorregir, "no")]] },
@@ -129,7 +170,9 @@ export async function atenderBoton(turno: Turno, boton: Boton): Promise<string |
   const [, accion, id, dueno] = DATOS.exec(boton.data) ?? [];
   if (id === undefined || dueno !== chat) return null;
 
-  const nota = await aTiempo<NotaTomada>(estadoDelChat(env, chat).tomarVoz(id, accion as AccionVoz, updateId, ahora.getTime()), trabajo);
+  const nota = await conVencimiento<NotaTomada>(
+    (vence) => estadoDelChat(env, chat).tomarVoz(id, accion as AccionVoz, updateId, ahora.getTime(), vence), trabajo,
+  );
   if (nota.tipo === "duplicado") {
     registrar({ evento: "duplicado", chat });
     return null;

@@ -21,6 +21,7 @@
    - comprueba que el pedido sea reciente (`emitido`, §1.1); si no, termina con código 0, registra «pedido vencido» y le manda a Julio un aviso fijo; al chat, nada;
    - resuelve `destino_ref` contra `TELEGRAM_CHAT_IDS`, la única lista de chats que reciben datos (decisión de Julio, 3/12/2026; `TELEGRAM_CHAT_ID_ADMIN` recibe solo los avisos fijos de R5); si no coincide ninguno, termina igual;
    - si el período tiene un día futuro o empieza antes del primer día con datos, no arma el PDF: le manda al chat el texto fijo de R7 y termina con código 0;
+   - si el período no tiene ningún movimiento (`dias_con_datos = 0` en `resumen.sql`, que mira ventas y pérdidas de todos los productos), tampoco lo arma: le manda al chat el texto de R11 con la hora de `corte.sql` (`ultimo_en_servidor`) y termina con código 0. Solo lee esas dos consultas;
    - consulta y arma el PDF; si pasa de 50 MB no lo transmite (R5); si no, lo manda con `sendDocument` a ese chat;
    - si falla, ejecuta R5 y le deja anotado al flujo qué aviso salió y cuál queda pendiente (§1.2).
 

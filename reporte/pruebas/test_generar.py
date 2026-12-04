@@ -47,6 +47,7 @@ class DatosFalsos:
     }
 
     primer = date(2026, 1, 1)  # el primer día con datos (005, PDF a pedido)
+    dias_con_datos = 1  # lo que dice `resumen.sql` del período de un PDF a pedido: 0 = sin ningún movimiento
 
     def __init__(self, leido):
         self.leido = leido
@@ -63,6 +64,8 @@ class DatosFalsos:
             filas = [{"categoria_id": i} for i in sorted({c["categoria_id"] for c in self.leido["categorias"]})]
         elif nombre == "asuntos_para_revisar":
             filas = {"asuntos": self.leido["asuntos"]}
+        elif nombre == "resumen":
+            filas = {"dias_con_datos": self.dias_con_datos}
         else:
             filas = self.leido[self.CONSULTAS[nombre]]
         return filas if isinstance(filas, list) else [filas]

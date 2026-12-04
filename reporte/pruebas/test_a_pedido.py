@@ -295,6 +295,91 @@ def test_a4a_03_si_ese_texto_no_sale_es_una_falla(tmp_path):
     afirmar_igual(corrida.enviados[1:], AVISOS, "después del intento, los avisos de R5")
 
 
+# ------------------------------------------------------------------ período sin movimientos (R11)
+
+# El pedido se hace el jueves 19 a las 6:47 a. m. y lo último llegó el miércoles 18: se dice el día.
+SIN_MOVIMIENTOS_AYER = ("No hay movimientos registrados en ese período todavía. "
+                        "Lo último llegó el miércoles 18 a las 11:48\u00a0p.\u00a0m.")
+
+
+@pytest.mark.parametrize("entradas", [
+    {},
+    {"productos": "1,3"},
+    {"productos": "", "categorias": "7"},
+    {"productos": ""},
+    {"productos": "", "desde": "2026-11-12", "hasta": D.isoformat()},
+    {"desde": "2026-08-19", "hasta": D.isoformat()},
+], ids=["un producto", "dos productos", "una categoría", "el diario de un día", "el general de una semana",
+        "un producto en 92 días"])
+def test_r11_un_periodo_sin_movimientos_no_da_un_pdf_vacio(corrida, entradas):
+    corrida.datos.dias_con_datos = 0
+    afirmar(corrida(**entradas) == 0, "no es una falla")
+    afirmar_igual(corrida.enviados, [("sendMessage", DUENOS[0], SIN_MOVIMIENTOS_AYER)],
+                  "un texto y solo al chat que lo pidió; ningún PDF y nada para Julio")
+    pedidas = corrida.datos.pedidas
+    afirmar_igual([n for n, _ in pedidas], ["resumen", "corte"], "solo se pregunta si hubo movimientos y la hora del corte")
+    esperado = {"desde": date.fromisoformat(entradas.get("desde", D.isoformat())),
+                "hasta": date.fromisoformat(entradas.get("hasta", D.isoformat()))}
+    afirmar_igual(pedidas[0][1], esperado, "del período pedido, entero")
+    afirmar(not corrida.resultado.exists(), "sin avisos de falla")
+    afirmar_igual(corrida.salida.getvalue().splitlines()[1:], [
+        "[reporte] No hay movimientos registrados en ese período: no se arma el PDF. "
+        "Paso 2 de 2: decírselo al chat que lo pidió.",
+        "[reporte] Listo."], "el registro, sin fechas ni horas")
+
+
+def test_r11_con_movimientos_en_el_periodo_el_pdf_sale_aunque_lo_pedido_no_haya_vendido(corrida):
+    """`resumen.sql` mira el período entero: con un solo día con datos ya hay PDF."""
+    corrida.datos.dias_con_datos = 1
+    afirmar(corrida() == 0, "termina bien")
+    afirmar_igual([m for m, _c, _t in corrida.enviados], ["sendDocument"], "llega el PDF")
+    afirmar_igual(corrida.datos.pedidas[0][0], "resumen", "lo primero que se pregunta")
+
+
+@pytest.mark.parametrize(("ultimo", "ahora", "frase"), [
+    (dp.hora(D, 23, 48), datetime(2026, 11, 18, 23, 55, tzinfo=dp.GT), "a las 11:48\u00a0p.\u00a0m."),
+    (dp.hora(D, 9, 5), datetime(2026, 11, 18, 10, 0, tzinfo=dp.GT), "a las 9:05\u00a0a.\u00a0m."),
+    (dp.hora(D, 23, 48), JUEVES, "el miércoles 18 a las 11:48\u00a0p.\u00a0m."),
+    (dp.hora(date(2026, 11, 16), 20, 0), JUEVES, "el lunes 16 a las 8:00\u00a0p.\u00a0m."),
+    (dp.hora(date(2026, 10, 30), 20, 0), JUEVES, "el viernes 30 de octubre a las 8:00\u00a0p.\u00a0m."),
+    # Las 5:30 UTC del jueves son las 11:30 p. m. del miércoles en Guatemala.
+    (datetime(2026, 11, 19, 5, 30, tzinfo=timezone.utc), datetime(2026, 11, 18, 23, 59, tzinfo=dp.GT),
+     "a las 11:30\u00a0p.\u00a0m."),
+], ids=["hoy en la noche", "hoy en la mañana", "ayer", "el lunes", "otro mes", "en UTC ya es otro día"])
+def test_r11_la_hora_es_la_del_ultimo_dato_que_llego(corrida, ultimo, ahora, frase):
+    """El texto de Julio: «…todavía. Lo último llegó a las <hora>.» Si no llegó hoy, dice también el día."""
+    corrida.datos.dias_con_datos = 0
+    corrida.datos.leido["corte"]["ultimo_en_servidor"] = ultimo
+    dia = ahora.astimezone(dp.GT).date().isoformat()
+    afirmar(corrida(desde=dia, hasta=dia, ahora=ahora) == 0, "no es una falla")
+    afirmar_igual(corrida.enviados, [("sendMessage", DUENOS[0], f"No hay movimientos registrados en ese período "
+                                      f"todavía. Lo último llegó {frase}")], "el texto, con un solo punto final")
+
+
+def test_r11_el_texto_no_lleva_comillas_angulares_ni_cifras_del_negocio():
+    texto = a_pedido.texto_sin_movimientos(dp.hora(D, 23, 48), D)
+    afirmar_igual(texto, "No hay movimientos registrados en ese período todavía. Lo último llegó a las 11:48\u00a0p.\u00a0m.",
+                  "el texto que pidió Julio")
+    afirmar("«" not in texto and "Q" not in texto and not texto.endswith(".."), "sin comillas, sin dinero y un solo punto")
+    afirmar_igual(a_pedido.texto_sin_movimientos(None, D), "No hay movimientos registrados en ese período todavía.",
+                  "si la base no dice cuándo llegó lo último, no se inventa una hora")
+
+
+def test_r11_primero_las_fechas_sin_datos_y_despues_los_movimientos(corrida):
+    """Un día futuro sigue contestando lo de R7, sin preguntar por movimientos."""
+    corrida.datos.dias_con_datos = 0
+    afirmar(corrida(desde="2026-11-20", hasta="2026-11-20") == 0, "no es una falla")
+    afirmar_igual(corrida.enviados, [("sendMessage", DUENOS[0], SIN_DATOS)], "el texto de R7")
+    afirmar(not corrida.datos.pedidas, "no se consulta nada")
+
+
+def test_r11_si_ese_texto_no_sale_es_una_falla(tmp_path):
+    corrida = Corrida(tmp_path, telegram=Simulado((403, {"ok": False})))
+    corrida.datos.dias_con_datos = 0
+    afirmar(corrida() == 1, "termina con error")
+    afirmar_igual(corrida.enviados[1:], AVISOS, "después del intento, los avisos de R5")
+
+
 # ------------------------------------------------------------------ contenido
 
 

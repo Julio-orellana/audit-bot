@@ -17,9 +17,14 @@ este paso, después de que el primer paso del flujo comprobó su forma:
 3. Si el período tiene un día futuro (en la hora de Guatemala) o empieza antes
    del primer día con datos, no hay PDF: el chat recibe un texto fijo que lo
    dice, y el proceso termina con código 0 (auditoría A4a-03).
-4. Se lee la base, se arma el PDF completo y se envía **solo a ese chat** (R4).
+4. Si en el período no hay ningún movimiento registrado (ni ventas ni
+   pérdidas, de ningún producto), tampoco hay PDF: saldría vacío. El chat
+   recibe «No hay movimientos registrados en ese período todavía. Lo último
+   llegó a las <hora>.», con la hora de `corte_datos`, y el proceso termina
+   con código 0 (R11; del uso real del 3/12/2026).
+5. Se lee la base, se arma el PDF completo y se envía **solo a ese chat** (R4).
    Si el PDF pasa del límite de Telegram, no se intenta enviar (A4a-08).
-5. Si algo de 2 a 4 falla, Julio y el chat reciben un texto fijo (R5) y el
+6. Si algo de 2 a 5 falla, Julio y el chat reciben un texto fijo (R5) y el
    proceso termina con código 1.
 
 Sin producto ni categoría, un día es el reporte diario de ese día, y varios son el
@@ -136,6 +141,35 @@ def texto_sin_datos(primer_dia: date | None) -> str:
     return f"No hay datos para esas fechas. El primer día con datos es el {fecha[0].lower()}{fecha[1:]}."
 
 
+# ------------------------------------------------------------------ período sin movimientos (R11)
+
+SIN_MOVIMIENTOS = "No hay movimientos registrados en ese período todavía."
+
+
+def hay_movimientos(datos: modulo_datos.Datos, pedido: Pedido) -> bool:
+    """Si en el período se registró alguna venta o alguna pérdida, de cualquier producto.
+
+    Lo dice `resumen.sql` en `dias_con_datos` (CONTRATO §3.3): aquí no se cuenta nada. Se mira el
+    período entero y no solo lo pedido: un producto sin ventas en una semana con movimientos sí
+    tiene su PDF, que dice que no vendió. Sin ningún movimiento, lo que falta son datos.
+    """
+    return datos.una("resumen", desde=pedido.desde, hasta=pedido.hasta)["dias_con_datos"] > 0
+
+
+def texto_sin_movimientos(ultimo: datetime | None, hoy: date) -> str:
+    """El texto fijo para el chat. Solo cambia la hora del último dato que llegó (`corte.sql`).
+
+    Si eso último no llegó hoy, se dice también el día: una hora sola se leería como de hoy.
+    """
+    if ultimo is None:
+        return SIN_MOVIMIENTOS
+    dia = ultimo.astimezone(GUATEMALA).date()
+    cuando = f"a las {textos.hora(ultimo)}"
+    if dia != hoy:
+        cuando = f"el {textos.dia_corto(dia, hoy)} {cuando}"
+    return f"{SIN_MOVIMIENTOS} Lo último llegó {cuando}"  # la hora ya termina en punto: «p. m.»
+
+
 # ------------------------------------------------------------------ leer
 
 
@@ -238,14 +272,26 @@ def main(
         telegram = Telegram(token, cliente=cliente_http, esperar=esperar)
         pedido = validar(firma.entradas_de(entorno))
         registro("Paso 1 de 2: leer la base y armar el PDF.")
+        hoy = ahora.astimezone(GUATEMALA).date()
+        con_movimientos, ultimo = True, None
         with abrir(url or None, entorno.get(modulo_datos.ROL_ENV) or None, esperar=esperar) as datos:
             primer_dia = datos.primer_dia()
-            hay_datos = not sin_datos(pedido, primer_dia, ahora.astimezone(GUATEMALA).date())
+            hay_datos = not sin_datos(pedido, primer_dia, hoy)
             if hay_datos:
-                nombre, documento, leyenda = armar(datos, pedido, ahora, primer_dia)
+                con_movimientos = hay_movimientos(datos, pedido)
+                if con_movimientos:
+                    nombre, documento, leyenda = armar(datos, pedido, ahora, primer_dia)
+                else:
+                    ultimo = datos.una("corte")["ultimo_en_servidor"]
         if not hay_datos:
             registro("No hay datos para esas fechas: no se arma el PDF. Paso 2 de 2: decírselo al chat que lo pidió.")
             telegram.enviar_mensaje(chat, texto_sin_datos(primer_dia))
+            registro("Listo.")
+            return SALIO_BIEN
+        if not con_movimientos:
+            registro("No hay movimientos registrados en ese período: no se arma el PDF. "
+                     "Paso 2 de 2: decírselo al chat que lo pidió.")
+            telegram.enviar_mensaje(chat, texto_sin_movimientos(ultimo, hoy))
             registro("Listo.")
             return SALIO_BIEN
         if len(documento) > MAX_DOCUMENTO:  # antes de transmitir nada: Telegram lo rechazaría entero

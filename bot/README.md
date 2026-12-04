@@ -218,6 +218,7 @@ Las claves de la versión anterior (`inventario:cursor` e `inventario:prod:<id>`
 - **Si GitHub rechaza el pedido**, se reintenta una vez; si tampoco, Julio recibe un aviso fijo, el chat lo sabe y ese pedido no cuenta.
 - **Si la respuesta de GitHub se pierde**, no se reintenta: el pedido pudo salir y llegarían dos PDF. Sigue contando y el dueño recibe «Si en 5 minutos no le llega, pídamelo de nuevo.» En los registros queda `pdf_incierto`.
 - **«En pdf» después de una respuesta** («mándamelo en pdf», «¿y en pdf?») pide el PDF de la consulta anterior, sin modelo. Sin consulta anterior, el bot pregunta de qué fecha.
+- **Si el período no tiene movimientos** (por ejemplo «PDF de hoy» antes de la primera venta), el flujo no manda un PDF vacío: el chat recibe «No hay movimientos registrados en ese período todavía. Lo último llegó a las <hora>.» Eso lo decide y lo contesta `reporte/a_pedido.py`; el bot confirma el pedido igual.
 
 ### Cargar el secreto de la firma
 

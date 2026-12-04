@@ -34,7 +34,7 @@
  */
 import { guardarAclaracion, type Opcion } from "./aclaracion";
 import {
-  aprender, atenderBotonAprendizaje, atenderComandoAprendizaje, conAviso, copiaDelUltimoDia, PREFIJO_APRENDIZAJE,
+  aprender, atenderBotonAprendizaje, atenderComandoAprendizaje, conAviso, copiaAlTerminar, PREFIJO_APRENDIZAJE,
 } from "./aprendizaje";
 import { atenderBotonApodo, atenderComandoApodo, PREFIJO_BOTON, revisarApodos } from "./catalogo/aprobar";
 import { atenderProponer, ENCABEZADO_INTERNO, RUTA_PROPONER } from "./catalogo/interno";
@@ -390,6 +390,6 @@ export default {
     if (controlador.cron !== CRON_REPORTE) return ctx.waitUntil(revisarInventario(env));
     ctx.waitUntil(despacharReporte(env));
     ctx.waitUntil(revisarApodos(env));
-    ctx.waitUntil(copiaDelUltimoDia(env));
+    ctx.waitUntil(copiaAlTerminar(env));
   },
 } satisfies ExportedHandler<Env>;

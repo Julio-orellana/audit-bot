@@ -317,9 +317,9 @@ Sin esos dos secretos en GitHub, el flujo no llama al bot y no avisa nada. El mo
 
 ## Modo aprendizaje (008)
 
-Durante la semana de prueba, y con permiso de los dueños, el bot guarda cifradas las preguntas que salieron mal. Nunca guarda sus respuestas. Qué entra y qué no: `spec/features/008-modo-aprendizaje/spec.md`.
+Durante la semana de prueba, y con permiso de los dueños, el bot guarda cifradas las preguntas que salieron mal o que no pudo contestar ("No tengo ese dato"). Nunca guarda sus respuestas. Qué entra y qué no: `spec/features/008-modo-aprendizaje/spec.md`.
 
-**Encenderlo.** Sin el secreto o sin la fecha, está apagado:
+**Encenderlo.** Sin el secreto o sin la fecha, está apagado. También con una fecha que no existe:
 
 ```bash
 openssl rand -hex 32                                                         # el valor del secreto
@@ -330,7 +330,7 @@ npx --no-install wrangler deploy --env produccion
 
 Para comprobarlo, escriba `/aprendizaje` desde el chat de administrador: dice hasta qué día está encendido. El saludo y la ayuda llevan el aviso para los dueños.
 
-**Leer la copia.** Llega sola a las 6:47 a. m. del día de `APRENDIZAJE_HASTA`, y cuando escriba `/aprendizaje`. Lo de ese último día todavía no está en la copia automática: pídala otra vez al día siguiente. Funciona solo en el chat de `TELEGRAM_CHAT_ID_ADMIN`, que además tiene que estar en `TELEGRAM_CHAT_IDS`. Esas frases son de los dueños: no van al repositorio tal cual.
+**Leer la copia.** Llega sola a las 6:47 a. m. del día **después** de `APRENDIZAJE_HASTA`, con el último día completo, y cuando escriba `/aprendizaje`. Si la automática no llega, pídala con `/aprendizaje` ese día o el siguiente: después ya no queda nada. Funciona solo en el chat de `TELEGRAM_CHAT_ID_ADMIN`, que además tiene que estar en `TELEGRAM_CHAT_IDS`. Esas frases son de los dueños: no van al repositorio tal cual.
 
 **Borrar.** Cada entrada se borra sola a los 7 días y, como máximo, al terminar el segundo día después de la fecha. `/aprendizaje borrar` borra todo al momento.
 

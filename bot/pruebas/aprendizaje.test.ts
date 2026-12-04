@@ -5,7 +5,7 @@
 import { reset, runDurableObjectAlarm } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
-  casoDe, CASOS, conAviso, conOtrasPalabras, copiaDelUltimoDia, textoCopia, textoEncendido, TEXTOS_APRENDIZAJE as T, type Caso,
+  casoDe, CASOS, conAviso, conOtrasPalabras, copiaAlTerminar, textoCopia, textoEncendido, TEXTOS_APRENDIZAJE as T, type Caso,
 } from "../src/aprendizaje";
 import type { Env } from "../src/env";
 import { estadoDelChat, estadoGlobal, MAX_PREGUNTAS } from "../src/estado";
@@ -86,7 +86,11 @@ describe("qué caso es", () => {
     expect(responde(quisoDecir(["Gallo"], false))).toBe("sugerencia");
     expect(responde(preguntaEntreProductos(["Gallo", "Gallo lata"]), { aclaracion: [] })).toBe("aclaracion");
     expect(casoDe({ texto: TEXTOS.falla, registro: { evento: "error" } })).toBe("error");
-    for (const texto of [TEXTOS.saludo, TEXTOS.soloConsulta, TEXTOS.sinDato, TEXTOS.topeDia, "Ayer vendió Q500."]) expect(responde(texto), texto).toBeNull();
+    // "No tengo ese dato" y su equivalente: el bot entendió y no tiene con qué contestar.
+    for (const texto of [TEXTOS.sinDato, TEXTOS.noRegistrado]) expect(responde(texto), texto).toBe("sin_dato");
+    for (const texto of [TEXTOS.saludo, TEXTOS.soloConsulta, TEXTOS.soloDatos, TEXTOS.topeDia, TEXTOS.pdfNinguno, "Ayer vendió Q500."]) {
+      expect(responde(texto), texto).toBeNull();
+    }
   });
 
   const otra = (a: string, b: string, ids: number[][] = []) => {
@@ -120,6 +124,19 @@ describe("qué se guarda (CA-1)", () => {
     expect(archivos[0]!.get("chat_id")).toBe(String(ADMIN));
   });
 
+  test.each([["SIN_DATO", TEXTOS.sinDato], ["NO_REGISTRADO", TEXTOS.noRegistrado]])(
+    "terminó en \"No tengo ese dato\" o su equivalente (%s): se guarda con su tipo de caso", async (clave, texto) => {
+      expect(await preguntar("¿quién atendió al colibrí?", [{ texto: clave }])).toBe(texto);
+      expect(await copia()).toBe(await entrada("sin_dato", 'Preguntó: "¿quién atendió al colibrí?"'));
+      // R5: la respuesta del bot no se guarda.
+      expect(await copia()).not.toContain("No tengo");
+    },
+  );
+
+  test("la guarda de cifras bloqueó la respuesta y no hubo con qué armar otra: también es \"No tengo ese dato\"", () => {
+    expect(casoDe({ texto: TEXTOS.sinDato, registro: { evento: "mensaje", funcion: "ventas" } })).toBe("sin_dato");
+  });
+
   test("terminó en error", async () => {
     expect(await preguntar("¿cómo va el colibrí?", Array(4).fill({ http: 500 }))).toBe(TEXTOS.falla);
     expect(await copia()).toBe(await entrada("error", 'Preguntó: "¿cómo va el colibrí?"'));
@@ -133,6 +150,16 @@ describe("qué se guarda (CA-1)", () => {
     await filasGlobales("UPDATE aprendizaje SET vence = vence - 120000");
     await runDurableObjectAlarm(estadoGlobal(env));
     expect(await filas()).toEqual([]);
+  });
+
+  test("la pregunta que solo se recuerda 60 s no sale en la copia, aunque haya otras entradas", async () => {
+    await preguntar("¿cómo va el colibrí?", [NO_ENTENDI]);
+    await preguntar("muchas gracias por el trueno");
+    expect((await filas()).map((f) => f.caso)).toEqual([1, 0]);
+    const archivo = await copia();
+    expect(archivo).toBe(await entrada("no_entendida", 'Preguntó: "¿cómo va el colibrí?"'));
+    expect(archivo).not.toContain("trueno");
+    expect(archivos[0]!.get("caption")).toBe(textoCopia(1));
   });
 
   test("repetida con otras palabras en menos de 60 s: las dos, en una entrada", async () => {
@@ -202,6 +229,8 @@ describe("cuándo", () => {
   test.each<[string, Partial<Env>, Date]>([
     ["sin fecha", { APRENDIZAJE_HASTA: "" }, AHORA],
     ["con una fecha que no se entiende", { APRENDIZAJE_HASTA: "18/12/2026" }, AHORA],
+    ["con una fecha que no existe", { APRENDIZAJE_HASTA: `${AHORA.getUTCFullYear() + 1}-02-30` }, AHORA],
+    ["con un mes que no existe", { APRENDIZAJE_HASTA: `${AHORA.getUTCFullYear() + 1}-13-01` }, AHORA],
     ["sin secreto", { APRENDIZAJE_SECRETO: undefined }, AHORA],
     ["con un secreto corto", { APRENDIZAJE_SECRETO: "corto" }, AHORA],
     ["después de la fecha", {}, new Date(fin)],
@@ -221,6 +250,16 @@ describe("cuándo", () => {
     expect(await copia(mas(7 * DIA))).not.toContain("colibrí");
     await filasGlobales("UPDATE aprendizaje SET vence = ? WHERE id = 1", Date.now());
     expect(await runDurableObjectAlarm(estadoGlobal(env))).toBe(true);
+    expect(await casos()).toHaveLength(1);
+  });
+
+  test("lo vencido se borra también al guardar otra cosa, aunque la alarma no haya sonado", async () => {
+    await preguntar("¿cómo va el colibrí?", [NO_ENTENDI]);
+    await filasGlobales("UPDATE aprendizaje SET vence = ?", Date.now() - 1);
+    await preguntar("¿cómo va el trueno?", [NO_ENTENDI], { chat: ADMIN });
+    expect(await copia()).toBe((await entrada("no_entendida", 'Preguntó: "¿cómo va el trueno?"')).replace(
+      (await hashChat(DUENO, SECRETO)).slice(0, 6), (await hashChat(ADMIN, SECRETO)).slice(0, 6),
+    ));
     expect(await casos()).toHaveLength(1);
   });
 
@@ -291,16 +330,40 @@ describe("la copia y el borrado", () => {
     expect(await runDurableObjectAlarm(estadoGlobal(env))).toBe(false);
   });
 
-  test("CA-10: sale sola el día de la fecha y ningún otro", async () => {
-    const manana = (dia: string) => new Date(`${dia}T06:47:00-06:00`);
-    await preguntar("¿cómo va el colibrí?", [NO_ENTENDI], { ahora: new Date(manana(HASTA).getTime() - DIA) });
+  test("CA-10: sale sola a las 6:47 del día después de la fecha, con el último día completo, y ningún otro día", async () => {
+    const fin = Date.parse(`${HASTA}T24:00:00-06:00`);
+    /** Las 6:47 de Guatemala, `dias` después del último día. */
+    const cron = (dias: number) => new Date(Date.parse(`${HASTA}T06:47:00-06:00`) + dias * DIA);
+    // La última pregunta del último día, a las 23:59:59.
+    await preguntar("¿cómo va el colibrí?", [NO_ENTENDI], { ahora: new Date(fin - 1_000) });
     enviados = [];
-    for (const dias of [-1, 1]) await copiaDelUltimoDia(entorno, new Date(manana(HASTA).getTime() + dias * DIA));
-    await copiaDelUltimoDia(con({ APRENDIZAJE_HASTA: "" }), manana(HASTA));
-    await copiaDelUltimoDia(con({ TELEGRAM_CHAT_IDS: String(DUENO) }), manana(HASTA));
+    // Ni el día anterior, ni el último día (como salía antes), ni dos días después.
+    for (const dias of [-1, 0, 2]) await copiaAlTerminar(entorno, cron(dias));
+    await copiaAlTerminar(con({ APRENDIZAJE_HASTA: "" }), cron(1));
+    await copiaAlTerminar(con({ APRENDIZAJE_SECRETO: undefined }), cron(1));
+    await copiaAlTerminar(con({ TELEGRAM_CHAT_IDS: String(DUENO) }), cron(1));
     expect([archivos, enviados]).toEqual([[], []]);
-    await copiaDelUltimoDia(entorno, manana(HASTA));
+    await copiaAlTerminar(entorno, cron(1));
     expect(archivos.map((a) => a.get("chat_id"))).toEqual([String(ADMIN)]);
+    expect(await (archivos[0]!.get("document") as File).text()).toContain('Preguntó: "¿cómo va el colibrí?"');
+    // Desde las 00:00 y hasta las 23:59:59 de ese día.
+    archivos = [];
+    await copiaAlTerminar(entorno, new Date(fin - 1));
+    await copiaAlTerminar(entorno, new Date(fin + DIA));
+    expect(archivos).toEqual([]);
+    for (const ahora of [new Date(fin), new Date(fin + DIA - 1)]) await copiaAlTerminar(entorno, ahora);
+    expect(archivos).toHaveLength(2);
+  });
+
+  test("/aprendizaje sigue disponible hasta el final del segundo día después de la fecha, aunque ya no se guarde nada", async () => {
+    const fin = Date.parse(`${HASTA}T24:00:00-06:00`);
+    await preguntar("¿cómo va el colibrí?", [NO_ENTENDI], { ahora: new Date(fin - 1_000) });
+    // Ya terminó: lo que se pregunte ahora no se guarda, y el aviso a los dueños ya no sale.
+    await preguntar("¿cómo va el trueno?", [NO_ENTENDI], { ahora: new Date(fin + 1_000) });
+    expect(await preguntar("/start", [], { ahora: new Date(fin + 1_000) })).toBe(TEXTOS.saludo);
+    expect(await copia(new Date(fin + 2 * DIA - 1))).toBe((await entrada("no_entendida", 'Preguntó: "¿cómo va el colibrí?"'))
+      .replace(ahoraEnGuatemala(AHORA).texto, ahoraEnGuatemala(new Date(fin - 1_000)).texto));
+    expect(await preguntar("/aprendizaje", [], { chat: ADMIN, ahora: new Date(fin + 2 * DIA) })).toBe(`${T.vacia}\n${T.apagado}`);
   });
 
   test("sin entradas, o si el archivo no sale, un texto corto", async () => {

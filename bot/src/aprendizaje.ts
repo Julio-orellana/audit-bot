@@ -1,6 +1,7 @@
 /**
  * Modo aprendizaje (008): durante la prueba, y con permiso de los dueños, guarda las preguntas que
- * salieron mal. Es la excepción a la regla de no guardar el texto de las conversaciones.
+ * salieron mal o que el bot no pudo contestar. Es la excepción a la regla de no guardar el texto
+ * de las conversaciones.
  *
  *   respuesta enviada → ¿salió mal? → cifrada en `EstadoGlobal` → copia para Julio → se borra sola
  *
@@ -31,7 +32,7 @@ const TIEMPO_COPIA_MS = 25_000;
 // ------------------------------------------------------------------ textos
 
 export const TEXTOS_APRENDIZAJE = {
-  aviso: "Durante la prueba, guardo las preguntas que no entendí para mejorar. Se borran solas en 7 días.",
+  aviso: "Durante la prueba, guardo las preguntas que no entendí o que no pude contestar, para mejorar. Se borran solas en 7 días.",
   vacia: "No hay preguntas guardadas.",
   apagado: "El modo aprendizaje está apagado.",
   noEnviado: "No pude enviarle el archivo. Escriba /aprendizaje otra vez.",
@@ -47,6 +48,7 @@ export const textoCopia = (cuantas: number) => `Preguntas guardadas: ${cuantas}.
 /** Los casos que se guardan, en el orden de la copia. */
 export const CASOS = {
   no_entendida: "No las entendí",
+  sin_dato: "Contesté que no tengo ese dato",
   aclaracion: "Pregunté cuál y no eligió",
   sugerencia: "Sugerí nombres y no eligió",
   error: "Terminaron en error",
@@ -57,12 +59,17 @@ export type Caso = keyof typeof CASOS;
 
 // ------------------------------------------------------------------ encendido
 
-/** Cuándo termina el día de `APRENDIZAJE_HASTA` en Guatemala, que no cambia de hora. `null`: apagado. */
+/**
+ * Cuándo termina el día de `APRENDIZAJE_HASTA` en Guatemala, que no cambia de hora. `null`: apagado.
+ * Una fecha que no existe (30 de febrero) también lo deja apagado: `Date.parse` la corre al mes
+ * siguiente, y el modo quedaría encendido días que nadie eligió.
+ */
 function fin(env: Env): number | null {
   const hasta = env.APRENDIZAJE_HASTA?.trim() ?? "";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(hasta) || secreto(env) === null) return null;
   const medianoche = Date.parse(`${hasta}T00:00:00-06:00`);
-  return Number.isNaN(medianoche) ? null : medianoche + DIA_MS;
+  if (Number.isNaN(medianoche) || new Date(medianoche - 6 * 3_600_000).toISOString().slice(0, 10) !== hasta) return null;
+  return medianoche + DIA_MS;
 }
 
 const encendido = (env: Env, ahora: Date) => ahora.getTime() < (fin(env) ?? 0);
@@ -127,6 +134,8 @@ export interface Pregunta extends Escrita {
 /** Los textos del servidor, y lo que redacta el modelo cuando no encuentra un producto. */
 const NO_ENTENDIDA = /^(?:No (?:entend|encontr|encuentro|conozco|me quedó claro)|Dígame un producto)/;
 const SUGERENCIA = /^No encuentro ese nombre/;
+/** `TEXTOS.sinDato` y `TEXTOS.noRegistrado`: el bot entendió la pregunta y contestó que ese dato no lo tiene. */
+const SIN_DATO = /^(?:No tengo ese dato|Eso no lo registra Audit App)/;
 
 type Respondida = Pick<RespuestaPregunta, "texto" | "registro" | "aclaracion" | "consultas" | "eligio">;
 
@@ -135,7 +144,8 @@ export function casoDe({ texto, registro, aclaracion }: Respondida): Caso | null
   if (registro.evento === "error") return "error";
   if (SUGERENCIA.test(texto)) return "sugerencia";
   if (aclaracion !== undefined) return "aclaracion";
-  return NO_ENTENDIDA.test(texto) ? "no_entendida" : null;
+  if (NO_ENTENDIDA.test(texto)) return "no_entendida";
+  return SIN_DATO.test(texto) ? "sin_dato" : null;
 }
 
 /** Las dos nombran algo y no coinciden en nada. */
@@ -259,10 +269,15 @@ async function enviarCopia(env: Env, admin: number, ahora: Date, plazo: Plazo): 
   return TEXTOS_APRENDIZAJE.noEnviado;
 }
 
-/** Con el cron del reporte: la copia sale sola la mañana de `APRENDIZAJE_HASTA`. Nunca lanza. */
-export async function copiaDelUltimoDia(env: Env, ahora = new Date()): Promise<void> {
+/**
+ * Con el cron del reporte: la copia sale sola a las 6:47 del día DESPUÉS de `APRENDIZAJE_HASTA`,
+ * con el último día completo (decisión de Julio, 4/12/2026). Lo guardado sigue ahí hasta el final
+ * del segundo día después de la fecha: mientras, `/aprendizaje` lo manda otra vez. Nunca lanza.
+ */
+export async function copiaAlTerminar(env: Env, ahora = new Date()): Promise<void> {
   const admin = adminConDatos(env);
-  if (admin === null || fin(env) === null || ahoraEnGuatemala(ahora).dia !== env.APRENDIZAJE_HASTA.trim()) return;
+  const limite = fin(env);
+  if (admin === null || limite === null || ahora.getTime() < limite || ahora.getTime() >= limite + DIA_MS) return;
   try {
     const plazo: Plazo = { vence: Date.now() + TIEMPO_COPIA_MS };
     const texto = await enviarCopia(env, admin, ahora, plazo);

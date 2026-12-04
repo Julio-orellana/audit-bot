@@ -8,6 +8,8 @@
 - [x] T6. `pruebas/aprendizaje.test.ts`: CA-1 a CA-11.
 - [x] T7. `bot/README.md` y `wrangler.toml`.
 
+- [x] T11. Ajustes de Julio del 4/12/2026: la copia automática sale el día después de la fecha y se guardan también las preguntas que terminaron en "No tengo ese dato". Revisión de privacidad: una fecha que no existe deja el modo apagado, lo vencido se borra también al guardar y el aviso a los dueños nombra lo que ahora se guarda.
+
 ## Entrega
 
 - [ ] T8. Julio: confirmar los textos y que los dueños dieron permiso.

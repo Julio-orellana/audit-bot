@@ -691,6 +691,8 @@ export class EstadoGlobal extends DurableObject<Env> {
   ): Promise<void> {
     vigente(vence);
     const { sql } = this.ctx.storage;
+    // Lo vencido se borra también aquí, por si la alarma no llegó a programarse.
+    sql.exec("DELETE FROM aprendizaje WHERE vence <= ?", Date.now());
     if (anterior?.cambio) {
       const { valor, vence, caso } = anterior.cambio;
       sql.exec("UPDATE aprendizaje SET valor = ?, vence = ?, caso = ? WHERE id = ? AND chat = ?", valor, vence, caso ? 1 : 0, anterior.id, chat);

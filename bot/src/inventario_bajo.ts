@@ -1,64 +1,115 @@
 /**
  * Aviso automático de inventario bajo (006). Lo corre el Cron Trigger de [env.produccion]
- * (`scheduled` en index.ts). Las cifras salen de `reportes` y el texto es una plantilla: aquí
- * no hay modelo.
+ * (`scheduled` en index.ts). Aquí no hay modelo, y tampoco cuentas: la referencia vigente de
+ * cada producto, lo que queda, el porcentaje y el nivel (agotado, bajo o normal) salen de
+ * `db/consultas/inventario_bajo.sql` (CONTRATO §3.20). Este archivo escribe el texto con una
+ * plantilla y lleva el estado de entrega: qué aviso le llegó a quién.
  *
- * Cada carga de un producto base deja una referencia: lo que había justo después de ella.
- * Desde ahí los dueños reciben, una sola vez por carga, INVENTARIO BAJO (queda el 20 % o
- * menos) y AGOTADO (0 o menos).
+ * La base no recibe escrituras (R7). El estado vive en KV, en dos claves fijas:
  *
- * La base no recibe escrituras (R7). El estado vive en KV:
- *   inventario:cursor          el `siguiente_desde` del último lote revisado: texto, con microsegundos
- *   inventario:prod:<base_id>  EstadoProducto
+ *   inventario:estado   `EstadoInventario`: desde cuándo cuentan las cargas, el cursor, los lotes
+ *                       ya vistos de la ventana, la carga vigente de cada producto y, por carga,
+ *                       umbral y destinatario, cómo quedó su aviso.
+ *   inventario:envio    `Tanda`: lo que se va a enviar, escrito ANTES de enviarlo.
  *
- * El cursor se guarda al final y solo si todo salió bien. Repetir una revisión que falló no
- * suma dos veces un lote: cada producto recuerda el último que aplicó (`ultimo_lote`).
+ * Una revisión hace 2 lecturas y, como mucho, 2 escrituras de KV, haya 0 o 500 productos: no usa
+ * `list` ni una clave por producto (auditoría A4b-05). El diseño y sus límites: 006 `plan.md` §2.
+ *
+ * Entrega (A4b-04). Cada aviso se lleva por carga (lote), umbral y destinatario:
+ *   - `entregado`: Telegram lo confirmó (`ok: true`). No se repite.
+ *   - `pendiente`: Telegram lo rechazó o no hubo tiempo de enviarlo. Se reintenta en la revisión
+ *     siguiente, solo a ese destinatario.
+ *   - `incierta`: la petición salió y la respuesta no llegó, o la revisión se cortó después de
+ *     apuntar el envío y antes de guardar el resultado. Pudo llegar: NO se repite, y Julio recibe
+ *     un texto fijo. Telegram no ofrece una clave de idempotencia para `sendMessage`.
+ *   - sin marca: todavía no se intentó.
  */
-import { abrirLector, ErrorBase, type Fila, type Lector } from "./consultas";
+import { abrirLector, ErrorBase, type CodigoBase, type Fila, type Lector } from "./consultas";
 import { chatsAutorizados } from "./destinatarios";
 import type { Env } from "./env";
 import { ahoraEnGuatemala, diaCorto, entero } from "./formato";
-import { enviarMensaje } from "./telegram";
+import { hashChat, registrar, type CodigoError } from "./registro";
+import { enviarMensaje, LIMITE_MENSAJE } from "./telegram";
 
-export const CLAVE_CURSOR = "inventario:cursor";
-export const PREFIJO_PRODUCTO = "inventario:prod:";
+export const CLAVE_ESTADO = "inventario:estado";
+export const CLAVE_ENVIO = "inventario:envio";
+export const VERSION_ESTADO = 2;
+/** Mensajes de aviso que salen en una revisión, entre todos los destinatarios. Lo que no quepa sale en la siguiente. */
+export const MAX_ENVIOS_POR_REVISION = 30;
 
 export const AVISO_FALLA =
   "No pude completar la revisión del inventario. Lo intento otra vez en la próxima revisión. " +
   "Si este mensaje se repite, revise los registros del Worker.";
 export const AVISO_INCOMPLETO =
-  "Un aviso de inventario no les llegó a todos los destinatarios y no se va a repetir. " +
-  "Revise los registros del Worker y que nadie haya bloqueado al bot.";
+  "Telegram rechazó un aviso de inventario para algún destinatario. Lo intento otra vez en cada revisión, " +
+  "solo para quien falta. Revise que nadie haya bloqueado al bot.";
+export const AVISO_INCIERTO =
+  "No pude confirmar si un aviso de inventario le llegó a algún destinatario. No lo repito, para no mandarlo " +
+  "dos veces. Revise los registros del Worker.";
+export const AVISO_REINICIO =
+  "El estado de los avisos de inventario no se pudo leer y empezó de nuevo: cuentan las cargas que se " +
+  "registren desde ahora. Revise los registros del Worker.";
 
-export interface EstadoProducto {
-  /** El lote de referencia: el más reciente por (`ocurrido_en`, `lote_id`). */
+/** Los dos umbrales de una carga. */
+export type Nivel = "agotado" | "bajo";
+export type Entrega = "entregado" | "pendiente" | "incierta";
+
+/** La carga vigente de un producto base, tal como salió de la consulta, y cómo van sus avisos. */
+export interface ProductoSeguido {
   lote_id: number;
-  /** Instante ISO en UTC. */
-  ocurrido_en: string;
+  /** Cuándo ocurrió la carga: el texto de SQL, con microsegundos. Nunca pasa por `Date` (A4b-03). */
+  lote_ocurrido: string;
   cargado: number;
   referencia: number;
-  avisado20: boolean;
-  avisado0: boolean;
-  /** El lote más nuevo que ya se tomó en cuenta, sea o no el de referencia. */
-  ultimo_lote: number;
+  /** Por umbral y por destinatario (el hash del chat, nunca su id). */
+  entregas?: Partial<Record<Nivel, Record<string, Entrega>>>;
 }
 
-interface Lote extends Fila {
-  lote_id: number;
+export interface EstadoInventario {
+  v: typeof VERSION_ESTADO;
+  /** Desde cuándo cuentan las cargas (R2): la hora de la primera revisión. No cambia. */
+  inicio: string;
+  /** El `creado_en` más reciente ya leído, como lo escribe SQL. */
+  cursor: string;
+  /** El día de Guatemala de la última revisión completa. */
+  completa: string;
+  /** Los lotes de la ventana de solapamiento que ya se tomaron en cuenta (A4b-02). */
+  vistos: number[];
+  /** La última tanda de envíos cuyo resultado quedó guardado aquí. */
+  tanda: string | null;
+  /** Por id de producto base. */
+  productos: Record<string, ProductoSeguido>;
+}
+
+interface Aviso {
   producto_id: number;
-  producto_base_id: number;
-  cantidad_base: number;
-  ocurrido_en: Date;
-  existencias_despues: number;
-  siguiente_desde: string;
+  lote_id: number;
+  nivel: Nivel;
 }
 
-interface Existencia extends Fila {
+/** Lo que se apunta antes de enviar: si después no consta el resultado, esos avisos quedan inciertos. */
+interface Tanda {
+  tanda: string;
+  envios: { destinatario: string; avisos: Aviso[] }[];
+}
+
+/** Una fila de `inventario_bajo.sql` (CONTRATO §3.20). */
+interface FilaInventario extends Fila {
   producto_id: number;
   producto: string;
   activo: boolean;
-  /** Nulo si el producto pasó a ser una presentación de otro. */
-  existencias: number | null;
+  lote_id: number;
+  lote_ocurrido: string;
+  cargado: number;
+  /** `AAAA-MM-DD`, en la zona de `reportes.info()`. */
+  cargado_dia: string;
+  referencia: number;
+  existencias: number;
+  porcentaje: number | null;
+  nivel: Nivel | "normal";
+  rearmar: boolean;
+  cursor: string;
+  vistos: number[];
 }
 
 export interface OpcionesRevision {
@@ -67,165 +118,285 @@ export interface OpcionesRevision {
   abrir?: (cadena: string) => Promise<Pick<Lector, "consulta" | "cerrar">>;
 }
 
-type Conteos = Record<"lotes" | "productos" | "avisos", number>;
+/** Por qué falló una revisión, además de los códigos de la base. */
+type CodigoRevision = "kv" | "config_invalida";
 
-class ErrorEntrega extends Error {
-  readonly parcial: boolean;
-  constructor(parcial: boolean) {
-    super(parcial ? "aviso_incompleto" : "aviso_no_enviado");
-    this.parcial = parcial;
+class ErrorRevision extends Error {
+  readonly codigo: CodigoRevision;
+  constructor(codigo: CodigoRevision) {
+    super(codigo);
+    this.codigo = codigo;
   }
 }
 
-// ------------------------------------------------------------------ referencia
+// ------------------------------------------------------------------ KV
+
+/** Una operación de KV. Su falla sale con un código cerrado, sin el mensaje. */
+async function kv<T>(operacion: () => Promise<T>): Promise<T> {
+  try {
+    return await operacion();
+  } catch {
+    throw new ErrorRevision("kv");
+  }
+}
+
+const esObjeto = (valor: unknown): valor is Record<string, unknown> =>
+  typeof valor === "object" && valor !== null && !Array.isArray(valor);
+const esEntero = (valor: unknown): valor is number => Number.isSafeInteger(valor);
+
+function esProducto(valor: unknown): valor is ProductoSeguido {
+  return esObjeto(valor) && esEntero(valor.lote_id) && typeof valor.lote_ocurrido === "string"
+    && esEntero(valor.cargado) && esEntero(valor.referencia)
+    && (valor.entregas === undefined || esObjeto(valor.entregas));
+}
+
+/** El estado guardado; `null` si no hay, `"invalido"` si no es de este formato. */
+function leerEstado(crudo: string | null): EstadoInventario | null | "invalido" {
+  if (crudo === null) return null;
+  try {
+    const e = JSON.parse(crudo) as unknown;
+    const bien = esObjeto(e) && e.v === VERSION_ESTADO && typeof e.inicio === "string" && typeof e.cursor === "string"
+      && typeof e.completa === "string" && Array.isArray(e.vistos) && e.vistos.every(esEntero)
+      && (e.tanda === null || typeof e.tanda === "string")
+      && esObjeto(e.productos) && Object.entries(e.productos).every(([id, p]) => /^[1-9]\d*$/.test(id) && esProducto(p));
+    return bien ? (e as unknown as EstadoInventario) : "invalido";
+  } catch {
+    return "invalido";
+  }
+}
+
+/** La tanda apuntada; `null` si no hay o no se entiende (entonces no hay nada que reconciliar). */
+function leerTanda(crudo: string | null): Tanda | null {
+  if (crudo === null) return null;
+  try {
+    const t = JSON.parse(crudo) as unknown;
+    const bien = esObjeto(t) && typeof t.tanda === "string" && Array.isArray(t.envios) && t.envios.every((e) =>
+      esObjeto(e) && typeof e.destinatario === "string" && Array.isArray(e.avisos) && e.avisos.every((a) =>
+        esObjeto(a) && esEntero(a.producto_id) && esEntero(a.lote_id) && (a.nivel === "agotado" || a.nivel === "bajo")));
+    return bien ? (t as unknown as Tanda) : null;
+  } catch {
+    return null;
+  }
+}
+
+// ------------------------------------------------------------------ estado de entrega
+
+const entregaDe = (producto: ProductoSeguido | undefined, nivel: Nivel, destinatario: string) =>
+  producto?.entregas?.[nivel]?.[destinatario];
+
+/** Ya no hay que enviarlo: consta, o pudo llegar y no se duplica. */
+const cerrada = (entrega: Entrega | undefined) => entrega === "entregado" || entrega === "incierta";
+
+function marcar(producto: ProductoSeguido, nivel: Nivel, destinatario: string, entrega: Entrega): void {
+  producto.entregas = { ...producto.entregas, [nivel]: { ...producto.entregas?.[nivel], [destinatario]: entrega } };
+}
 
 /**
- * Pone al día las referencias con los lotes nuevos. Devuelve los productos con un lote
- * atrasado: uno que pasó antes que el de referencia y llegó después.
+ * ¿Hay que mandarle a este destinatario el aviso que le toca al producto? El nivel lo da la
+ * consulta. Con el producto agotado sale solo AGOTADO; y si ya salió, el de INVENTARIO BAJO de esa
+ * carga no sale después.
  */
-function aplicarLotes(estados: Map<number, EstadoProducto>, lotes: readonly Lote[]): Set<number> {
-  const atrasados = new Set<number>();
-  const nuevos = lotes
-    // El lote de una presentación no suma a su base (CONTRATO §2.9), y uno de 0 no es una carga.
-    .filter((l) => l.producto_id === l.producto_base_id && l.cantidad_base > 0)
-    .filter((l) => l.lote_id > (estados.get(l.producto_id)?.ultimo_lote ?? 0))
-    // En el orden en que pasaron: `existencias_despues` del último ya incluye a los anteriores,
-    // así que un atrasado que llega junto con uno más reciente no se suma dos veces.
-    .sort((a, b) => a.ocurrido_en.getTime() - b.ocurrido_en.getTime() || a.lote_id - b.lote_id);
-
-  for (const lote of nuevos) {
-    const previo = estados.get(lote.producto_id);
-    const ocurrido_en = lote.ocurrido_en.toISOString();
-    const ultimo_lote = Math.max(previo?.ultimo_lote ?? 0, lote.lote_id);
-    const esAtrasado = previo !== undefined &&
-      (ocurrido_en < previo.ocurrido_en || (ocurrido_en === previo.ocurrido_en && lote.lote_id < previo.lote_id));
-    if (esAtrasado) {
-      atrasados.add(lote.producto_id);
-      estados.set(lote.producto_id, { ...previo, referencia: previo.referencia + lote.cantidad_base, ultimo_lote });
-    } else {
-      estados.set(lote.producto_id, {
-        lote_id: lote.lote_id, ocurrido_en, cargado: lote.cantidad_base, referencia: lote.existencias_despues,
-        avisado20: false, avisado0: false, ultimo_lote,
-      });
-    }
-  }
-  return atrasados;
+function porEnviar(fila: FilaInventario, producto: ProductoSeguido, destinatario: string): fila is FilaInventario & { nivel: Nivel } {
+  if (!fila.activo || fila.nivel === "normal") return false;
+  if (cerrada(entregaDe(producto, "agotado", destinatario))) return false;
+  return fila.nivel === "agotado" || !cerrada(entregaDe(producto, "bajo", destinatario));
 }
 
 // ------------------------------------------------------------------ mensaje
 
-function renglonBajo(producto: string, quedan: number, referencia: number): string {
-  const porcentaje = Math.round((quedan * 100) / referencia) || "menos de 1";
-  return `${producto}: ${quedan === 1 ? "queda" : "quedan"} ${entero(quedan)} de ${entero(referencia)} (${porcentaje} %).`;
+function renglonBajo(fila: FilaInventario): string {
+  // El porcentaje llega redondeado de la consulta: 0 con unidades todavía es «menos de 1».
+  const porcentaje = fila.porcentaje === null ? null : fila.porcentaje === 0 ? "menos de 1" : entero(fila.porcentaje);
+  const de = `${fila.existencias === 1 ? "queda" : "quedan"} ${entero(fila.existencias)} de ${entero(fila.referencia)}`;
+  return `${fila.producto}: ${de}${porcentaje === null ? "" : ` (${porcentaje} %)`}.`;
 }
 
-function renglonAgotado(producto: string, estado: EstadoProducto, ahora: Date): string {
-  const dia = diaCorto(ahoraEnGuatemala(new Date(estado.ocurrido_en)).dia, ahoraEnGuatemala(ahora).dia);
-  return `${producto}: ya no quedan unidades (${estado.cargado === 1 ? "se cargó" : "se cargaron"} ${entero(estado.cargado)} ${dia}).`;
+function renglonAgotado(fila: FilaInventario, hoy: string): string {
+  const cuando = diaCorto(fila.cargado_dia, hoy);
+  const carga = `${fila.cargado === 1 ? "se cargó" : "se cargaron"} ${entero(fila.cargado)}${cuando === null ? "" : ` ${cuando}`}`;
+  return `${fila.producto}: ya no quedan unidades (${carga}).`;
 }
 
-/** Un solo mensaje por revisión, con un renglón por producto. `null` si no hay nada que avisar. */
-function armarMensaje(agotados: readonly string[], bajos: readonly string[]): string | null {
+/** Un mensaje con un renglón por producto. */
+function armarMensaje(agotados: readonly string[], bajos: readonly string[]): string {
   const partes: string[] = [];
   if (agotados.length > 0) partes.push(["⛔ AGOTADO", ...agotados].join("\n"));
   if (bajos.length > 0) partes.push(["⚠️ INVENTARIO BAJO", ...bajos].join("\n"));
-  if (partes.length === 0) return null;
   return partes.join("\n\n") + (partes.length > 1 ? "\n\n" : "\n") + "Recomiendo comprar más mercancía.";
 }
 
-// ------------------------------------------------------------------ envío
+interface Mensaje {
+  texto: string;
+  avisos: Aviso[];
+}
 
-/** Solo a TELEGRAM_CHAT_IDS: el aviso lleva existencias. Lanza si nadie lo recibió; `false` si faltó alguien. */
-async function enviarATodos(env: Env, texto: string): Promise<boolean> {
-  const envios = await Promise.all([...chatsAutorizados(env)].map(async (id) => (await enviarMensaje(env, Number(id), texto)).ok));
-  if (!envios.some((ok) => ok)) throw new ErrorEntrega(false);
-  return envios.every((ok) => ok);
+/**
+ * Los mensajes de un destinatario: primero los agotados y después los bajos, en el orden de la
+ * consulta. Normalmente es uno solo. Cada mensaje cabe en UN mensaje de Telegram, para que su
+ * entrega se confirme entera o no se confirme: si no cabe todo, sigue en otro.
+ */
+function armarMensajes(filas: readonly (FilaInventario & { nivel: Nivel })[], hoy: string): Mensaje[] {
+  const mensajes: Mensaje[] = [];
+  let agotados: string[] = [];
+  let bajos: string[] = [];
+  let avisos: Aviso[] = [];
+  const cerrar = () => {
+    if (avisos.length > 0) mensajes.push({ texto: armarMensaje(agotados, bajos), avisos });
+    agotados = [];
+    bajos = [];
+    avisos = [];
+  };
+  const ordenadas = [...filas.filter((f) => f.nivel === "agotado"), ...filas.filter((f) => f.nivel === "bajo")];
+  for (const fila of ordenadas) {
+    const renglon = fila.nivel === "agotado" ? renglonAgotado(fila, hoy) : renglonBajo(fila);
+    const conEste = fila.nivel === "agotado" ? armarMensaje([...agotados, renglon], bajos) : armarMensaje(agotados, [...bajos, renglon]);
+    if (conEste.length > LIMITE_MENSAJE) cerrar();
+    (fila.nivel === "agotado" ? agotados : bajos).push(renglon);
+    avisos.push({ producto_id: fila.producto_id, lote_id: fila.lote_id, nivel: fila.nivel });
+  }
+  cerrar();
+  return mensajes;
 }
 
 // ------------------------------------------------------------------ revisión
 
-async function leerEstados(env: Env): Promise<Map<number, EstadoProducto>> {
-  const { keys } = await env.ESTADO.list({ prefix: PREFIJO_PRODUCTO });
-  const estados = new Map<number, EstadoProducto>();
-  await Promise.all(keys.map(async ({ name }) => {
-    const estado = await env.ESTADO.get<EstadoProducto>(name, "json");
-    if (estado !== null) estados.set(Number(name.slice(PREFIJO_PRODUCTO.length)), estado);
-  }));
-  return estados;
+interface Resultado {
+  /** Primera revisión: solo se anotó la hora (R2). */
+  primera?: true;
+  /** El estado guardado no se entendía y se empezó de nuevo. */
+  reinicio?: true;
+  /** En esta revisión, Telegram rechazó un aviso que no venía ya rechazado. */
+  pendiente?: true;
+  /** En esta revisión quedó algún aviso sin confirmar. */
+  incierta?: true;
 }
 
-/** `null` en la primera ejecución: solo cuentan las cargas que lleguen desde ahora (R2). */
-async function revisar(env: Env, ahora: Date, abrir: NonNullable<OpcionesRevision["abrir"]>): Promise<Conteos | null> {
-  const cursor = await env.ESTADO.get(CLAVE_CURSOR);
-  if (cursor === null) {
-    await env.ESTADO.put(CLAVE_CURSOR, ahora.toISOString());
-    return null;
+async function revisar(env: Env, ahora: Date, abrir: NonNullable<OpcionesRevision["abrir"]>): Promise<Resultado> {
+  const hoy = ahoraEnGuatemala(ahora).dia;
+  const [crudoEstado, crudoEnvio] = await kv(() => Promise.all([env.ESTADO.get(CLAVE_ESTADO), env.ESTADO.get(CLAVE_ENVIO)]));
+  const guardado = leerEstado(crudoEstado);
+  if (guardado === null || guardado === "invalido") {
+    // Solo cuentan las cargas que lleguen desde ahora (R2): la base ni se consulta.
+    const instante = ahora.toISOString();
+    const inicial: EstadoInventario = {
+      v: VERSION_ESTADO, inicio: instante, cursor: instante, completa: hoy, vistos: [], tanda: leerTanda(crudoEnvio)?.tanda ?? null, productos: {},
+    };
+    await kv(() => env.ESTADO.put(CLAVE_ESTADO, JSON.stringify(inicial)));
+    return { primera: true, ...(guardado === "invalido" && { reinicio: true as const }) };
   }
-  const estados = await leerEstados(env);
-  const antes = new Map(estados);
 
-  let lotes: Lote[];
-  let atrasados: Set<number>;
-  let existencias: Existencia[] = [];
+  const resultado: Resultado = {};
+  const destinatarios = await Promise.all([...chatsAutorizados(env)].map(async (id) => ({
+    id: Number(id), hash: await hashChat(id, env.TELEGRAM_WEBHOOK_SECRET),
+  })));
+  if (destinatarios.length === 0) throw new ErrorRevision("config_invalida");
+
+  // Una tanda apuntada cuyo resultado no se guardó: la revisión anterior se cortó entre el envío
+  // y la escritura. Esos avisos pudieron llegar: quedan inciertos y no se repiten.
+  const apuntada = leerTanda(crudoEnvio);
+  const sinResultado = apuntada !== null && apuntada.tanda !== guardado.tanda ? apuntada : null;
+
+  // La primera revisión de cada día es completa: vuelve a calcular todas las referencias.
+  const completa = guardado.completa !== hoy;
+  const seguidos = Object.entries(guardado.productos).map(([id, p]) => ({
+    producto_id: Number(id), lote_id: p.lote_id, ocurrido: p.lote_ocurrido, cargado: p.cargado, referencia: p.referencia,
+  }));
+  let filas: FilaInventario[];
   const lector = await abrir(env.HYPERDRIVE.connectionString);
   try {
-    lotes = await lector.consulta<Lote>("compras_desde", { desde: cursor });
-    atrasados = aplicarLotes(estados, lotes);
-    const armados = [...estados].filter(([id, e]) => !e.avisado0 || atrasados.has(id)).map(([id]) => id);
-    if (armados.length > 0) {
-      existencias = await lector.consulta<Existencia>("existencias", {
-        producto_ids: armados, categoria_ids: null, orden: null, limite: null,
-      });
-    }
+    filas = await lector.consulta<FilaInventario>("inventario_bajo", {
+      inicio: guardado.inicio, cursor: guardado.cursor, completa, estado: JSON.stringify(seguidos), vistos: guardado.vistos,
+    });
   } finally {
     await lector.cerrar();
   }
 
-  const agotados: string[] = [];
-  const bajos: string[] = [];
-  for (const { producto_id, producto, activo, existencias: quedan } of existencias) {
-    if (quedan === null) continue;
-    let estado = estados.get(producto_id)!;
-    const agotado = quedan <= 0;
-    const bajo = agotado || quedan * 5 <= estado.referencia;
-    // El lote atrasado dejó el producto por encima del umbral: los dos avisos vuelven a estar listos.
-    if (atrasados.has(producto_id) && !bajo) estado = { ...estado, avisado20: false, avisado0: false };
-    if (activo && agotado && !estado.avisado0) {
-      agotados.push(renglonAgotado(producto, estado, ahora));
-      estado = { ...estado, avisado20: true, avisado0: true };
-    } else if (activo && bajo && !agotado && !estado.avisado20) {
-      bajos.push(renglonBajo(producto, quedan, estado.referencia));
-      estado = { ...estado, avisado20: true };
+  // El estado nuevo es lo que dijo la consulta. Los avisos de una carga se conservan mientras
+  // sea la misma carga y la consulta no pida volver a armarlos.
+  const productos: Record<string, ProductoSeguido> = {};
+  for (const fila of filas) {
+    const previo = guardado.productos[fila.producto_id];
+    const entregas = previo?.lote_id === fila.lote_id && !fila.rearmar ? previo.entregas : undefined;
+    productos[fila.producto_id] = {
+      lote_id: fila.lote_id, lote_ocurrido: fila.lote_ocurrido, cargado: fila.cargado, referencia: fila.referencia,
+      ...(entregas !== undefined && { entregas }),
+    };
+  }
+  // Se marca sobre el estado nuevo: el anterior pudo no llegar a guardar ni la carga.
+  for (const { destinatario, avisos } of sinResultado?.envios ?? []) {
+    for (const { producto_id, lote_id, nivel } of avisos) {
+      const producto = productos[producto_id];
+      if (producto?.lote_id !== lote_id || entregaDe(producto, nivel, destinatario) === "entregado") continue;
+      marcar(producto, nivel, destinatario, "incierta");
+      resultado.incierta = true;
     }
-    estados.set(producto_id, estado);
+  }
+  const nuevo: EstadoInventario = {
+    v: VERSION_ESTADO, inicio: guardado.inicio, cursor: filas[0]?.cursor ?? guardado.cursor, completa: hoy,
+    vistos: filas[0]?.vistos ?? guardado.vistos, tanda: sinResultado?.tanda ?? guardado.tanda, productos,
+  };
+
+  // Qué le falta a cada destinatario. Con muchos avisos a la vez, el resto sale en la revisión siguiente.
+  const maximo = Math.max(1, Math.floor(MAX_ENVIOS_POR_REVISION / destinatarios.length));
+  const plan = destinatarios.map(({ id, hash }) => ({
+    id, hash, mensajes: armarMensajes(filas.filter((f) => porEnviar(f, productos[f.producto_id]!, hash)), hoy).slice(0, maximo),
+  })).filter(({ mensajes }) => mensajes.length > 0);
+
+  if (plan.length > 0) {
+    // Primero se apunta lo que va a salir. Si esto falla, no se envía nada.
+    nuevo.tanda = crypto.randomUUID();
+    const apunte: Tanda = {
+      tanda: nuevo.tanda, envios: plan.map(({ hash, mensajes }) => ({ destinatario: hash, avisos: mensajes.flatMap((m) => m.avisos) })),
+    };
+    await kv(() => env.ESTADO.put(CLAVE_ENVIO, JSON.stringify(apunte)));
+
+    await Promise.all(plan.map(async ({ id, hash, mensajes }) => {
+      for (const { texto, avisos } of mensajes) {
+        const envio = await enviarMensaje(env, id, texto).catch(() => ({ ok: false as const, rechazado: undefined, sinTiempo: undefined }));
+        const entrega: Entrega = envio.ok ? "entregado" : envio.rechazado || envio.sinTiempo ? "pendiente" : "incierta";
+        for (const { producto_id, nivel } of avisos) {
+          const producto = productos[producto_id]!;
+          if (entrega === "incierta") resultado.incierta = true;
+          // Julio se entera la primera vez que Telegram lo rechaza, no en cada reintento.
+          if (entrega === "pendiente" && entregaDe(producto, nivel, hash) !== "pendiente") resultado.pendiente = true;
+          marcar(producto, nivel, hash, entrega);
+        }
+        // Si uno no salió, los siguientes de este destinatario esperan a la próxima revisión.
+        if (entrega !== "entregado") break;
+      }
+    }));
   }
 
-  const mensaje = armarMensaje(agotados, bajos);
-  const completo = mensaje === null || await enviarATodos(env, mensaje);
-  // Lo que ya recibió algún dueño queda marcado aunque falte otro: no se repite (R3).
-  await Promise.all([...estados].filter(([id, e]) => e !== antes.get(id))
-    .map(([id, e]) => env.ESTADO.put(`${PREFIJO_PRODUCTO}${id}`, JSON.stringify(e))));
-  if (!completo) throw new ErrorEntrega(true);
-
-  const siguiente = lotes.at(-1)?.siguiente_desde;
-  if (siguiente !== undefined) await env.ESTADO.put(CLAVE_CURSOR, siguiente);
-  return { lotes: lotes.length, productos: existencias.length, avisos: agotados.length + bajos.length };
+  const texto = JSON.stringify(nuevo);
+  if (texto !== crudoEstado) await kv(() => env.ESTADO.put(CLAVE_ESTADO, texto));
+  return resultado;
 }
 
-/** Una revisión de punta a punta. Nunca lanza. El registro solo lleva tiempos, conteos y códigos cerrados. */
+/** Un texto fijo para Julio, sin datos del negocio. Nunca lanza. */
+async function avisarAJulio(env: Env, aviso: string): Promise<void> {
+  const envio = await enviarMensaje(env, Number(env.TELEGRAM_CHAT_ID_ADMIN), aviso).catch(() => ({ ok: false as const, http: undefined }));
+  if (!envio.ok) registrar({ evento: "inventario_falla_sin_aviso", codigo_error: envio.http === undefined ? "telegram_red" : "telegram_http", http: envio.http });
+}
+
+/**
+ * Una revisión de punta a punta. Nunca lanza. El registro lleva el evento, la duración y la
+ * causa, con códigos cerrados: ni conteos de lotes, de productos o de avisos, ni nombres (A4b-12).
+ */
 export async function revisarInventario(env: Env, opciones: OpcionesRevision = {}): Promise<void> {
   const inicio = Date.now();
   // Neon puede estar dormido y aquí nadie espera la respuesta: más tiempo que en una pregunta.
   const abrir = opciones.abrir ?? ((cadena: string) => abrirLector(cadena, { tiempoConexionMs: 15_000 }));
   try {
-    const conteos = await revisar(env, opciones.ahora ?? new Date(), abrir);
-    const evento = conteos === null ? "inventario_inicio" : "inventario_revisado";
-    console.log(JSON.stringify({ evento, duracion_ms: Date.now() - inicio, ...conteos }));
+    const { primera, reinicio, pendiente, incierta } = await revisar(env, opciones.ahora ?? new Date(), abrir);
+    const causa: CodigoError | undefined = reinicio ? "estado_invalido" : incierta ? "aviso_incierto" : pendiente ? "aviso_pendiente" : undefined;
+    registrar({ evento: primera ? "inventario_inicio" : "inventario_revisado", duracion_ms: Date.now() - inicio, ...(causa && { codigo_error: causa }) });
+    if (reinicio) await avisarAJulio(env, AVISO_REINICIO);
+    if (incierta) await avisarAJulio(env, AVISO_INCIERTO);
+    if (pendiente) await avisarAJulio(env, AVISO_INCOMPLETO);
   } catch (error) {
-    const codigo_error = error instanceof ErrorBase ? error.codigo : error instanceof ErrorEntrega ? error.message : "inesperado";
-    console.error(JSON.stringify({ evento: "inventario_fallido", duracion_ms: Date.now() - inicio, codigo_error }));
-    const aviso = error instanceof ErrorEntrega && error.parcial ? AVISO_INCOMPLETO : AVISO_FALLA;
-    const envio = await enviarMensaje(env, Number(env.TELEGRAM_CHAT_ID_ADMIN), aviso);
-    if (!envio.ok) console.error(JSON.stringify({ evento: "inventario_falla_sin_aviso", http: envio.http }));
+    const codigo_error: CodigoBase | CodigoRevision | "inesperado" =
+      error instanceof ErrorBase ? error.codigo : error instanceof ErrorRevision ? error.codigo : "inesperado";
+    registrar({ evento: "inventario_fallido", duracion_ms: Date.now() - inicio, codigo_error });
+    await avisarAJulio(env, AVISO_FALLA);
   }
 }

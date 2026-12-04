@@ -20,6 +20,7 @@ D = dt.date.fromisoformat(DIA_D)
 
 # OID de cada tipo en Postgres.
 TEXT, BOOL, INT, BIGINT, NUMERIC, DATE, TSTZ, JSONB = 25, 16, 23, 20, 1700, 1082, 1184, 3802
+BIGINT_LISTA = 1016  # bigint[]
 DINERO = NUMERIC
 
 
@@ -115,6 +116,11 @@ COLUMNAS = {
         "cantidad_base": BIGINT, "ocurrido_en": TSTZ, "creado_en": TSTZ, "existencias_despues": BIGINT,
         "siguiente_desde": TEXT,
     },
+    "inventario_bajo": {
+        "producto_id": BIGINT, "producto": TEXT, "activo": BOOL, "lote_id": BIGINT, "lote_ocurrido": TEXT,
+        "cargado": BIGINT, "cargado_dia": DATE, "referencia": BIGINT, "existencias": BIGINT, "porcentaje": INT,
+        "nivel": TEXT, "rearmar": BOOL, "cursor": TEXT, "vistos": BIGINT_LISTA,
+    },
 }
 
 # Valores de ejemplo para ejecutar cada consulta sobre el día D.
@@ -138,6 +144,10 @@ EJEMPLO = {
     "registros_tardios": consultas.ventana_registros_tardios(D),
     # Los dos lotes de los casos de referencia llegaron el día D−1.
     "compras_desde": {"desde": dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc)},
+    # La revisión completa desde antes de esos dos lotes, sin nada guardado.
+    "inventario_bajo": {"inicio": dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc),
+                        "cursor": dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc),
+                        "completa": True, "estado": "[]", "vistos": []},
 }
 
 
@@ -160,6 +170,7 @@ def test_columnas_y_tipos_del_contrato(conexion, nombre):
         recibidas = {c.name: c.type_code for c in cur.description}
         filas = cur.fetchall()
     assert recibidas == COLUMNAS[nombre]
+    assert nombres == list(COLUMNAS[nombre]), "en el orden del contrato"
     assert len(nombres) == len(set(nombres)), "columnas repetidas"
     # El dinero siempre con 2 decimales exactos (CONTRATO §1.2).
     for fila in filas:

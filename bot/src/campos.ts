@@ -56,8 +56,10 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   dias_con_datos: "cantidad", dias_con_datos_ant: "cantidad", dias_con_datos_anterior: "cantidad",
   // `detalle` de «Para revisar» (§2.7). `diferencia` dentro de una medida toma el tipo de la medida.
   contado: "cantidad", diferencia: "cantidad", diferencia_original: "cantidad", cantidad_confirmada: "cantidad",
-  // `compras_desde.sql` (§3.17): la usa el aviso de inventario bajo (006), no las herramientas.
+  // `compras_desde.sql` (§3.17) e `inventario_bajo.sql` (§3.20): son del aviso de inventario bajo (006), no de las herramientas.
   cantidad_base: "cantidad", existencias_despues: "cantidad",
+  // `inventario_bajo.sql` (§3.20): la cantidad de la carga vigente. Tampoco la usan las herramientas.
+  cargado: "cantidad",
   // Cuántos puestos se pidieron en «lo más vendido»: respalda «los 5 más vendidos».
   limite: "cantidad",
 
@@ -70,6 +72,7 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   momento: "fecha", ocurrido_en: "fecha", creado_en: "fecha", confirmado_en: "fecha",
   ultimo_conteo_fecha: "fecha", ultimo_conteo_ocurrido_en: "fecha",
   ultimo_en_servidor: "fecha", ultimo_ocurrido_en: "fecha", primero: "fecha", ultimo: "fecha",
+  cargado_dia: "fecha",
 
   // ---- texto
   nombre: "texto", nombre_busqueda: "texto", producto: "texto", producto_base: "texto", producto_nombre: "texto",
@@ -99,6 +102,8 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   discrepancia_id: "interno", ids_no_encontrados: "interno", referencia: "interno",
   // El lote y el cursor de `compras_desde.sql` (§3.17).
   lote_id: "interno", siguiente_desde: "interno",
+  // `inventario_bajo.sql` (§3.20): la hora de la carga como texto, y el cursor y los lotes vistos de la revisión.
+  lote_ocurrido: "interno", cursor: "interno", vistos: "interno",
   // Posiciones (el `puesto` del ranking; el `orden` y la `prioridad` de «Para revisar»):
   // son 1, 2, 3… y respaldarían cualquier cantidad pequeña.
   puesto: "interno", orden: "interno", prioridad: "interno",
@@ -107,6 +112,8 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   // ---- otro
   activo: "otro", es_derivado: "otro", abierto: "otro", recortado: "otro", con_inventario: "otro",
   con_datos: "otro", reloj_sospechoso: "otro",
+  // `inventario_bajo.sql` (§3.20): agotado, bajo o normal, y si los avisos de la carga se vuelven a armar.
+  nivel: "otro", rearmar: "otro",
   modo: "otro", origen: "otro", tipo: "otro", coincidencia: "otro", registro: "otro", cambios: "otro",
   ajustes: "otro", codigo: "otro", campo: "otro", version: "otro", zona: "otro",
   // Un error no respalda nada (A2-01): la guarda no lo abre. Sus límites («de 1 a 20») y

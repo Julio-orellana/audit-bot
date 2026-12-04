@@ -2,11 +2,15 @@
  * Registros técnicos (003 R5). Solo llevan: el evento, el hash del chat, la función,
  * la duración, los tokens, el costo, las rondas y un código de error.
  *
+ * Son métricas técnicas. Lo que nunca sale son cifras del negocio: conteos de lotes, de
+ * productos o de avisos, importes, nombres ni un chat id en claro (decisión de Julio, 3/12/2026).
+ *
  * Nunca el texto de la pregunta ni de la respuesta, ni tokens o secretos. Por eso
  * no hay ningún campo de texto libre: `evento`, `funcion`, `codigo_error` y
  * `error_herramienta` son listas cerradas y los mensajes de las excepciones no se registran (un fallo de `fetch`
  * puede traer la URL de Telegram, que lleva el token del bot).
  */
+import type { CodigoBase } from "./consultas";
 import { CODIGOS_ERROR, HERRAMIENTAS_CON_PDF } from "./herramientas";
 import { CODIGOS_MODELO, type CodigoConversacion } from "./modelo";
 
@@ -38,6 +42,12 @@ export type Evento =
   | "aclaracion_no_entregada"
   /** El dueño eligió una opción con un mensaje corto y el servidor la ejecutó sin pasar el texto al modelo. */
   | "aclaracion_elegida"
+  /** La revisión del inventario (006): la primera, que solo anota la hora; una que terminó; una que falló. */
+  | "inventario_inicio"
+  | "inventario_revisado"
+  | "inventario_fallido"
+  /** El texto fijo para Julio tampoco salió. */
+  | "inventario_falla_sin_aviso"
   | "error";
 
 export type CodigoError =
@@ -53,6 +63,13 @@ export type CodigoError =
   /** No quedaba tiempo del plazo de entrega para enviar (o seguir enviando) la respuesta. */
   | "telegram_tiempo"
   | "inesperado"
+  /** La base, con sus códigos cerrados (`consultas.ts`): hoy los registra la revisión del inventario. */
+  | CodigoBase
+  /** Revisión del inventario: Telegram rechazó un aviso (se reintenta) o no se pudo confirmar (no se repite). */
+  | "aviso_pendiente"
+  | "aviso_incierto"
+  /** El estado guardado en KV no se entendía y se empezó de nuevo. */
+  | "estado_invalido"
   /** Fallas de la conversación con el modelo (`modelo/tipos.ts` y `modelo/conversar.ts`). */
   | CodigoConversacion;
 
@@ -91,10 +108,13 @@ const EVENTOS = new Set<string>([
   "secreto_invalido", "update_invalido", "update_ignorado", "duplicado", "no_autorizado",
   "no_privado", "mensaje", "tope_mensajes_dia", "tope_mensajes_minuto", "tope_gasto", "envio_fallido",
   "herramienta", "respuesta_sin_consulta", "cifra_sin_respaldo", "fuera_de_tiempo_plantilla",
-  "aclaracion_guardada", "aclaracion_invalida", "aclaracion_no_entregada", "aclaracion_elegida", "error",
+  "aclaracion_guardada", "aclaracion_invalida", "aclaracion_no_entregada", "aclaracion_elegida",
+  "inventario_inicio", "inventario_revisado", "inventario_fallido", "inventario_falla_sin_aviso", "error",
 ]);
 const CODIGOS = new Set<string>([
   "config_invalida", "kv", "estado", "precio_modelo", "telegram_http", "telegram_red", "telegram_tiempo", "inesperado",
+  "base_no_disponible", "base_rol_incorrecto", "base_version_incompatible", "base_tiempo_agotado", "base_error",
+  "aviso_pendiente", "aviso_incierto", "estado_invalido",
   ...CODIGOS_MODELO, "tiempo_total", "herramienta", "presupuesto",
 ]);
 /** Lo único que puede salir en `error_herramienta`: los códigos cerrados de las herramientas. */

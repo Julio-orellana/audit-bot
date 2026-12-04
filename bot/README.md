@@ -192,15 +192,19 @@ El token se escribe solo en la terminal, cuando wrangler lo pide: nunca en un ar
 
 ## Aviso de inventario bajo (006)
 
-El Worker de **producción** revisa el inventario a las 10:05 a. m., a la 1:05 p. m. y cada hora de 4:05 p. m. a 2:05 a. m. de Guatemala. Por cada carga de un producto manda, una sola vez cada uno, los avisos INVENTARIO BAJO (queda el 20 % o menos de lo que había justo después de la carga) y AGOTADO. No pasa por el modelo ni escribe en la base: el estado vive en KV (`inventario:cursor` y `inventario:prod:<id>`). Las reglas están en `spec/features/006-inventario-bajo/`.
+El Worker de **producción** revisa el inventario a las 10:05 a. m., a la 1:05 p. m. y cada hora de 4:05 p. m. a 2:05 a. m. de Guatemala. Por cada carga de un producto manda, una sola vez cada uno, los avisos INVENTARIO BAJO (queda el 20 % o menos de lo que había justo después de la carga) y AGOTADO. No pasa por el modelo ni escribe en la base. Las cuentas (la referencia, el porcentaje y si está bajo o agotado) las hace la consulta `db/consultas/inventario_bajo.sql`; el Worker escribe el texto y lleva el estado de entrega. El estado vive en dos claves de KV, `inventario:estado` e `inventario:envio`: cada revisión hace 2 lecturas y, como mucho, 2 escrituras, haya los productos que haya. Las reglas y el diseño están en `spec/features/006-inventario-bajo/` (`plan.md` §2).
 
-La primera revisión después de desplegar solo anota la hora: cuentan las cargas que lleguen desde ese momento. Necesita `reportes` 1.2.0 en la base.
+La primera revisión después de desplegar solo anota la hora: cuentan las cargas que lleguen desde ese momento. La primera revisión de cada día es completa: vuelve a calcular todas las referencias y recupera cualquier carga que se hubiera hecho visible con más de un día de atraso. Necesita `reportes` 1.2.0 en la base.
+
+Las claves de la versión anterior (`inventario:cursor` e `inventario:prod:<id>`) ya no se leen. Si quedaron en KV no estorban; se pueden borrar con `npx --no-install wrangler kv key delete --binding ESTADO --env produccion --remote "inventario:cursor"` (y lo mismo con cada `inventario:prod:<id>` que muestre `wrangler kv key list --prefix inventario:prod:`).
 
 **A quién le llegan.** Solo a los chats de `TELEGRAM_CHAT_IDS`, la misma lista que puede preguntarle al bot y pedir un PDF. `TELEGRAM_CHAT_ID_ADMIN` no recibe copia: a ese chat le llegan solo los avisos de falla, con un texto fijo. Para que Julio reciba los avisos de inventario, su chat va también en `TELEGRAM_CHAT_IDS`.
 
 **Cambiar el horario.** Edite la segunda línea de `crons` en `[env.produccion.triggers]` y despliegue. Las horas van en UTC: la de Guatemala más 6. No hay que tocar el código.
 
 **Si algo falla,** Julio recibe un texto fijo y el motivo queda en los registros (`npx --no-install wrangler tail --env produccion`) como `"evento":"inventario_fallido"`, con un código y sin cifras. La próxima revisión retoma desde donde quedó.
+
+**Si un aviso no le llega a alguien.** Cada aviso se lleva por carga, umbral y destinatario. Si Telegram lo rechaza para un chat (por ejemplo, porque bloqueó al bot), se reintenta en cada revisión solo para ese chat, y Julio recibe un texto fijo la primera vez. Si no se puede saber si llegó (la respuesta de Telegram se perdió), no se repite, para no mandarlo dos veces, y Julio también lo sabe. En los registros sale como `"evento":"inventario_revisado"` con `"codigo_error":"aviso_pendiente"` o `"aviso_incierto"`.
 
 ## PDF a pedido (005)
 

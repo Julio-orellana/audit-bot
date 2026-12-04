@@ -33,6 +33,7 @@ PARAMETROS_DEL_CONTRATO = {
     "categorias": set(),
     "registros_tardios": {"antes_de", "desde_registro", "hasta_registro"},
     "compras_desde": {"desde"},
+    "inventario_bajo": {"inicio", "cursor", "completa", "estado", "vistos"},
 }
 
 # Las funciones del esquema `reportes` (CONTRATO §2).

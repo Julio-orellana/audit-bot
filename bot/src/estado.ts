@@ -5,8 +5,8 @@
  *   `EstadoChat`    uno por chat (su nombre es el hash del chat): qué mensajes se admitieron,
  *                   cuáles terminaron, la aclaración pendiente, las notas de voz por confirmar y,
  *                   en el de Julio, las propuestas de apodos (004).
- *   `EstadoGlobal`  uno solo: los cargos del gasto diario, los PDF pedidos y el turno para cambiar
- *                   los apodos aprobados.
+ *   `EstadoGlobal`  uno solo: los cargos del gasto diario, los PDF pedidos, el turno para cambiar
+ *                   los apodos aprobados y las preguntas del modo aprendizaje (008).
  *
  * Un objeto corre en un solo lugar y atiende una operación a la vez. Cada método de aquí es
  * síncrono —lee, decide y escribe sin esperar nada—, así que dos llamadas simultáneas nunca
@@ -14,8 +14,9 @@
  * esperan: `cambiarAprobados` los atiende en fila.
  *
  * La hora y el día llegan en cada llamada: los objetos no tienen reloj propio. Lo vencido se
- * borra al escribir. Nunca se guarda el id de un chat ni texto de la conversación, con una sola
- * excepción: lo transcrito de una nota de voz, mientras el dueño lo confirma (007 R4).
+ * borra al escribir. Nunca se guarda el id de un chat ni texto de la conversación, con dos
+ * excepciones: lo transcrito de una nota de voz, mientras el dueño lo confirma (007 R4), y las
+ * preguntas del modo aprendizaje, que llegan ya cifradas (008).
  */
 import { DurableObject } from "cloudflare:workers";
 import type { Apodo } from "./catalogo/proponer";
@@ -309,6 +310,17 @@ export interface TopesPdf {
 
 export type TopePdf = "chat" | "todos" | "en_curso";
 
+/** Una pregunta del modo aprendizaje (008). El contenido llega cifrado de `aprendizaje.ts`. */
+export interface PreguntaCifrada {
+  valor: ArrayBuffer;
+  /** Cuándo se borra, en milisegundos. */
+  vence: number;
+  /** `false`: solo se recuerda para reconocer si la repite. */
+  caso: boolean;
+}
+
+export const MAX_PREGUNTAS = 500;
+
 /** En KV: `{ apodo: producto_id }`. Se puede restaurar con wrangler (`bot/README.md`). */
 export const CLAVE_APROBADOS = "sinonimos:aprobados";
 export const PREFIJO_RESPALDO = "sinonimos:respaldo:";
@@ -333,6 +345,9 @@ export class EstadoGlobal extends DurableObject<Env> {
         id TEXT PRIMARY KEY, chat TEXT NOT NULL, dia TEXT NOT NULL, en INTEGER NOT NULL,
         nombres TEXT NOT NULL, desde TEXT NOT NULL, hasta TEXT NOT NULL
       ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS aprendizaje (
+        id INTEGER PRIMARY KEY, chat TEXT NOT NULL, valor BLOB NOT NULL, vence INTEGER NOT NULL, caso INTEGER NOT NULL
+      );
     `);
   }
 
@@ -415,6 +430,60 @@ export class EstadoGlobal extends DurableObject<Env> {
     });
     this.cambios = hecho.catch(() => undefined);
     return hecho;
+  }
+
+  // ---------------------------------------------------------------- modo aprendizaje (008)
+
+  /** La última pregunta de un chat que todavía se recuerda. */
+  ultimaPregunta(chat: string, ahora: number): { id: number; valor: ArrayBuffer } | null {
+    return this.ctx.storage.sql.exec<{ id: number; valor: ArrayBuffer }>(
+      "SELECT id, valor FROM aprendizaje WHERE chat = ? AND vence > ? ORDER BY id DESC LIMIT 1", chat, ahora,
+    ).toArray()[0] ?? null;
+  }
+
+  /** Cambia la anterior del chat (o la borra, con `cambio: null`) y guarda la nueva. Pasadas 500, descarta las más viejas. */
+  async anotarPregunta(
+    chat: string, nueva: PreguntaCifrada | null, anterior: { id: number; cambio: PreguntaCifrada | null } | null,
+  ): Promise<void> {
+    const { sql } = this.ctx.storage;
+    if (anterior?.cambio) {
+      const { valor, vence, caso } = anterior.cambio;
+      sql.exec("UPDATE aprendizaje SET valor = ?, vence = ?, caso = ? WHERE id = ? AND chat = ?", valor, vence, caso ? 1 : 0, anterior.id, chat);
+    } else if (anterior) {
+      sql.exec("DELETE FROM aprendizaje WHERE id = ? AND chat = ?", anterior.id, chat);
+    }
+    sql.exec("DELETE FROM aprendizaje WHERE chat = ? AND caso = 0", chat);
+    if (nueva) {
+      sql.exec("INSERT INTO aprendizaje (chat, valor, vence, caso) VALUES (?, ?, ?, ?)", chat, nueva.valor, nueva.vence, nueva.caso ? 1 : 0);
+    }
+    sql.exec(
+      "DELETE FROM aprendizaje WHERE caso = 1 AND id <= (SELECT id FROM aprendizaje WHERE caso = 1 ORDER BY id DESC LIMIT 1 OFFSET ?)",
+      MAX_PREGUNTAS,
+    );
+    await this.programarBorrado();
+  }
+
+  preguntasGuardadas(ahora: number): ArrayBuffer[] {
+    return this.ctx.storage.sql.exec<{ valor: ArrayBuffer }>(
+      "SELECT valor FROM aprendizaje WHERE caso = 1 AND vence > ? ORDER BY id", ahora,
+    ).toArray().map((f) => f.valor);
+  }
+
+  async borrarPreguntas(): Promise<void> {
+    this.ctx.storage.sql.exec("DELETE FROM aprendizaje");
+    await this.programarBorrado();
+  }
+
+  /** Borra las preguntas vencidas. Es lo único que usa la alarma de este objeto. */
+  override async alarm(): Promise<void> {
+    this.ctx.storage.sql.exec("DELETE FROM aprendizaje WHERE vence <= ?", Date.now());
+    await this.programarBorrado();
+  }
+
+  private async programarBorrado(): Promise<void> {
+    const { primera } = this.ctx.storage.sql.exec<{ primera: number | null }>("SELECT MIN(vence) AS primera FROM aprendizaje").one();
+    if (primera === null) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(primera);
   }
 }
 

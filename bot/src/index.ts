@@ -25,10 +25,15 @@
  * reciben un texto fijo, sin modelo. El PDF sí se genera: lo pide `pdf.ts` (005).
  * Todo lo de una pregunta está en pregunta.ts.
  *
+ * Con el modo aprendizaje encendido, lo que salió mal se guarda cifrado después de contestar (008, aprendizaje.ts).
+ *
  * Cron Triggers (solo en [env.produccion]): `scheduled` pide a GitHub el reporte diario en PDF
  * (002, despachar.ts) y revisa las propuestas de apodos, o revisa el inventario (006, inventario_bajo.ts).
  */
 import { guardarAclaracion, type Opcion } from "./aclaracion";
+import {
+  aprender, atenderBotonAprendizaje, atenderComandoAprendizaje, conAviso, copiaDelUltimoDia, PREFIJO_APRENDIZAJE,
+} from "./aprendizaje";
 import { atenderBotonApodo, atenderComandoApodo, PREFIJO_BOTON, revisarApodos } from "./catalogo/aprobar";
 import { atenderProponer, ENCABEZADO_INTERNO, RUTA_PROPONER } from "./catalogo/interno";
 import { CRON_REPORTE, despacharReporte } from "./despachar";
@@ -244,6 +249,7 @@ export function procesarBoton(
 ): Promise<void> {
   return conTurno(env, updateId, boton.message.chat.id, ahora, opciones, ctx, async (turno) => {
     if (boton.data.startsWith(PREFIJO_BOTON)) return atenderBotonApodo(turno, boton);
+    if (boton.data.startsWith(PREFIJO_APRENDIZAJE)) return atenderBotonAprendizaje(turno, boton);
     const pregunta = await atenderBoton(turno, boton);
     if (pregunta !== null) await contestarTexto(turno, pregunta, String(updateId));
   });
@@ -252,11 +258,11 @@ export function procesarBoton(
 /** Contesta un mensaje ya admitido. `cargo` es el id de su gasto. */
 async function contestarTexto(turno: Turno, mensaje: string | undefined, cargo: string): Promise<void> {
   const { env, updateId, chatId, chat, ahora, opciones, ctx, reloj, inicio, trabajo, plazo, topes, contestar } = turno;
-  if (mensaje !== undefined && await atenderComandoApodo(turno, mensaje)) return;
+  if (mensaje !== undefined && (await atenderComandoApodo(turno, mensaje) || await atenderComandoAprendizaje(turno, mensaje))) return;
   // «¿ya está mi pdf?» tampoco pasa por el modelo: no pide otro.
   const fija = respuestaFija(mensaje) ?? await estadoDelPdf(env, chat, mensaje!, ahora, trabajo);
   if (fija !== null) {
-    await contestar(fija.texto);
+    await contestar(conAviso(env, fija.texto, ahora));
     registrar({ evento: "mensaje", chat, funcion: fija.funcion, duracion_ms: reloj() - inicio });
     return;
   }
@@ -275,14 +281,16 @@ async function contestarTexto(turno: Turno, mensaje: string | undefined, cargo: 
   // «escribiendo…»: el primero se espera (800 ms como mucho) antes de consultar; después se repite hasta enviar.
   const dejarDeEscribir = await mostrarEscribiendo(env, chatId, chat, ctx);
   try {
-    const { texto, registro, aclaracion, pdf, cierre } = await responderPregunta(
+    const respuesta = await responderPregunta(
       env, chat, mensaje!, ahora, { trabajo, entrega: plazo }, topes, reserva, opciones,
     );
+    const { registro, aclaracion, pdf, cierre } = respuesta;
     const delPdf = pdf && await pedirPdf(env, { chatId, chat, id: reserva.id, pedido: pdf, ahora, plazo });
     // Al empezar a responder: se detiene la repetición y se cancelan los que sigan en vuelo (A4b-15).
     dejarDeEscribir();
     const antesDeEnviar = reloj();
-    const entregado = await contestar(delPdf?.texto ?? texto);
+    const texto = delPdf?.texto ?? respuesta.texto;
+    const entregado = await contestar(conAviso(env, texto, ahora));
     const listo = reloj();
     if (aclaracion !== undefined) {
       const guardada = entregado && await activarAclaracion(env, chat, aclaracion, ahora, updateId, plazo);
@@ -293,7 +301,7 @@ async function contestarTexto(turno: Turno, mensaje: string | undefined, cargo: 
       ...registro, ...(delPdf && { funcion: delPdf.funcion }), chat, duracion_ms: listo - inicio, ms_admision: msAdmision, ms_envio: listo - antesDeEnviar,
     };
     registrar(linea);
-    await cierre;
+    await Promise.all([cierre, aprender(turno, mensaje!, { ...respuesta, texto })]);
   } finally {
     dejarDeEscribir();
   }
@@ -341,10 +349,11 @@ export default {
     return vacia(200);
   },
 
-  /** El cron del reporte lo despacha y revisa las propuestas de apodos; cualquier otro revisa el inventario. Nunca lanza. */
+  /** El cron del reporte lo despacha, revisa las propuestas de apodos y manda la copia del modo aprendizaje; cualquier otro revisa el inventario. Nunca lanza. */
   async scheduled(controlador, env, ctx): Promise<void> {
     if (controlador.cron !== CRON_REPORTE) return ctx.waitUntil(revisarInventario(env));
     ctx.waitUntil(despacharReporte(env));
     ctx.waitUntil(revisarApodos(env));
+    ctx.waitUntil(copiaDelUltimoDia(env));
   },
 } satisfies ExportedHandler<Env>;

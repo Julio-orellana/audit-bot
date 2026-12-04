@@ -16,9 +16,9 @@ El modelo **no se reentrena**: es el de OpenAI o Anthropic tal cual. Lo que lo h
 | **Ejemplos en las instrucciones** | De 10 a 15 pares «pregunta → función» de este banco, para que el modelo vea el estilo | `bot/src/textos.ts` |
 | **Banco de pruebas** (§4 a §7) | Cada variante se corre contra la base de pruebas. Si el bot elige mal la función o los parámetros, se corrige el diccionario o las instrucciones y se vuelve a correr. | `bot/banco/preguntas.json` |
 
-**Para que el bot siga aprendiendo** después de la entrega hace falta ver las preguntas reales que fallan. La spec prohíbe guardar el texto de las conversaciones, así que hay que decidir una de dos cosas:
+**Para que el bot siga aprendiendo** después de la entrega hace falta ver las preguntas reales que fallan. La spec prohíbe guardar el texto de las conversaciones, así que había dos opciones. **Julio eligió la A (4/12/2026): es 008.**
 
-- **A.** Un «modo aprendizaje» solo durante las 2 semanas de prueba, con permiso de los dueños. Guarda las preguntas, no las respuestas, en un lugar privado, y se borran al terminar.
+- **A.** Un «modo aprendizaje» solo durante la semana de prueba, con permiso de los dueños. Guarda las preguntas, no las respuestas, en un lugar privado, y se borran al terminar.
 - **B.** Sin modo aprendizaje: los dueños le reenvían a Julio por WhatsApp las preguntas que el bot no entendió.
 
 ## 2. Diccionario: productos y categorías

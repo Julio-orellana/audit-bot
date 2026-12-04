@@ -287,11 +287,13 @@ export async function bajarArchivo(
 }
 
 /** Un archivo con un texto corto. `false` si Telegram no confirmó que lo entregó. Nunca lanza. */
-export async function enviarArchivo(env: Env, chatId: number, nombre: string, contenido: string, texto: string, plazo: Plazo): Promise<boolean> {
+export async function enviarArchivo(
+  env: Env, chatId: number, nombre: string, contenido: string, texto: string, plazo: Plazo, tipo = "application/json",
+): Promise<boolean> {
   const cuerpo = new FormData();
   cuerpo.append("chat_id", String(chatId));
   cuerpo.append("caption", comillasRectas(texto));
-  cuerpo.append("document", new Blob([contenido], { type: "application/json" }), nombre);
+  cuerpo.append("document", new Blob([contenido], { type: tipo }), nombre);
   return await llamar(env, "sendDocument", cuerpo, plazo) !== null;
 }
 

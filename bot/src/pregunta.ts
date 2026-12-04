@@ -89,6 +89,9 @@ export interface RespuestaPregunta {
   aclaracion?: Opcion[];
   /** El PDF que pidió el dueño, ya validado. Lo pide `index.ts` (`pdf.ts`), que pone también el texto. */
   pdf?: PedidoPdf;
+  /** Para el modo aprendizaje (008): qué herramientas eligió el bot, sin resultados, y si el mensaje eligió una opción. */
+  consultas?: { funcion: string; parametros: unknown }[];
+  eligio?: boolean;
   /**
    * Lo que se guarda o se cierra sin que el dueño lo espere: la conexión, el gasto real y la
    * última consulta. Ya está en marcha; `index.ts` lo espera después de enviar. Nunca falla.
@@ -463,7 +466,10 @@ export async function responderPregunta(
 
   const antesDeRevisar = reloj();
   const respuesta = await redactarRespuesta();
-  return { ...respuesta, registro: { ...respuesta.registro, ms_guarda: reloj() - antesDeRevisar }, cierre: Promise.all(tareas) };
+  return {
+    ...respuesta, registro: { ...respuesta.registro, ms_guarda: reloj() - antesDeRevisar }, cierre: Promise.all(tareas),
+    consultas: conversacion.ejecuciones.map((e) => ({ funcion: e.nombre, parametros: e.argumentos })), eligio: elegidas !== null,
+  };
 
   /** Con la conversación terminada: qué se le contesta al dueño. Solo espera si hay que insistir por un PDF. */
   async function redactarRespuesta(): Promise<Omit<RespuestaPregunta, "cierre">> {

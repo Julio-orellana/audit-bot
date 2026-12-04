@@ -26,6 +26,7 @@ Worker de Cloudflare que atiende a los dueños por Telegram: recibe la pregunta,
 | `src/pdf.ts` y `src/firma.ts` | PDF a pedido (005): topes, firma y disparo de `pdf-a-pedido.yml` (abajo, «PDF a pedido») |
 | `src/catalogo/` | Apodos (004): propuesta, aprobación con botones, uso y respaldo (abajo, «Apodos») |
 | `src/voz.ts` y `src/transcripcion.ts` | Notas de voz (007): transcripción, confirmación con botones y corrección (abajo, «Notas de voz») |
+| `src/aprendizaje.ts` | Modo aprendizaje (008): guarda cifradas las preguntas que salieron mal, durante la prueba (abajo, «Modo aprendizaje») |
 | `banco/` | Banco de preguntas para elegir el modelo, y banco de voz |
 
 ## Pruebas
@@ -313,6 +314,31 @@ gh secret set BOT_INTERNO_URL                                              # htt
 ```
 
 Sin esos dos secretos en GitHub, el flujo no llama al bot y no avisa nada. El modelo es `gpt-6.1-terra`; para cambiarlo se define `MODELO_PROPUESTA` en `wrangler.toml`. Usa `OPENAI_API_KEY`.
+
+## Modo aprendizaje (008)
+
+Durante la semana de prueba, y con permiso de los dueños, el bot guarda cifradas las preguntas que salieron mal. Nunca guarda sus respuestas. Qué entra y qué no: `spec/features/008-modo-aprendizaje/spec.md`.
+
+**Encenderlo.** Sin el secreto o sin la fecha, está apagado:
+
+```bash
+openssl rand -hex 32                                                         # el valor del secreto
+npx --no-install wrangler secret put APRENDIZAJE_SECRETO --env produccion    # lo pide en la terminal
+# En wrangler.toml, [env.produccion.vars]: APRENDIZAJE_HASTA = "AAAA-MM-DD", el último día de la prueba
+npx --no-install wrangler deploy --env produccion
+```
+
+Para comprobarlo, escriba `/aprendizaje` desde el chat de administrador: dice hasta qué día está encendido. El saludo y la ayuda llevan el aviso para los dueños.
+
+**Leer la copia.** Llega sola a las 6:47 a. m. del día de `APRENDIZAJE_HASTA`, y cuando escriba `/aprendizaje`. Lo de ese último día todavía no está en la copia automática: pídala otra vez al día siguiente. Funciona solo en el chat de `TELEGRAM_CHAT_ID_ADMIN`, que además tiene que estar en `TELEGRAM_CHAT_IDS`. Esas frases son de los dueños: no van al repositorio tal cual.
+
+**Borrar.** Cada entrada se borra sola a los 7 días y, como máximo, al terminar el segundo día después de la fecha. `/aprendizaje borrar` borra todo al momento.
+
+**Apagarlo.** Se apaga solo después de la fecha. Al terminar la prueba, o para apagarlo antes:
+
+1. Borre el secreto: `npx --no-install wrangler secret delete APRENDIZAJE_SECRETO --env produccion`. Cloudflare guarda 30 días de historial de los Durable Objects; sin el secreto, lo que quede ahí no se puede leer.
+2. Borre del chat de Telegram los archivos que recibió: no se borran solos.
+3. Deje `APRENDIZAJE_HASTA = ""` en el siguiente despliegue.
 
 ## Seguridad: auditoría A2 (29/11/2026)
 

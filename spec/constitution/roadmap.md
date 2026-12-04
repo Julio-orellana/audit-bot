@@ -10,7 +10,7 @@ Al final del día 7, los dueños reciben el PDF diario y le pueden hacer al bot 
 | 002: **solo el PDF diario** | Resúmenes semanal y mensual |
 | 003: 6 funciones, diccionario base (banco §2–§3), períodos coloquiales, guarda de cifras, topes, seguridad y modelo elegido con el **banco núcleo** (~80 casos) | Banco completo (~200 casos) y ajuste fino |
 | 004-a: aviso diario de productos nuevos o cambiados | 004-b: propuesta de apodos y aprobación con botones |
-| Guía de una página para los dueños | Modo aprendizaje (si se decide) |
+| Guía de una página para los dueños | 008: modo aprendizaje |
 
 ## Quién hace qué
 
@@ -50,7 +50,8 @@ Al final del día 7, los dueños reciben el PDF diario y le pueden hacer al bot 
 - Resúmenes semanal y mensual (002).
 - 004-b: propuesta de apodos y aprobación con botones.
 - Banco completo (~200 casos) y ajuste fino.
-- `compras` (si se aprueba) y modo aprendizaje (si se decide).
+- `compras` (si se aprueba).
+- 008: modo aprendizaje, durante la semana de prueba (decisión de Julio, 4/12/2026).
 - Ajustes de lenguaje que pidan los dueños.
 
 ## Sprint 3 (semana 3)

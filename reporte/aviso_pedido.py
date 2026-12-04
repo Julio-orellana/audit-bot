@@ -29,6 +29,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TextIO
 
 from reporte import firma
+from reporte.comillas import rectas
 
 
 @dataclass(frozen=True)
@@ -172,7 +173,7 @@ def main(
         chat = None  # sin el secreto no se sabe qué chat fue: solo se entera Julio
 
     def enviar(destino: str, texto: str) -> bool:
-        datos = urllib.parse.urlencode({"chat_id": destino, "text": texto}).encode()
+        datos = urllib.parse.urlencode({"chat_id": destino, "text": rectas(texto)}).encode()
         url = f"{API}/bot{entorno.get('TELEGRAM_BOT_TOKEN', '')}/sendMessage"
         with abrir_url(url, data=datos, timeout=TIEMPO_LIMITE_S) as respuesta:
             return confirmado(respuesta)

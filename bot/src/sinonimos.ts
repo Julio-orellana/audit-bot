@@ -94,13 +94,13 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
   {
     frases: normalizadas("gallo de litro", "gallo litro", "gallo de a litro", "litro de gallo", "gallo grande"),
     productos: [n("Gallo litro")],
-    nota: "Es otro producto: nunca se suma a «gallo».",
+    nota: 'Es otro producto: nunca se suma a "gallo".',
   },
   {
     frases: normalizadas("litro"),
     productos: [n("Gallo litro")],
     cedeAnteOtroProducto: true,
-    nota: "Es otro producto: nunca se suma a «gallo».",
+    nota: 'Es otro producto: nunca se suma a "gallo".',
   },
   {
     frases: normalizadas("corona", "coronita", "coronitas"),
@@ -110,7 +110,7 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
   {
     frases: normalizadas("modelo", "modelita"),
     productos: [n("MODELO")],
-    nota: "«michelada modelo» no descuenta Modelo (§9.3).",
+    nota: '"michelada modelo" no descuenta Modelo (§9.3).',
   },
   { frases: normalizadas("tecate"), productos: [n("tecate")] },
   { frases: normalizadas("dorada"), productos: [n("dorada")] },
@@ -118,7 +118,7 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
     frases: normalizadas("cabro"),
     productos: [n("cabro extra"), n("cabro reserva")],
     ambiguo: true,
-    nota: "«cabro» a secas: preguntar si Extra o Reserva.",
+    nota: '"cabro" a secas: preguntar si Extra o Reserva.',
   },
   { frases: normalizadas("cabro extra"), productos: [n("cabro extra")] },
   { frases: normalizadas("cabro reserva"), productos: [n("cabro reserva")] },
@@ -131,7 +131,7 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
     categorias: ["Cubetazos"],
     cedeAnteSuProducto: true,
     nota:
-      "«cubetazos de Corona» es solo ese producto, no la categoría. «cubetazos y coronas» " +
+      '"cubetazos de Corona" es solo ese producto, no la categoría. "cubetazos y coronas" ' +
       "son las dos cosas.",
   },
   {
@@ -139,14 +139,14 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
     productos: [n("michelada")],
     ambiguo: true,
     presentacion: true,
-    nota: "Productos «michelada …» y «Michelada gallo». Si no dice de qué cerveza, se dan todas por separado.",
+    nota: 'Productos "michelada …" y "Michelada gallo". Si no dice de qué cerveza, se dan todas por separado.',
   },
   {
     frases: normalizadas("picosita", "picositas"),
     productos: [n("picosita")],
     ambiguo: true,
     presentacion: true,
-    nota: "Productos «picosita …» y «PICOSITAS». Ídem.",
+    nota: 'Productos "picosita …" y "PICOSITAS". Ídem.',
   },
   {
     // «licor» es el nombre de la categoría, como «cerveza» el de Cervezas: sin la pista se
@@ -179,20 +179,20 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
   {
     frases: normalizadas("agua", "aguas", "agüita", "refresco", "gaseosa", "soda"),
     categorias: ["Gaseosas"],
-    nota: "En Guatemala «agua» suele ser gaseosa. Incluye «gaseosa personaL» (Gaseosa trabajador).",
+    nota: 'En Guatemala "agua" suele ser gaseosa. Incluye "gaseosa personaL" (Gaseosa trabajador).',
   },
   {
     frases: normalizadas("marinero"),
     productos: [n("MARINERO GRANDE"), n("MARINERO PEQUEÑO")],
     ambiguo: true,
-    nota: "También la promoción «marinero grande» (§9.2): hay dos con ese nombre.",
+    nota: 'También la promoción "marinero grande" (§9.2): hay dos con ese nombre.',
   },
   { frases: normalizadas("Red Bull", "energizante"), productos: [n("RED BULL")] },
   { frases: normalizadas("limonada"), productos: [n("LIMONADA")] },
   {
     frases: normalizadas("cigarro", "cigarros", "puro", "cajetilla", "caja de cigarros", "Marlboro"),
     productos: [n("Cigarro")],
-    nota: "Incluye cajas ×20. «puro» delante de un nombre («un puro gallo», «puro Bacardí») es «solo», no un cigarro.",
+    nota: 'Incluye cajas ×20. "puro" delante de un nombre ("un puro gallo", "puro Bacardí") es "solo", no un cigarro.',
   },
   {
     frases: normalizadas("comida", "cocina", "platos"),
@@ -207,13 +207,13 @@ export const SINONIMOS_PRODUCTOS: readonly EntradaProducto[] = [
   {
     frases: normalizadas("ceviche", "ceviches", "cevichito"),
     categorias: ["Ceviches"],
-    nota: "«ceviche» a secas: todos los tamaños por separado.",
+    nota: '"ceviche" a secas: todos los tamaños por separado.',
   },
   { frases: normalizadas("taco", "tacos"), categorias: ["Tacos"] },
   {
     frases: normalizadas("mariscos", "camarones", "pulpo"),
     categorias: ["MARISCOS"],
-    nota: "O el producto que nombren; «camarones» coincide con varios: se listan.",
+    nota: 'O el producto que nombren; "camarones" coincide con varios: se listan.',
   },
   { frases: normalizadas("hamburguesa", "burger"), productos: [n("HAMBURGUESA ESPECIAL"), n("HAMBURGUESA TRADICIONAL")], ambiguo: true },
   {
@@ -359,7 +359,7 @@ const PERIODOS_FIJOS: readonly EntradaPeriodo[] = [
   {
     frases: normalizadas("anoche", "ayer"),
     periodo: { tipo: "ayer" },
-    nota: "«anoche» es el día calendario de ayer (D1 = A); se aclara si hubo ventas después de medianoche.",
+    nota: '"anoche" es el día calendario de ayer (D1 = A); se aclara si hubo ventas después de medianoche.',
   },
   { frases: normalizadas("antier", "anteayer"), periodo: { tipo: "hace_n_dias", n: 2 } },
   {

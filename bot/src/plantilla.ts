@@ -226,7 +226,7 @@ function perdidas(r: Objeto, c: Contexto): string[] {
     // El motivo de un faltante confirmado es una nota automática de Audit App, no algo
     // que escribió una persona: solo se muestra el de lo quebrado o vencido.
     const motivo = d.origen === "merma" ? texto(d.motivo) : null;
-    return unir(" | ", unir(" ", numero(d.cantidad), texto(d.producto)), dinero(d.costo), motivo ? `«${motivo}»` : origen);
+    return unir(" | ", unir(" ", numero(d.cantidad), texto(d.producto)), dinero(d.costo), motivo ? `"${motivo}"` : origen);
   }).filter((x) => x !== "");
   if (c.lista || detalle.length < MAX_RENGLONES - 1) {
     return [...conDesglose(primera, detalle, { ...c, lista: true }), ...(r.recortado === true ? ["Hay más; aquí va solo una parte."] : [])];
@@ -331,7 +331,7 @@ function pendientes(r: Objeto, c: Contexto): string[] {
     const que = (typeof e.tipo === "string" && TIPO_REVISAR[e.tipo]) || "Hay algo para revisar";
     const motivo = texto(e.motivo);
     lineas.push(punto(unir(": ", que, unir(" | ",
-      unir(" ", numero(e.cantidad), texto(e.producto)), dinero(e.monto), texto(e.quien), diaCorto(e.dia, c.hoy), motivo && `«${motivo}»`))));
+      unir(" ", numero(e.cantidad), texto(e.producto)), dinero(e.monto), texto(e.quien), diaCorto(e.dia, c.hoy), motivo && `"${motivo}"`))));
   }
   if (r.recortado === true) lineas.push("Hay más; aquí va solo una parte.");
   return lineas;
@@ -356,7 +356,7 @@ export function deError(error: Objeto): string | null {
     case "periodo_demasiado_largo":
       return "Son demasiados días para consultarlos de una vez. Pregunte por menos días.";
     case "rango_invertido": case "fecha_invalida": case "periodo_invalido":
-      return "No entendí las fechas. Escríbalas de nuevo, por ejemplo: «la semana pasada» o «en octubre».";
+      return 'No entendí las fechas. Escríbalas de nuevo, por ejemplo: "la semana pasada" o "en octubre".';
     case "categoria_desconocida": {
       const validas = Array.isArray(error.validas) ? error.validas.map(texto).filter(Boolean) : [];
       return validas.length > 0 ? `No conozco esa categoría. Las que hay: ${validas.join(", ")}.` : "No conozco esa categoría.";

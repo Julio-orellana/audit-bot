@@ -249,21 +249,26 @@ def senales(actuales: Catalogo) -> list[Senal]:
 # ------------------------------------------------------------------ texto del aviso (R2)
 
 
+def _c(nombre: str) -> str:
+    """Un nombre entre comillas rectas: ningún texto que vea alguien lleva comillas angulares (`mission.md`)."""
+    return f'"{nombre}"'
+
+
 def _n(p: Producto) -> str:
-    return f"«{p.nombre}»"
+    return _c(p.nombre)
 
 
 def _descuenta(p: Producto, lleva: str, descuenta: str) -> str:
     """De dónde salen sus existencias, en el tiempo verbal que den `lleva` y `descuenta`."""
     if not p.es_derivado:
         return f"{lleva} sus propias existencias"
-    return f"{descuenta} de «{p.producto_base}» (factor {p.factor})"
+    return f"{descuenta} de {_c(p.producto_base)} (factor {p.factor})"
 
 
 def frase_cambio(c: Cambio) -> str:
     p, antes = c.producto, c.antes
     if c.tipo == NUEVO:
-        base = (f"«{p.producto_base}» (factor {p.factor})" if p.es_derivado
+        base = (f"{_c(p.producto_base)} (factor {p.factor})" if p.es_derivado
                 else "es él mismo (lleva sus propias existencias)")
         apagado = "" if p.activo else " · está desactivado"
         return f"{_n(p)} · categoría: {p.categoria} · producto base: {base}{apagado}"
@@ -276,7 +281,7 @@ def frase_cambio(c: Cambio) -> str:
     if c.tipo == BASE:
         return (f"{_n(p)}: antes {_descuenta(antes, 'llevaba', 'descontaba')}; "
                 f"ahora {_descuenta(p, 'lleva', 'descuenta')}")
-    return f"{_n(p)} (descuenta de «{p.producto_base}»): el factor pasó de {antes.factor} a {p.factor}"
+    return f"{_n(p)} (descuenta de {_c(p.producto_base)}): el factor pasó de {antes.factor} a {p.factor}"
 
 
 def frase_senal(s: Senal) -> str:
@@ -289,9 +294,9 @@ def frase_senal(s: Senal) -> str:
     if s.tipo == DERIVADO_DE_DERIVADO:
         base = s.productos[1]
         return (f"Derivado de un derivado: {_n(p)} descuenta de {_n(base)}, "
-                f"que a su vez descuenta de «{base.producto_base}»")
+                f"que a su vez descuenta de {_c(base.producto_base)}")
     if s.tipo == FACTOR_CERO:
-        return f"Factor 0: {_n(p)} no descuenta nada de «{p.producto_base}»"
+        return f"Factor 0: {_n(p)} no descuenta nada de {_c(p.producto_base)}"
     return f"Nombre con doble espacio: {_n(p)}"
 
 

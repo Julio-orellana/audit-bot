@@ -49,7 +49,7 @@ describe.each(PROVEEDORES)("modelo real del banco · %s", (proveedor) => {
     expect(String(proveedor === "openai" ? cuerpo.instructions : cuerpo.system))
       .toContain("calculadas por el servidor: miércoles 25 de noviembre de 2026, 10:00 a. m.");
     expect(mensajeRecibido(peticiones[0]!)).toContain("<mensaje_del_dueno>\n¿cuántas chelas hay?\n</mensaje_del_dueno>");
-    expect(mensajeRecibido(peticiones[0]!)).toContain("«chelas»: categorías Cervezas");
+    expect(mensajeRecibido(peticiones[0]!)).toContain('"chelas": categorías Cervezas');
     // Una llamada por turno: el banco compara una sola.
     if (proveedor === "openai") expect(cuerpo).toMatchObject({ store: false, parallel_tool_calls: false });
     else expect(cuerpo.tool_choice).toEqual({ type: "auto", disable_parallel_tool_use: true });

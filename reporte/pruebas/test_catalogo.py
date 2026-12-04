@@ -160,9 +160,9 @@ def test_ca1_producto_nuevo_con_su_categoria_y_su_base(con_lista):
     afirmar(con_lista(DOMINGO, filas=nuevas) == 0, "termina bien")
     aviso = con_lista.aviso()
     afirmar("Productos nuevos (2):" in aviso, "los cuenta")
-    afirmar("• «Michelada de prueba» · categoría: Preparadas de prueba · producto base: «Cerveza de prueba» "
+    afirmar('• "Michelada de prueba" · categoría: Preparadas de prueba · producto base: "Cerveza de prueba" '
             "(factor 1)" in aviso, "el que descuenta de otro, con su categoría, su base y su factor")
-    afirmar("• «Agua mineral de prueba» · categoría: Gaseosas de prueba · producto base: es él mismo "
+    afirmar('• "Agua mineral de prueba" · categoría: Gaseosas de prueba · producto base: es él mismo '
             "(lleva sus propias existencias)" in aviso, "el producto base, con su categoría")
     afirmar("2 cambios desde la revisión del sábado 28 de noviembre." in aviso, "desde cuándo")
 
@@ -181,10 +181,10 @@ def test_ca2_renombrar_desactivar_y_cambiar_el_factor(con_lista):
     afirmar(con_lista(DOMINGO, filas=cambiadas) == 0, "termina bien")
     aviso = con_lista.aviso()
     for esperado in (
-        "Cambiaron de nombre (1):\n• «Gaseosa de prueba» ahora se llama «Gaseosa de prueba 600 ml»",
-        "Se desactivaron (1):\n• «Jugo de prueba» · categoría: Bebidas de prueba",
+        'Cambiaron de nombre (1):\n• "Gaseosa de prueba" ahora se llama "Gaseosa de prueba 600 ml"',
+        'Se desactivaron (1):\n• "Jugo de prueba" · categoría: Bebidas de prueba',
         "Cambió el factor (cuánto descuenta de su producto base) (1):\n"
-        "• «Cubetazo de prueba» (descuenta de «Cerveza de prueba»): el factor pasó de 6 a 12",
+        '• "Cubetazo de prueba" (descuenta de "Cerveza de prueba"): el factor pasó de 6 a 12',
     ):
         afirmar(esperado in aviso, "renombrado, desactivado y factor")
     afirmar_igual(con_lista.registro_final(), "[reporte] catálogo: 3 cambios, 0 señales\n", "el registro")
@@ -229,11 +229,11 @@ def test_las_frases_de_categoria_base_reactivado_y_eliminado(con_lista):
     con_lista(LUNES, filas=lista(p(1, "Cerveza de prueba", "Licores de prueba"),
                                  p(2, "Cubetazo de prueba", "Cubetazos de prueba"), JUGO))
     aviso = con_lista.aviso()
-    afirmar("• «Cerveza de prueba»: de Cervezas a Licores de prueba" in aviso, "categoría")
-    afirmar("• «Cubetazo de prueba»: antes descontaba de «Cerveza de prueba» (factor 6); "
+    afirmar('• "Cerveza de prueba": de Cervezas a Licores de prueba' in aviso, "categoría")
+    afirmar('• "Cubetazo de prueba": antes descontaba de "Cerveza de prueba" (factor 6); '
             "ahora lleva sus propias existencias" in aviso, "producto base")
-    afirmar("Se volvieron a activar (1):\n• «Jugo de prueba» · categoría: Bebidas de prueba" in aviso, "reactivado")
-    afirmar("Ya no aparecen en el catálogo (1):\n• «Gaseosa de prueba» · categoría: Bebidas de prueba" in aviso,
+    afirmar('Se volvieron a activar (1):\n• "Jugo de prueba" · categoría: Bebidas de prueba' in aviso, "reactivado")
+    afirmar('Ya no aparecen en el catálogo (1):\n• "Gaseosa de prueba" · categoría: Bebidas de prueba' in aviso,
             "eliminado")
 
 
@@ -309,13 +309,13 @@ def test_r3_el_aviso_dice_las_5_senales_aunque_no_haya_cambios(corrida):
     afirmar("Sin cambios desde la revisión del sábado 28 de noviembre." in aviso, "sin cambios")
     afirmar("Para corregir en Audit App (5). Se repiten cada día hasta que se corrijan:" in aviso, "son 5")
     for esperado in (
-        "• Nombres que solo cambian en mayúsculas o espacios: «Gaseosa de prueba» (Bebidas de prueba) y "
-        "«GASEOSA DE PRUEBA» (Promos de prueba)",
-        "• «Ron de prueba» parece licor y está en la categoría Cervezas",
-        "• Derivado de un derivado: «Combo de prueba» descuenta de «Cubetazo de prueba», que a su vez descuenta de "
-        "«Cerveza de prueba»",
-        "• Factor 0: «Vaso de prueba» no descuenta nada de «Cerveza de prueba»",
-        "• Nombre con doble espacio: «Taco de  prueba»",
+        '• Nombres que solo cambian en mayúsculas o espacios: "Gaseosa de prueba" (Bebidas de prueba) y '
+        '"GASEOSA DE PRUEBA" (Promos de prueba)',
+        '• "Ron de prueba" parece licor y está en la categoría Cervezas',
+        '• Derivado de un derivado: "Combo de prueba" descuenta de "Cubetazo de prueba", que a su vez descuenta de '
+        '"Cerveza de prueba"',
+        '• Factor 0: "Vaso de prueba" no descuenta nada de "Cerveza de prueba"',
+        '• Nombre con doble espacio: "Taco de  prueba"',
     ):
         afirmar(esperado in aviso, "cada señal con su frase")
     afirmar_igual(corrida.registro_final(), "[reporte] catálogo: 0 cambios, 5 señales\n", "el registro")
@@ -385,7 +385,7 @@ def test_un_aviso_largo_sale_en_varios_mensajes_sin_perder_lineas(con_lista):
     partes = con_lista.textos()
     afirmar(len(partes) > 1 and all(len(t) <= 4096 for t in partes), "varios mensajes que caben")
     junto = "\n".join(partes)
-    afirmar(all(junto.count(f"número {i:03d}»") == 1 for i in range(150)), "cada producto, una vez")
+    afirmar(all(junto.count(f'número {i:03d}"') == 1 for i in range(150)), "cada producto, una vez")
 
 
 def test_partir_corta_una_linea_que_no_cabe():

@@ -595,14 +595,14 @@ describe("plantilla de respaldo", () => {
   test("pérdidas y para revisar", () => {
     // El motivo de la base va en una sola línea.
     expect(con("perdidas", PERDIDAS)).toBe(
-      "Ayer se perdieron Q120:\n• 4 Gallo | Q48 | «merma: se cayó la caja»\n• 6 Gallo | Q72 | faltó en el conteo");
+      'Ayer se perdieron Q120:\n• 4 Gallo | Q48 | "merma: se cayó la caja"\n• 6 Gallo | Q72 | faltó en el conteo');
     const muchas = { ...PERDIDAS, detalle: [...PERDIDAS.detalle, ...PERDIDAS.detalle] };
     expect(con("perdidas", muchas)).toBe("Ayer se perdieron Q120.\nQuebrado o vencido: Q48 | Faltó en el conteo: Q72");
     expect(con("perdidas", muchas, HOY, { lista: true }).split("\n")).toHaveLength(5);
     expect(con("perdidas", { ...PERDIDAS, total_filas: 0 })).toBe("Ayer no se perdió nada.");
     expect(con("pendientes_revision", PENDIENTES)).toBe([
       "Hay 2 cosas para revisar:",
-      "• Se borró una venta: 2 Gallo | Q50 | Luis | ayer | «se equivocó»",
+      '• Se borró una venta: 2 Gallo | Q50 | Luis | ayer | "se equivocó"',
       "• Faltó en el conteo y todavía no se ha revisado: 3 Gallo lata | Q36 | Ana | ayer",
       "Datos hasta las 11:48 p. m. de ayer.",
     ].join("\n"));

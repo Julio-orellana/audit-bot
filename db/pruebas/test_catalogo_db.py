@@ -89,8 +89,8 @@ def test_ca1_ca2_ca3_nuevo_y_despues_renombrar_desactivar_y_factor(bar, dias):
     codigo, avisos = dias(2)
     afirmar(codigo == 0 and len(avisos) == 1, "día 2: un aviso")
     for esperado in (
-        "• «Cubeta nueva de prueba» · categoría: Cubetas de prueba · producto base: «Gallo» (factor 12)",
-        "• «Bebida nueva de prueba» · categoría: Cubetas de prueba · producto base: es él mismo "
+        '• "Cubeta nueva de prueba" · categoría: Cubetas de prueba · producto base: "Gallo" (factor 12)',
+        '• "Bebida nueva de prueba" · categoría: Cubetas de prueba · producto base: es él mismo '
         "(lleva sus propias existencias)",
     ):
         afirmar(esperado in avisos[0], "CA-1: con su categoría y su base")
@@ -107,9 +107,9 @@ def test_ca1_ca2_ca3_nuevo_y_despues_renombrar_desactivar_y_factor(bar, dias):
     codigo, avisos = dias(4)
     afirmar(codigo == 0 and len(avisos) == 1, "día 4: un aviso")
     for esperado in (
-        "• «Bebida renombrada de prueba» ahora se llama «Bebida final de prueba»",
-        "Se desactivaron (1):\n• «Para apagar de prueba» · categoría: Cubetas de prueba",
-        "• «Cubeta nueva de prueba» (descuenta de «Gallo»): el factor pasó de 24 a 6",
+        '• "Bebida renombrada de prueba" ahora se llama "Bebida final de prueba"',
+        'Se desactivaron (1):\n• "Para apagar de prueba" · categoría: Cubetas de prueba',
+        '• "Cubeta nueva de prueba" (descuenta de "Gallo"): el factor pasó de 24 a 6',
     ):
         afirmar(esperado in avisos[0], "CA-2")
     afirmar_igual(dias.registro, "[reporte] catálogo: 3 cambios, 0 señales\n", "registro del día 4")
@@ -129,15 +129,25 @@ def test_r3_las_5_senales_con_los_datos_de_la_base(bar, dias):
     codigo, avisos = dias(2)
     afirmar(codigo == 0 and len(avisos) == 1, "un aviso")
     for esperado in (
-        "«Gallo» (Cervezas) y «GALLO» (Promos de prueba)",
-        "• «Ron de prueba» parece licor y está en la categoría Cervezas",
-        "• Derivado de un derivado: «Combo de prueba» descuenta de «Cubetazo gallo», que a su vez descuenta de "
-        "«Gallo»",
-        "• Factor 0: «Vaso de prueba» no descuenta nada de «Gallo»",
-        "• Nombre con doble espacio: «Taco de  prueba»",
+        '"Gallo" (Cervezas) y "GALLO" (Promos de prueba)',
+        '• "Ron de prueba" parece licor y está en la categoría Cervezas',
+        '• Derivado de un derivado: "Combo de prueba" descuenta de "Cubetazo gallo", que a su vez descuenta de '
+        '"Gallo"',
+        '• Factor 0: "Vaso de prueba" no descuenta nada de "Gallo"',
+        '• Nombre con doble espacio: "Taco de  prueba"',
     ):
         afirmar(esperado in avisos[0], "cada señal")
     afirmar_igual(dias.registro, "[reporte] catálogo: 5 cambios, 5 señales\n", "registro")
+
+
+def test_regla_del_proyecto_un_nombre_con_comillas_angulares_llega_con_rectas(bar, dias):
+    """`spec/constitution/mission.md`: lo que alguien escribió en Audit App no llega con comillas angulares."""
+    dias(1)
+    ay.producto(bar, "Cerveza \u00abespecial\u00bb de prueba", CERVEZAS)
+    codigo, avisos = dias(2)
+    afirmar(codigo == 0 and len(avisos) == 1, "un aviso")
+    afirmar('\u2022 "Cerveza "especial" de prueba" \u00b7 categoría: Cervezas' in avisos[0], "con comillas rectas")
+    afirmar("\u00ab" not in avisos[0] and "\u00bb" not in avisos[0], "sin comillas angulares")
 
 
 def test_lista_danada_se_regenera_desde_la_base_sin_avisar_cambios(bar, dias):

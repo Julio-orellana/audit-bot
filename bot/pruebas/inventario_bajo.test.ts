@@ -611,6 +611,21 @@ describe.skipIf(!base.PRUEBAS_BASE_ADMIN)("contra Postgres", () => {
     });
   });
 
+  test("regla del proyecto: un nombre que trae comillas angulares de la base llega con comillas rectas", async () => {
+    const red = simularRed();
+    // Como lo escribiría alguien en Audit App.
+    await cliente.query("UPDATE public.inventario_producto SET nombre = 'Cerveza «Uno» de «barril»' WHERE id = $1", [PRODUCTO]);
+    await carga(PRODUCTO, 100, "11:00:00");
+    await venta(PRODUCTO, 84, "12:00:00");
+    await revisar();
+    await venta(PRODUCTO, 16, "13:00:00");
+    await revisar();
+    const enviados = red.recibidos.map((e) => e.text);
+    expect(enviados.slice(0, 1)).toEqual(['⚠️ INVENTARIO BAJO\nCerveza "Uno" de "barril": quedan 16 de 100 (16 %).\nRecomiendo comprar más mercancía.']);
+    expect(enviados).toHaveLength(4);
+    for (const texto of enviados) expect(texto).not.toMatch(/[«»]/);
+  });
+
   test("CA-6: lo que se vende en una presentación descuenta de su base", async () => {
     const red = simularRed();
     await carga(PRODUCTO, 100, "11:00:00");

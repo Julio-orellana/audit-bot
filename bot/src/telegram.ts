@@ -106,6 +106,16 @@ export function partirMensaje(texto: string, limite = LIMITE_MENSAJE): string[] 
  */
 export type ResultadoEnvio = { ok: true } | { ok: false; http?: number; sinTiempo?: true; rechazado?: true };
 
+/**
+ * Regla del proyecto (`spec/constitution/mission.md`): ningún texto que vea el usuario lleva
+ * comillas angulares (U+00AB y U+00BB); se usan comillas rectas. Los textos fijos ya no las
+ * traen. Esta es la última protección, para lo que no escribe este código: un motivo o un
+ * nombre escrito en Audit App, o lo que redacte el modelo.
+ */
+export function comillasRectas(texto: string): string {
+  return texto.replace(/[\u00ab\u00bb]/g, '"');
+}
+
 /** Lo más que espera un `sendMessage`. */
 export const TIEMPO_ENVIO_MS = 10_000;
 /** Bytes que se leen de la respuesta de Telegram: su JSON de un mensaje enviado es mucho más corto. */
@@ -161,11 +171,14 @@ export interface Plazo {
  *
  * Un trozo consta como enviado solo con HTTP 2xx y `ok: true` en el JSON (A4b-14). Un 200 con
  * `ok: false`, con otro cuerpo o sin cuerpo no es una entrega.
+ *
+ * Es el único lugar por donde el bot le escribe a alguien: aquí se cambian las comillas
+ * angulares que pudiera traer el texto (`comillasRectas`).
  */
 export async function enviarMensaje(env: Env, chatId: number, texto: string, plazo?: Plazo): Promise<ResultadoEnvio> {
   const url = `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`;
   const reloj = plazo?.reloj ?? Date.now;
-  for (const trozo of partirMensaje(texto)) {
+  for (const trozo of partirMensaje(comillasRectas(texto))) {
     const tiempo = plazo === undefined ? TIEMPO_ENVIO_MS : Math.min(TIEMPO_ENVIO_MS, Math.floor(plazo.vence - reloj()));
     if (tiempo <= 0) return { ok: false, sinTiempo: true };
     let respuesta: Response;

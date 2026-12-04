@@ -115,14 +115,22 @@ export function estadoPdf(hora: string, nombres: readonly string[], periodo: str
     "Suele llegar en uno o dos minutos; si en 5 minutos no le llega, pídamelo de nuevo.";
 }
 
+function listaConO(nombres: readonly string[]): string {
+  const limpios = nombres.map((n) => n.replace(/\s+/g, " ").trim());
+  return limpios.length > 1 ? `${limpios.slice(0, -1).join(", ")} o ${limpios.at(-1)}` : limpios.join("");
+}
+
 /**
  * La pregunta de una aclaración entre productos, escrita por el servidor con los nombres
  * del catálogo de las mismas opciones que guarda (A2-07 y A2-16): «¿De cuál: Gallo o Gallo lata?».
  */
 export function preguntaEntreProductos(nombres: readonly string[]): string {
-  const limpios = nombres.map((n) => n.replace(/\s+/g, " ").trim());
-  const lista = limpios.length > 1 ? `${limpios.slice(0, -1).join(", ")} o ${limpios.at(-1)}` : limpios.join("");
-  return `¿De cuál: ${lista}? Puede contestar con el nombre o "${limpios.length === 2 ? "los dos" : "todos"}".`;
+  return `¿De cuál: ${listaConO(nombres)}? Puede contestar con el nombre o "${nombres.length === 2 ? "los dos" : "todos"}".`;
+}
+
+/** Lo que buscó no existe: los nombres del catálogo que más se le parecen. `conElNombre`: basta con contestar uno. */
+export function quisoDecir(nombres: readonly string[], conElNombre: boolean): string {
+  return `No encuentro ese nombre. ¿Quiso decir ${listaConO(nombres)}?${conElNombre ? "" : " Escríbame la pregunta completa con ese nombre."}`;
 }
 
 // ------------------------------------------------------------------ intenciones cerradas (A2-16)

@@ -50,10 +50,11 @@ import { registrar, type Registro } from "./registro";
 import { detallePedido, respuestaDirecta } from "./respuesta_directa";
 import { claveUltima, dejarPdfPendiente, guardarUltima, leerUltimaConHora } from "./seguimiento";
 import { buscarSinonimos, formatoPedido, pidePdf } from "./sinonimos";
+import { sugerir, type Sugerencia } from "./sugerencias";
 import type { Plazo } from "./telegram";
 import {
   busquedasDelDiccionario, instrucciones, INTENCIONES, intencionCerrada, mensajeDeOpcionElegida, mensajeParaModelo,
-  noDisponible, preguntaEntreProductos, sinMarkdown, sinPalabrasProhibidas, TEXTOS,
+  noDisponible, preguntaEntreProductos, quisoDecir, sinMarkdown, sinPalabrasProhibidas, TEXTOS,
 } from "./textos";
 import { costoUsd, liquidarGasto, type Reserva, type Topes } from "./topes";
 
@@ -159,6 +160,9 @@ export function textoVisible(textoDelModelo: string): string {
 
 /** Lo más que se espera la búsqueda previa; si no alcanza, el modelo busca como antes. */
 export const BUSQUEDA_PREVIA_MS = 3_000;
+
+/** Lo más que se espera por los nombres parecidos; sin ellos, se contesta como antes. */
+const SUGERENCIA_MS = 3_000;
 
 /**
  * La búsqueda previa (ronda 0): si las pistas del diccionario dicen «busque «X»» y no son
@@ -345,6 +349,8 @@ export async function responderPregunta(
   let texto = "";
   /** Las opciones de una aclaración nueva, ya validadas. `undefined`: el modelo no mandó bloque. */
   let aclaracion: Opcion[] | null | undefined;
+  /** Lo que nombró no existe: los nombres parecidos. */
+  let sugerencia: Sugerencia | null = null;
   let msPrevia = 0;
   /** ¿El modelo puede pedir un PDF en este mensaje? */
   let ofrecePdf = false;
@@ -413,6 +419,9 @@ export async function responderPregunta(
       // Entre productos, cada producto_id tiene que haber salido en buscar_productos de esta conversación.
       aclaracion = leidas === null ? null
         : await oNada(opcionesParaGuardar(leidas, contexto, productosEncontrados(conversacion)), vence - reloj());
+    }
+    if (elegidas === null && !aclaracion && !ofrecePdf && conversacion.error === undefined) {
+      sugerencia = await oNada(sugerir(pregunta, conversacion.ejecuciones, contexto), Math.min(SUGERENCIA_MS, vence - reloj()));
     }
   } finally {
     if (lector !== null) {
@@ -546,6 +555,16 @@ export async function responderPregunta(
     // cifras («1`2» → «12») y lo revisado no puede ser distinto de lo enviado (A2-02).
     const visible = textoVisible(texto);
 
+    // ---- Lo que nombró no existe. Un «solo consulto» o un saludo siguen su camino.
+    const intencion = intencionCerrada(visible);
+    if (sugerencia !== null && (intencion === null || intencion === "ACLARAR")) {
+      const { nombres, opciones } = sugerencia;
+      return {
+        texto: sinPalabrasProhibidas(quisoDecir(nombres, opciones !== null)), registro: { ...registro, funcion: "aclarar" },
+        ...(opciones === null ? {} : { aclaracion: opciones }),
+      };
+    }
+
     // ---- Todas las consultas dieron error (A2-16): no hay ningún dato, así que el modelo no
     // redacta. El texto sale del código del error; el último es el que el modelo no pudo corregir.
     const fallidas = errores(conversacion.ejecuciones);
@@ -554,7 +573,6 @@ export async function responderPregunta(
 
     // ---- Intención cerrada (A2-16): el modelo eligió una clave y el texto es del servidor.
     // Una clave nunca se envía tal cual, se haya consultado o no.
-    const intencion = intencionCerrada(visible);
     if (intencion !== null) {
       const { texto: clave, funcion } = INTENCIONES[intencion];
       const formato = intencion === "NO_DISPONIBLE" ? formatoPedido(pregunta) : null;

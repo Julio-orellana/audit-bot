@@ -103,7 +103,7 @@ export function pideLoAnteriorEnPdf(texto: string): boolean {
 
 type DelPdf = { producto_ids: number[] | null; categorias: string[] | null; periodo: PeriodoModelo };
 
-const SIN_PARTES = { n: null, dia_semana: null, mes: null, anio: null, desde: null, hasta: null };
+export const SIN_PARTES = { n: null, dia_semana: null, mes: null, anio: null, desde: null, hasta: null };
 const fecha = (iso: string) => {
   const [anio, mes, dia] = iso.split("-").map(Number) as [number, number, number];
   return { dia, mes, anio };

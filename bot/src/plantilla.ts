@@ -366,9 +366,23 @@ export function deError(error: Objeto): string | null {
       const validas = Array.isArray(error.validas) ? error.validas.map(texto).filter(Boolean) : [];
       return validas.length > 0 ? `No conozco esa categoría. Las que hay: ${validas.join(", ")}.` : "No conozco esa categoría.";
     }
+    case "categoria_dudosa":
+      return categoriaDudosa(error);
     default:
       return null;
   }
+}
+
+/**
+ * La pregunta que hace el servidor cuando no queda claro qué categorías abarca lo que pidió el
+ * dueño (A5-09). Dice las dos lecturas con los nombres del catálogo y cómo escribir cada una.
+ */
+function categoriaDudosa(error: Objeto): string {
+  const [solo, tambien] = [error.solo, error.tambien].map((lista) => (Array.isArray(lista) ? lista.map(texto).filter(Boolean) : []));
+  if (solo!.length === 0 || tambien!.length === 0) return "No me quedó claro de qué categoría. Escríbamela con su nombre.";
+  const [a, b] = [solo!.join(" y "), tambien!.join(" y ")];
+  return `No me quedó claro si quiere solo ${a} o también ${b}. ` +
+    `Escríbalo así: "${a.toLowerCase()} sin ${b.toLowerCase()}" o "${a.toLowerCase()} y ${b.toLowerCase()}".`;
 }
 
 // ------------------------------------------------------------------ la plantilla

@@ -193,6 +193,15 @@ export async function busquedaPrevia(
   return (hechas ?? []).filter((e) => codigoDeError(e.resultado) === undefined);
 }
 
+/**
+ * La pregunta acota las categorías y no queda claro cómo (A5-09, `herramientas/categorias.ts`):
+ * el servidor pregunta en lugar de consultar. Devuelve el error de esa llamada, si lo hubo.
+ */
+export function categoriaDudosa(ejecuciones: readonly Ejecucion[]): Resultado | null {
+  const dudosa = ejecuciones.find((e) => codigoDeError(e.resultado) === "categoria_dudosa");
+  return dudosa === undefined ? null : dudosa.resultado.error as Resultado;
+}
+
 /** ¿El diccionario ya ve que habrá que consultar la base? Un saludo no la toca. */
 function hablaDeDatos(pregunta: string): boolean {
   return buscarSinonimos(pregunta).some((c) => c.clase === "producto" || (c.clase === "intencion" && c.entrada.funcion !== null));
@@ -398,6 +407,8 @@ export async function responderPregunta(
       redactar: (ejecuciones) => {
         // Con el PDF decidido, la conversación termina: el texto se pone abajo.
         if (finDePdf(ejecuciones) !== null) return "";
+        // No queda claro qué categorías abarca la pregunta: el modelo no puede corregirlo. Pregunta el servidor.
+        if (categoriaDudosa(ejecuciones) !== null) return "";
         return opciones.respuestaDirecta === false ? null
           : respuestaDirecta(elegidas === null ? pregunta : null, ejecuciones, hoy);
       },
@@ -503,6 +514,13 @@ export async function responderPregunta(
           ...(conversacion.errorHerramienta === undefined ? {} : { error_herramienta: conversacion.errorHerramienta }),
         },
       };
+    }
+
+    // ---- No quedó claro qué categorías abarca la pregunta (A5-09): se pregunta antes de consultar.
+    // Lo que se haya consultado con otra llamada no se envía: la respuesta sería a medias.
+    const dudosa = categoriaDudosa(conversacion.ejecuciones);
+    if (dudosa !== null) {
+      return { texto: sinPalabrasProhibidas(deError(dudosa) ?? TEXTOS.repetir), registro: { ...registro, funcion: "aclarar" } };
     }
 
     // Contestó a un PDF pendiente y no se entendió (ni pidió el PDF, ni consultó datos, ni dio un

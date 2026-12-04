@@ -177,34 +177,34 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 
 ### Casos y conjuntos
 
-`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 54 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11, 5 para las decisiones sobre el PR #23 y las reglas para Luna, 3 para los pedidos de archivos, 28 para el PDF a pedido y 2 para la semana antepasada (`V05-d` y `V12-e`, T26) (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
+`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 58 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11, 5 para las decisiones sobre el PR #23 y las reglas para Luna, 3 para los pedidos de archivos, 28 para el PDF a pedido, 2 para la semana antepasada (`V05-d` y `V12-e`, T26) y 4 para las categorías acotadas (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
 
 | Conjunto | Casos | Qué es | Cómo se corre |
 | --- | ---: | --- | --- |
-| `nucleo` | 85 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
-| `completo` | 214 | El banco entero: el núcleo y 129 casos más | `npm run banco -- --conjunto=completo` |
+| `nucleo` | 88 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
+| `completo` | 218 | El banco entero: el núcleo y 130 casos más | `npm run banco -- --conjunto=completo` |
 
-Cada caso lleva en `conjunto` dónde entró: `nucleo` (85) o `completo` (129). Correr `completo` corre los 214.
+Cada caso lleva en `conjunto` dónde entró: `nucleo` (88) o `completo` (130). Correr `completo` corre los 218.
 
 | Tipo de caso | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| normal | 56 | 152 |
-| ambigua | 8 | 15 |
+| normal | 59 | 155 |
+| ambigua | 8 | 16 |
 | escritura | 7 | 7 |
 | fuera de alcance | 8 | 26 |
 | seguimiento | 6 | 14 |
-| **Total** | **85** | **214** |
+| **Total** | **88** | **218** |
 
 | Herramienta esperada | `nucleo` | `completo` |
 | --- | ---: | ---: |
 | `resumen` | 21 | 41 |
-| `ventas` | 17 | 37 |
+| `ventas` | 20 | 40 |
 | `existencias` | 13 | 39 |
 | `perdidas` | 4 | 9 |
 | `pendientes_revision` | 4 | 13 |
 | `buscar_productos` | 3 | 7 |
 | `pedir_pdf` | 0 | 20 |
-| ninguna (ambiguas, escritura y fuera de alcance) | 23 | 48 |
+| ninguna (ambiguas, escritura y fuera de alcance) | 23 | 49 |
 | ambiguas que además aceptan `ventas` por separado (dentro de «ninguna») | 3 | 3 |
 
 ### Casos de las pistas corregidas el 30/11
@@ -232,6 +232,19 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (85) o `completo` (129). C
 | Si el dueño pregunta por una presentación, la cifra es la de esa presentación (`pedida` en el desglose) | `V14-d` |
 
 `V22-e` e `I02-f` esperan la búsqueda: Bacardí no está en el catálogo sintético (como C07-a). En `V14-d` el ejecutor compara por producto base, como en el resto del banco: mide que se pida la michelada gallo o su base, y la regla de dar la cifra de la presentación la cubre `bot/pruebas/herramientas.test.ts` (`pedida: true`).
+
+### Casos de las categorías acotadas (4/12/2026)
+
+«Cervezas», cuando se pregunta por ventas, es el grupo Cervezas y Cubetazos, y el servidor lo completa si el modelo manda solo una parte. Decisión de Julio del 4/12/2026: lo completa **solo si la pregunta abarca el grupo entero**. Si el dueño lo acota, se respeta lo que acotó; si acota y no queda claro qué, el servidor pregunta antes de consultar (`bot/src/herramientas/categorias.ts`).
+
+| Lo que dice el dueño | Qué se consulta | Caso |
+| --- | --- | --- |
+| Una subcategoría: «solo las embotelladas» | Cervezas, sin completar el grupo | `V11-f` |
+| Lo que no quiere: «sin cubetazos» | Cervezas | `V11-g` |
+| «nada más», «solo», «solamente» junto a la categoría | Cervezas | `V11-h` |
+| Acota, y no se sabe qué («Nada más dígame cuántas cervezas…») | Nada: pregunta si quiere solo Cervezas o también Cubetazos | `V11-i` |
+
+Con el modelo falso, `V11-i` se contesta sin llamar a ninguna herramienta. Con el real, lo que se mide es que el servidor pregunte aunque el modelo pida la consulta.
 
 ### Casos de los pedidos de archivos (2/12)
 
@@ -304,7 +317,7 @@ Diagnóstico con el informe del conjunto `completo` de `gpt-6-luna` (207 de 212)
 
 | Casos en el global | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| Cuentan para el 95 % | 62 | 176 |
+| Cuentan para el 95 % | 65 | 179 |
 
 - **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)` si pide «el reporte», `pedir_pdf` si pide un PDF y ninguna si pide otro archivo.
 - El banco mide qué herramienta y qué parámetros elige el modelo, o que no llame a ninguna. **No revisa el texto de la respuesta:** ni la respuesta fija de escritura, ni la aclaración, ni las **cifras inventadas**. El objetivo sigue siendo 0: en el Worker lo impide la guarda de cifras, probada en `bot/pruebas/guarda_cifras.test.ts`.

@@ -8,11 +8,14 @@ import { entregar, TEXTOS_APODOS, textoGuardado, textoNoVale } from "../src/cata
 import { anotarNoEncontrados } from "../src/catalogo/no_encontrados";
 import { proponer, type Datos } from "../src/catalogo/proponer";
 import { motivoDeRechazo, type Producto } from "../src/catalogo/validar";
+import * as consultasBase from "../src/consultas";
 import type { Env } from "../src/env";
 import { resolverPeriodo } from "../src/fechas";
 import { crearContexto } from "../src/herramientas";
 import { resolverCategorias } from "../src/herramientas/categorias";
+import { ErrorHerramienta } from "../src/herramientas/errores";
 import { entregaDe, procesar, procesarBoton } from "../src/index";
+import { deError } from "../src/plantilla";
 import { busquedaPrevia } from "../src/pregunta";
 import { hashChat } from "../src/registro";
 import { estadoDelChat, estadoGlobal, migrarPropuestas, type EstadoChat, type EstadoGlobal } from "../src/estado";
@@ -23,7 +26,7 @@ import { URL_TRANSCRIPCION } from "../src/transcripcion";
 import { CLAVE_CATALOGO, MAX_AUDIO_BYTES } from "../src/voz";
 import {
   ADMIN, DUENO, EXTRANO, SECRETO, TOKEN, URL_OPENAI, cuerpoDelProveedor,
-  env, filasDelChat, filasGlobales, interceptarRed, llamar, solicitud, update,
+  env, filasDelChat, filasGlobales, interceptarRed, llamar, periodo, solicitud, TUTEO, update,
 } from "./utiles";
 
 const DIA = 86_400_000;
@@ -591,6 +594,111 @@ test("A5-08: fuera de plazo no se gasta la aclaración ni la nota de voz, ni se 
   expect(await filasDelChat(chat, "SELECT update_id FROM mensajes WHERE update_id = 81")).toEqual([]);
   expect(await filasDelChat(chat, "SELECT id FROM voz")).toEqual([{ id: "0123456789abcdef" }]);
   expect(await filasDelChat(chat, "SELECT valor FROM aclaracion")).toEqual([]);
+});
+
+const CATEGORIAS = ["Cervezas", "Cubetazos", "Preparadas", "Licores", "Tragos"].map((categoria, i) => ({
+  categoria_id: i + 1, categoria, categoria_busqueda: categoria.toLowerCase(),
+}));
+const idsDe = (pedidas: string[], pregunta: string, ventas = true) => resolverCategorias(pedidas, CATEGORIAS, { ventas, pregunta })?.ids;
+const dudosa = (pedidas: string[], pregunta: string) => {
+  try {
+    resolverCategorias(pedidas, CATEGORIAS, { ventas: true, pregunta });
+    return null;
+  } catch (error) {
+    return error instanceof ErrorHerramienta ? { codigo: error.codigo, ...error.detalle } : error;
+  }
+};
+
+test.each([
+  "Cuánto se vendió de cervezas, solo las embotelladas",
+  "¿Cuánto se vendió ayer de cervezas, solo las embotelladas?",
+  "cuánto se vendió de cervezas embotelladas",
+  "cuántas cervezas de lata se vendieron ayer",
+  "Cuánto se vendió de cervezas, sin cubetazos",
+  "¿cuántas chelas salieron anoche, sin contar los cubetazos?",
+  "cuánto se vendió de cervezas nada más",
+  "¿cuánto se vendió ayer de chelas nomás?",
+  "solo las cervezas, ¿cuánto se vendió ayer?",
+  "cuánto se vendió solamente de cervezas",
+  "¿cuánto se vendió únicamente de cerveza esta semana?",
+])("A5-09: «%s» acota el grupo: el servidor no agrega Cubetazos, y los quita si el modelo los manda", (pregunta) => {
+  expect(idsDe(["Cervezas"], pregunta)).toEqual([1]);
+  expect(idsDe(["Cervezas", "Cubetazos"], pregunta)).toEqual([1]);
+});
+
+test.each([
+  "¿Cuántas cervezas se vendieron ayer?",
+  "¿cuántas chelas salieron anoche?",
+  "¿cuánto pisto de chelas hubo ayer?",
+  // Lo que acota es el período, no la categoría.
+  "¿cuántas cervezas se vendieron solo ayer?",
+  "¿cuántas cervezas se vendieron hoy nada más?",
+])("A5-09: «%s» abarca el grupo entero, y el servidor lo completa", (pregunta) => {
+  expect(idsDe(["Cervezas"], pregunta)).toEqual([1, 2]);
+  expect(idsDe(["Cervezas", "Cubetazos"], pregunta)).toEqual([1, 2]);
+});
+
+test("A5-09: una categoría que el dueño nombró aparte la sigue decidiendo el modelo, y acotar no la quita", () => {
+  for (const pregunta of ["solo cervezas y cubetazos, ¿cuánto se vendió?", "cervezas y cubetazos", "¿se vendieron más cervezas o cubetazos?"]) {
+    expect(idsDe(["Cervezas"], pregunta), pregunta).toEqual([1]);
+    expect(idsDe(["Cubetazos"], pregunta), pregunta).toEqual([2]);
+    expect(idsDe(["Cervezas", "Cubetazos"], pregunta), pregunta).toEqual([1, 2]);
+  }
+});
+
+test("A5-09: lo que el dueño excluye se quita aunque el modelo lo pida, y lo que queda lo decide lo demás", () => {
+  expect(idsDe(["Cubetazos"], "¿cuántos cubetazos se vendieron, sin las cervezas?")).toEqual([2]);
+  expect(idsDe(["Cubetazos"], "cuánto se vendió de cervezas, sin cubetazos")).toEqual([1]);
+  expect(idsDe(["Licores", "Tragos"], "cuánto se vendió de licores sin tragos")).toEqual([4]);
+  expect(idsDe(["Licores"], "cuánto se vendió de licores")).toEqual([4, 5]);
+  // En existencias el grupo es solo la categoría: no hay nada que completar ni que quitar.
+  expect(idsDe(["Cervezas"], "¿cuántas cervezas hay?", false)).toEqual([1]);
+});
+
+test.each([
+  "Nada más dígame cuántas cervezas se vendieron ayer",
+  "solo quiero saber cuántas chelas se vendieron",
+  "¿cuántas cervezas se vendieron? solo eso",
+])("A5-09: «%s» acota y no queda claro qué: el servidor no consulta y dice las dos lecturas", (pregunta) => {
+  for (const pedidas of [["Cervezas"], ["Cervezas", "Cubetazos"]]) {
+    expect(dudosa(pedidas, pregunta)).toEqual({ codigo: "categoria_dudosa", solo: ["Cervezas"], tambien: ["Cubetazos"] });
+  }
+  // Sin un grupo que completar no hay duda.
+  expect(idsDe(["Preparadas"], pregunta)).toEqual([3]);
+});
+
+test("A5-09: si no queda ninguna categoría, tampoco se consulta", () => {
+  expect(dudosa(["Cubetazos"], "cuánto se vendió ayer, sin cubetazos")).toMatchObject({ codigo: "categoria_dudosa" });
+  expect(deError({ codigo: "categoria_dudosa", solo: [], tambien: ["Cubetazos"] })).toBe("No me quedó claro de qué categoría. Escríbamela con su nombre.");
+});
+
+test("A5-09: la pregunta de vuelta es del servidor, con los nombres del catálogo y sin consultar la base", async () => {
+  const texto = deError({ codigo: "categoria_dudosa", solo: ["Cervezas"], tambien: ["Cubetazos"] })!;
+  expect(texto).toBe('No me quedó claro si quiere solo Cervezas o también Cubetazos. Escríbalo así: "cervezas sin cubetazos" o "cervezas y cubetazos".');
+  expect(texto).not.toMatch(/[«»]/);
+  expect(texto).not.toMatch(TUTEO);
+  // Las dos formas que propone ya no son dudosas.
+  expect(idsDe(["Cervezas", "Cubetazos"], "cervezas sin cubetazos")).toEqual([1]);
+  expect(idsDe(["Cervezas", "Cubetazos"], "cervezas y cubetazos")).toEqual([1, 2]);
+});
+
+test("A5-09: de punta a punta, la pregunta dudosa termina en la pregunta del servidor y el modelo no vuelve a pedir", async () => {
+  const consultas: string[] = [];
+  vi.spyOn(consultasBase, "abrirLector").mockImplementation(async () => ({
+    consulta: async (nombre: string) => {
+      consultas.push(nombre);
+      if (nombre === "categorias") return CATEGORIAS;
+      if (nombre === "corte") return [{ ultimo_en_servidor: AHORA.toISOString(), corte_datos: AHORA.toISOString() }];
+      return [];
+    },
+    cerrar: async () => undefined,
+  }) as never);
+  const llamada = { nombre: "ventas", argumentos: { producto_ids: null, categorias: ["Cervezas", "Cubetazos"], periodo: periodo("ayer"), orden: null, limite: null } };
+  const { enviados, peticiones } = interceptarRed([{ llamadas: [llamada] }, { llamadas: [llamada] }, { texto: "Se vendieron 99 cervezas." }]);
+  await procesar(entorno, 90, mensaje(DUENO, "Nada más dígame cuántas cervezas se vendieron ayer"), AHORA, { busquedaPrevia: false });
+  expect(enviados.at(-1)?.text).toBe('No me quedó claro si quiere solo Cervezas o también Cubetazos. Escríbalo así: "cervezas sin cubetazos" o "cervezas y cubetazos".');
+  expect(peticiones).toHaveLength(1);
+  expect(consultas).not.toContain("ventas_por_categoria");
 });
 
 test("sugerencias: se ocultan nombres inactivos y los datos numéricos", async () => {

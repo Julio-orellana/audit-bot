@@ -1,0 +1,15 @@
+{
+  "aviso": "Frases inventadas. Los audios se generan con una voz sintética (banco/voz.ts) y no se guardan en el repositorio.",
+  "casos": [
+    { "id": "N01", "frase": "¿Cuánta Quetza queda?", "claves": ["quetza", "queda"] },
+    { "id": "N02", "frase": "¿Cuánto vendimos de Gallo litro ayer?", "claves": ["vendimos", "gallo", "litro", "ayer"] },
+    { "id": "N03", "frase": "pdf de la semana pasada", "claves": ["pdf", "semana pasada"] },
+    { "id": "N04", "frase": "¿Cuántas chelas se vendieron el viernes?", "claves": ["chelas", "viernes"] },
+    { "id": "N05", "frase": "¿Cuántos cubetazos de Corona salieron el fin de semana?", "claves": ["cubetazos|cubetazo", "corona", "fin de semana"] },
+    { "id": "N06", "frase": "¿Cuánto pisto llevamos hoy?", "claves": ["pisto", "hoy"] },
+    { "id": "N07", "frase": "¿Qué se está acabando?", "claves": ["acabando"] },
+    { "id": "N08", "frase": "¿Cuánto se perdió la quincena pasada?", "claves": ["perdio", "quincena"] },
+    { "id": "N09", "frase": "¿Cuántas micheladas de Gallo vendimos antier?", "claves": ["micheladas|michelada", "gallo", "antier"] },
+    { "id": "N10", "frase": "Mándeme el PDF de ventas de ayer", "claves": ["pdf", "ventas", "ayer"] }
+  ]
+}

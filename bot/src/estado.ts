@@ -3,7 +3,7 @@
  * almacenamiento SQLite:
  *
  *   `EstadoChat`    uno por chat (su nombre es el hash del chat): qué mensajes se admitieron,
- *                   cuáles terminaron, y la aclaración pendiente.
+ *                   cuáles terminaron, la aclaración pendiente y las notas de voz por confirmar.
  *   `EstadoGlobal`  uno solo: los cargos del gasto diario y los PDF pedidos.
  *
  * Un objeto corre en un solo lugar y atiende una operación a la vez. Cada método de aquí es
@@ -11,7 +11,8 @@
  * se mezclan: la segunda ve lo que escribió la primera.
  *
  * La hora y el día llegan en cada llamada: los objetos no tienen reloj propio. Lo vencido se
- * borra al escribir. Nunca se guarda el id de un chat ni texto de la conversación.
+ * borra al escribir. Nunca se guarda el id de un chat ni texto de la conversación, con una sola
+ * excepción: lo transcrito de una nota de voz, mientras el dueño lo confirma (007 R4).
  */
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
@@ -66,6 +67,21 @@ export type Admision =
   /** `avisar` es true solo con el primer mensaje que pasa el tope: los siguientes no reciben respuesta. */
   | { tipo: "tope"; motivo: "dia" | "minuto"; avisar: boolean };
 
+/** Cuánto espera el texto de una nota de voz a que el dueño lo confirme (007 R4). */
+export const VIGENCIA_VOZ_MS = 10 * 60_000;
+
+/** Los botones de una nota de voz: «Correcto» y «Corregir». */
+export type AccionVoz = "ok" | "no";
+
+/** Qué pasó al tocar un botón de una nota de voz. */
+export type NotaTomada =
+  | { tipo: "texto"; texto: string }
+  /** Ya se tocó un botón de esta nota: `con` dice cuál. */
+  | { tipo: "usada"; con: AccionVoz }
+  | { tipo: "vencida" }
+  /** Telegram volvió a entregar el mismo toque. */
+  | { tipo: "duplicado" };
+
 export class EstadoChat extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -75,6 +91,7 @@ export class EstadoChat extends DurableObject<Env> {
         dia TEXT NOT NULL, minuto TEXT NOT NULL, intento INTEGER NOT NULL, terminado INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS aclaracion (unica INTEGER PRIMARY KEY CHECK (unica = 1), valor TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS voz (id TEXT PRIMARY KEY, texto TEXT NOT NULL, en INTEGER NOT NULL, usada TEXT) WITHOUT ROWID;
     `);
   }
 
@@ -134,6 +151,40 @@ export class EstadoChat extends DurableObject<Env> {
   /** Lee y borra la aclaración pendiente: de dos mensajes simultáneos, la recibe uno. */
   tomarAclaracion(): string | null {
     return this.ctx.storage.sql.exec<{ valor: string }>("DELETE FROM aclaracion RETURNING valor").toArray()[0]?.valor ?? null;
+  }
+
+  /** Guarda el texto de una nota de voz hasta que el dueño lo confirme. La alarma lo borra si nadie lo toca. */
+  async guardarVoz(id: string, texto: string, en: number): Promise<void> {
+    this.ctx.storage.sql.exec("INSERT INTO voz (id, texto, en) VALUES (?, ?, ?)", id, texto, en);
+    // Si ya hay una alarma es de una nota anterior; al sonar, se programa la de la siguiente.
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(en + VIGENCIA_VOZ_MS);
+  }
+
+  /**
+   * Lee y borra el texto de una nota: de dos toques simultáneos, lo recibe uno. Su id queda, sin
+   * texto, hasta que vence: así el otro toque sabe con qué botón se usó. El toque queda
+   * anotado como mensaje del chat, sin día ni minuto: no gasta cupo, y sirve para reconocer un
+   * toque repetido y para saber cuál fue el último mensaje (`guardarAclaracion`).
+   */
+  tomarVoz(id: string, accion: AccionVoz, updateId: number, en: number): NotaTomada {
+    const { sql } = this.ctx.storage;
+    if (sql.exec("SELECT 1 FROM mensajes WHERE update_id = ?", updateId).toArray().length > 0) return { tipo: "duplicado" };
+    sql.exec(
+      `INSERT INTO mensajes (update_id, orden, en, dia, minuto, intento, terminado)
+       SELECT ?, COALESCE(MAX(orden), 0) + 1, ?, '', '', 1, 1 FROM mensajes`, updateId, en,
+    );
+    const nota = sql.exec<{ texto: string; en: number; usada: AccionVoz | null }>("SELECT texto, en, usada FROM voz WHERE id = ?", id).toArray()[0];
+    sql.exec("UPDATE voz SET texto = '', usada = COALESCE(usada, ?) WHERE id = ?", accion, id);
+    if (nota === undefined || en - nota.en >= VIGENCIA_VOZ_MS) return { tipo: "vencida" };
+    return nota.usada === null ? { tipo: "texto", texto: nota.texto } : { tipo: "usada", con: nota.usada };
+  }
+
+  /** Borra las notas vencidas y, si queda alguna vigente, se vuelve a programar para ella. */
+  override async alarm(): Promise<void> {
+    const { sql } = this.ctx.storage;
+    sql.exec("DELETE FROM voz WHERE en <= ?", Date.now() - VIGENCIA_VOZ_MS);
+    const { primera } = sql.exec<{ primera: number | null }>("SELECT MIN(en) AS primera FROM voz").one();
+    if (primera !== null) await this.ctx.storage.setAlarm(primera + VIGENCIA_VOZ_MS);
   }
 }
 

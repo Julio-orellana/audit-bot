@@ -15,7 +15,10 @@
  *        envía la plantilla con ellos y un aviso de que puede faltar información.
  *   Cualquier otra ruta o método → 404.
  *
- * Los comandos, los mensajes que no son texto y los pedidos de archivos (Excel, gráficas)
+ * Una nota de voz se transcribe y espera a que el dueño toque un botón (007, voz.ts); el toque
+ * llega como `callback_query` a esta misma ruta.
+ *
+ * Los comandos, los demás mensajes que no son texto y los pedidos de archivos (Excel, gráficas)
  * reciben un texto fijo, sin modelo. El PDF sí se genera: lo pide `pdf.ts` (005).
  * Todo lo de una pregunta está en pregunta.ts.
  *
@@ -33,16 +36,17 @@ import { estadoDelPdf, pedirPdf } from "./pdf";
 import { responderPregunta, type OpcionesPregunta } from "./pregunta";
 import { hashChat, registrar, type Evento, type Registro } from "./registro";
 import { formatoPedido } from "./sinonimos";
-import { enviarMensaje, esUpdate, mostrarEscribiendo, type Mensaje, type Plazo } from "./telegram";
+import { enviarMensaje, esUpdate, leerBytes, mostrarEscribiendo, type Boton, type Mensaje, type Plazo } from "./telegram";
 import { noDisponible, TEXTOS } from "./textos";
-import { admitirMensaje, cotaDePregunta, leerTopes, reservarGasto } from "./topes";
+import { admitirMensaje, cotaDePregunta, leerTopes, MAX_PREGUNTA, reservarGasto, type Topes } from "./topes";
+import { atenderBoton, atenderNota } from "./voz";
 
 // Las clases de los Durable Objects salen del archivo principal del Worker (wrangler.toml).
 export { EstadoChat, EstadoGlobal } from "./estado";
 
 export const RUTA_WEBHOOK = "/telegram";
 export const ENCABEZADO_SECRETO = "X-Telegram-Bot-Api-Secret-Token";
-export { chatsAutorizados };
+export { chatsAutorizados, MAX_PREGUNTA };
 
 const codificador = new TextEncoder();
 
@@ -76,27 +80,9 @@ export const MAX_CUERPO_BYTES = 128 * 1024;
 export async function leerCuerpo(request: Request): Promise<unknown> {
   const declarado = request.headers.get("content-length");
   if (declarado !== null && !(/^\d{1,9}$/.test(declarado) && Number(declarado) <= MAX_CUERPO_BYTES)) return undefined;
-  if (request.body === null) return undefined;
-  const lector = request.body.getReader();
-  const trozos: Uint8Array[] = [];
-  let total = 0;
   try {
-    for (;;) {
-      const { done, value } = await lector.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_CUERPO_BYTES) {
-        await lector.cancel().catch(() => undefined);
-        return undefined;
-      }
-      trozos.push(value);
-    }
-    const bytes = new Uint8Array(total);
-    let lugar = 0;
-    for (const trozo of trozos) {
-      bytes.set(trozo, lugar);
-      lugar += trozo.byteLength;
-    }
+    const bytes = await leerBytes(request.body, MAX_CUERPO_BYTES);
+    if (bytes === null) return undefined;
     return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes)) as unknown;
   } catch {
     return undefined;
@@ -107,21 +93,18 @@ async function registrarChat(evento: Evento, chatId: number, env: Env): Promise<
   registrar({ evento, chat: await hashChat(chatId, env.TELEGRAM_WEBHOOK_SECRET) });
 }
 
-/** Largo máximo de una pregunta que se le pasa al modelo, en caracteres. */
-export const MAX_PREGUNTA = 1000;
-
 const COMANDO = /^\/(start|ayuda|help)(?:@\w+)?(?:\s|$)/i;
 
 /** Lo que se contesta sin modelo: mensajes que no son texto, comandos y pedidos de archivos. `null` si es una pregunta. */
-function respuestaFija(mensaje: Mensaje): { funcion: string; texto: string } | null {
-  if (mensaje.text === undefined) return { funcion: "solo_texto", texto: TEXTOS.soloTexto };
-  const comando = COMANDO.exec(mensaje.text.trim())?.[1]?.toLowerCase();
+function respuestaFija(texto: string | undefined): { funcion: string; texto: string } | null {
+  if (texto === undefined) return { funcion: "solo_texto", texto: TEXTOS.soloTexto };
+  const comando = COMANDO.exec(texto.trim())?.[1]?.toLowerCase();
   if (comando === "start") return { funcion: "start", texto: TEXTOS.saludo };
   if (comando) return { funcion: "ayuda", texto: TEXTOS.ayuda };
   // Una pregunta de verdad es corta: lo demás no se le entrega al modelo (A2-09).
-  if (mensaje.text.length > MAX_PREGUNTA) return { funcion: "muy_largo", texto: TEXTOS.muyLargo };
+  if (texto.length > MAX_PREGUNTA) return { funcion: "muy_largo", texto: TEXTOS.muyLargo };
   // «hacé un excel», «graficame las ventas»: no está en el plan. Sin datos ni herramientas.
-  const formato = formatoPedido(mensaje.text);
+  const formato = formatoPedido(texto);
   if (formato !== null) return { funcion: "no_disponible", texto: noDisponible(formato) };
   return null;
 }
@@ -132,8 +115,10 @@ function respuestaFija(mensaje: Mensaje): { funcion: string; texto: string } | n
  */
 export const PLAZO_ENTREGA_MS = 29_000;
 
-async function responder(env: Env, chatId: number, texto: string, chat: string, plazo: Plazo): Promise<boolean> {
-  const envio = await enviarMensaje(env, chatId, texto, plazo);
+async function responder(
+  env: Env, chatId: number, texto: string, chat: string, plazo: Plazo, extra?: Record<string, unknown>,
+): Promise<boolean> {
+  const envio = await enviarMensaje(env, chatId, texto, plazo, extra);
   if (!envio.ok) {
     registrar({
       evento: "envio_fallido", chat,
@@ -161,30 +146,43 @@ async function activarAclaracion(
   }
 }
 
-/**
- * Todo lo que pasa después del 200. Nunca lanza: los errores quedan en el registro.
- * `opciones` es para las pruebas (límites de tiempo cortos y reloj simulado).
- * `ctx` solo lo usa «escribiendo…».
- */
-export async function procesar(
-  env: Env, updateId: number, mensaje: Mensaje, ahora = new Date(), opciones: OpcionesPregunta = {},
-  ctx?: Pick<ExecutionContext, "waitUntil">,
+/** Lo común de atender un update: quién es, hasta cuándo hay tiempo y cómo se le contesta. */
+export interface Turno {
+  env: Env;
+  updateId: number;
+  chatId: number;
+  /** El hash del chat. */
+  chat: string;
+  ahora: Date;
+  opciones: OpcionesPregunta;
+  ctx: Pick<ExecutionContext, "waitUntil"> | undefined;
+  reloj: () => number;
+  inicio: number;
+  /**
+   * Un solo vencimiento por mensaje (A2-11), en dos tramos: hasta `trabajo` se consulta el
+   * estado, la base y el modelo; lo que queda hasta `plazo` es para enviar, aunque sea el
+   * texto de respaldo.
+   */
+  trabajo: Plazo;
+  plazo: Plazo;
+  topes: Topes;
+  /** Envía la respuesta y, a la vez, anota que el mensaje ya la tiene: si vuelve a llegar, no se retoma. */
+  contestar(texto: string, extra?: Record<string, unknown>): Promise<boolean>;
+}
+
+/** Corre `atender` con su turno. Nunca lanza: una falla queda en el registro y el dueño recibe el texto fijo. */
+async function conTurno(
+  env: Env, updateId: number, chatId: number, ahora: Date, opciones: OpcionesPregunta,
+  ctx: Pick<ExecutionContext, "waitUntil"> | undefined, atender: (turno: Turno) => Promise<void>,
 ): Promise<void> {
   const reloj = opciones.reloj ?? Date.now;
   const inicio = reloj();
-  const chatId = mensaje.chat.id;
-  const limites = { ...LIMITES, ...opciones.limites };
-  // Un solo vencimiento por mensaje (A2-11), en dos tramos: hasta `trabajo` se consulta el
-  // estado, la base y el modelo; lo que queda hasta `plazo` es para enviar, aunque sea el
-  // texto de respaldo.
-  const trabajo: Plazo = { vence: inicio + limites.totalMs, reloj };
+  const trabajo: Plazo = { vence: inicio + { ...LIMITES, ...opciones.limites }.totalMs, reloj };
   const plazo: Plazo = { vence: inicio + PLAZO_ENTREGA_MS, reloj };
   let chat: string | undefined;
-  let dejarDeEscribir = () => {};
-  /** Envía la respuesta y, a la vez, anota que el mensaje ya la tiene: si vuelve a llegar, no se retoma. */
-  const contestar = async (texto: string): Promise<boolean> => {
+  const contestar = async (texto: string, extra?: Record<string, unknown>): Promise<boolean> => {
     const [entregado] = await Promise.all([
-      responder(env, chatId, texto, chat!, plazo),
+      responder(env, chatId, texto, chat!, plazo, extra),
       aTiempo<void>(estadoDelChat(env, chat!).terminar(updateId), plazo)
         .catch(() => registrar({ evento: "error", chat: chat!, codigo_error: "estado" })),
     ]);
@@ -192,9 +190,24 @@ export async function procesar(
   };
   try {
     chat = await hashChat(chatId, env.TELEGRAM_WEBHOOK_SECRET);
+    await atender({ env, updateId, chatId, chat, ahora, opciones, ctx, reloj, inicio, trabajo, plazo, topes: leerTopes(env), contestar });
+  } catch {
+    registrar({ evento: "error", chat, codigo_error: "inesperado", duracion_ms: reloj() - inicio });
+    if (chat) await contestar(TEXTOS.falla).catch(() => undefined);
+  }
+}
 
-    const topes = leerTopes(env);
-
+/**
+ * Todo lo que pasa después del 200 con un mensaje. Nunca lanza: los errores quedan en el registro.
+ * `opciones` es para las pruebas (límites de tiempo cortos y reloj simulado).
+ * `ctx` es para lo que nadie espera: «escribiendo…» y quitar los botones.
+ */
+export function procesar(
+  env: Env, updateId: number, mensaje: Mensaje, ahora = new Date(), opciones: OpcionesPregunta = {},
+  ctx?: Pick<ExecutionContext, "waitUntil">,
+): Promise<void> {
+  return conTurno(env, updateId, mensaje.chat.id, ahora, opciones, ctx, async (turno) => {
+    const { chatId, chat, topes, trabajo, plazo } = turno;
     // Admisión (A2-04 y A2-15): reconocer el update, contar el mensaje y decidir si cabe es
     // una sola operación del objeto del chat. Antes no se llama a Telegram ni al modelo.
     const admision = await admitirMensaje(env, chat, updateId, ahora, topes, trabajo);
@@ -209,31 +222,51 @@ export async function procesar(
       if (admision.avisar) await responder(env, chatId, admision.motivo === "dia" ? TEXTOS.topeDia : TEXTOS.topeMinuto, chat, plazo);
       return;
     }
-
-    // «¿ya está mi pdf?» tampoco pasa por el modelo: no pide otro.
-    const fija = respuestaFija(mensaje) ?? await estadoDelPdf(env, chat, mensaje.text!, ahora, trabajo);
-    if (fija !== null) {
-      await contestar(fija.texto);
-      registrar({ evento: "mensaje", chat, funcion: fija.funcion, duracion_ms: reloj() - inicio });
-      return;
-    }
-
-    // Es una pregunta: se va a llamar al modelo. Antes se RESERVA su gasto (A2-05): lo que
-    // queda del presupuesto del día, hasta la cota de una pregunta. Sin saldo, no se llama.
     // Un mensaje retomado lleva otro cargo: lo que gastó el primer intento sigue contando.
-    const reserva = { id: admision.intento === 1 ? String(updateId) : `${updateId}-${admision.intento}`, micro: 0 };
-    reserva.micro = await reservarGasto(env, ahora, topes, reserva.id, cotaDePregunta(topes, limites), trabajo);
-    if (reserva.micro === 0) {
-      await contestar(TEXTOS.topeDia);
-      registrar({ evento: "tope_gasto", chat, funcion: "tope", duracion_ms: reloj() - inicio });
-      return;
-    }
+    const cargo = admision.intento === 1 ? String(updateId) : `${updateId}-${admision.intento}`;
+    const audio = mensaje.voice ?? mensaje.audio;
+    await (audio === undefined ? contestarTexto(turno, mensaje.text, cargo) : atenderNota(turno, audio, cargo));
+  });
+}
 
-    const msAdmision = reloj() - inicio;
-    // «escribiendo…»: el primero se espera (800 ms como mucho) antes de consultar; después se repite hasta enviar.
-    dejarDeEscribir = await mostrarEscribiendo(env, chatId, chat, ctx);
+/** El toque de un botón de una nota de voz (007). «Correcto» contesta la pregunta igual que si la hubieran escrito. */
+export function procesarBoton(
+  env: Env, updateId: number, boton: Boton, ahora = new Date(), opciones: OpcionesPregunta = {},
+  ctx?: Pick<ExecutionContext, "waitUntil">,
+): Promise<void> {
+  return conTurno(env, updateId, boton.message.chat.id, ahora, opciones, ctx, async (turno) => {
+    const pregunta = await atenderBoton(turno, boton);
+    if (pregunta !== null) await contestarTexto(turno, pregunta, String(updateId));
+  });
+}
+
+/** Contesta un mensaje ya admitido. `cargo` es el id de su gasto. */
+async function contestarTexto(turno: Turno, mensaje: string | undefined, cargo: string): Promise<void> {
+  const { env, updateId, chatId, chat, ahora, opciones, ctx, reloj, inicio, trabajo, plazo, topes, contestar } = turno;
+  // «¿ya está mi pdf?» tampoco pasa por el modelo: no pide otro.
+  const fija = respuestaFija(mensaje) ?? await estadoDelPdf(env, chat, mensaje!, ahora, trabajo);
+  if (fija !== null) {
+    await contestar(fija.texto);
+    registrar({ evento: "mensaje", chat, funcion: fija.funcion, duracion_ms: reloj() - inicio });
+    return;
+  }
+
+  // Es una pregunta: se va a llamar al modelo. Antes se RESERVA su gasto (A2-05): lo que
+  // queda del presupuesto del día, hasta la cota de una pregunta. Sin saldo, no se llama.
+  const reserva = { id: cargo, micro: 0 };
+  reserva.micro = await reservarGasto(env, ahora, topes, reserva.id, cotaDePregunta(topes, { ...LIMITES, ...opciones.limites }), trabajo);
+  if (reserva.micro === 0) {
+    await contestar(TEXTOS.topeDia);
+    registrar({ evento: "tope_gasto", chat, funcion: "tope", duracion_ms: reloj() - inicio });
+    return;
+  }
+
+  const msAdmision = reloj() - inicio;
+  // «escribiendo…»: el primero se espera (800 ms como mucho) antes de consultar; después se repite hasta enviar.
+  const dejarDeEscribir = await mostrarEscribiendo(env, chatId, chat, ctx);
+  try {
     const { texto, registro, aclaracion, pdf, cierre } = await responderPregunta(
-      env, chat, mensaje.text!, ahora, { trabajo, entrega: plazo }, topes, reserva, opciones,
+      env, chat, mensaje!, ahora, { trabajo, entrega: plazo }, topes, reserva, opciones,
     );
     const delPdf = pdf && await pedirPdf(env, { chatId, chat, id: reserva.id, pedido: pdf, ahora, plazo });
     // Al empezar a responder: se detiene la repetición y se cancelan los que sigan en vuelo (A4b-15).
@@ -251,10 +284,8 @@ export async function procesar(
     };
     registrar(linea);
     await cierre;
-  } catch {
+  } finally {
     dejarDeEscribir();
-    registrar({ evento: "error", chat, codigo_error: "inesperado", duracion_ms: reloj() - inicio });
-    if (chat) await contestar(TEXTOS.falla).catch(() => undefined);
   }
 }
 
@@ -275,22 +306,23 @@ export default {
       registrar({ evento: "update_invalido" });
       return vacia(200);
     }
-    const mensaje = cuerpo.message;
-    if (!mensaje) {
+    const { update_id, message: mensaje, callback_query: boton } = cuerpo;
+    const chat = (mensaje ?? boton?.message)?.chat;
+    if (!chat) {
       registrar({ evento: "update_ignorado" });
       return vacia(200);
     }
-    if (mensaje.chat.type !== "private") {
-      ctx.waitUntil(registrarChat("no_privado", mensaje.chat.id, env));
+    if (chat.type !== "private") {
+      ctx.waitUntil(registrarChat("no_privado", chat.id, env));
       return vacia(200);
     }
-    if (!chatsAutorizados(env).has(String(mensaje.chat.id))) {
-      ctx.waitUntil(registrarChat("no_autorizado", mensaje.chat.id, env));
+    if (!chatsAutorizados(env).has(String(chat.id))) {
+      ctx.waitUntil(registrarChat("no_autorizado", chat.id, env));
       return vacia(200);
     }
 
     // `ctx` es para que los «escribiendo…» que nadie espera no se corten.
-    ctx.waitUntil(procesar(env, cuerpo.update_id, mensaje, new Date(), {}, ctx));
+    ctx.waitUntil(mensaje ? procesar(env, update_id, mensaje, new Date(), {}, ctx) : procesarBoton(env, update_id, boton!, new Date(), {}, ctx));
     return vacia(200);
   },
 

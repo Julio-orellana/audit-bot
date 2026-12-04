@@ -29,7 +29,7 @@ describe("respuestas fijas", () => {
 
   test("las de la spec §3, letra por letra", () => {
     expect(TEXTOS.soloConsulta).toBe("Solo puedo consultar. Para registrar o corregir algo, use Audit App");
-    expect(TEXTOS.soloTexto).toBe("Por ahora solo entiendo mensajes de texto");
+    expect(TEXTOS.soloTexto).toBe("Por ahora solo entiendo mensajes de texto y notas de voz");
     expect(TEXTOS.topeDia).toBe("Por hoy ya no puedo contestar más preguntas. Mañana a las 6:47 llega el reporte de siempre");
     expect(TEXTOS.falla).toBe("No pude consultar los datos en este momento. Intente en unos minutos");
   });

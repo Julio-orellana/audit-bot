@@ -12,9 +12,9 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
 
 ## 2. Alcance
 
-**Incluye:** mensajes de texto en chats privados autorizados, los comandos `/start` y `/ayuda`, y las seis funciones fijas de §4.
+**Incluye:** mensajes de texto en chats privados autorizados (y notas de voz, desde 007), los comandos `/start` y `/ayuda`, y las seis funciones fijas de §4.
 
-**No incluye:** SQL libre, registrar o corregir datos, grupos, mensajes de voz o imágenes, ni más usuarios que los dos dueños y Julio.
+**No incluye:** SQL libre, registrar o corregir datos, grupos, imágenes, ni más usuarios que los dos dueños y Julio.
 
 ## 3. Cómo responde
 
@@ -32,7 +32,7 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
 
   | Situación | Respuesta |
   | --- | --- |
-  | Llega un mensaje que no es texto | «Por ahora solo entiendo mensajes de texto» |
+  | Llega un mensaje que no es texto ni voz | «Por ahora solo entiendo mensajes de texto y notas de voz» |
   | Llega un texto de más de 1000 caracteres (A2-09) | «Ese mensaje es muy largo. Escríbame la pregunta en pocas palabras…» |
   | Se llegó al tope de gasto o de mensajes | «Por hoy ya no puedo contestar más preguntas. Mañana a las 6:47 llega el reporte de siempre» |
   | Falla la base o el modelo | «No pude consultar los datos en este momento. Intente en unos minutos» |
@@ -70,7 +70,7 @@ Los dueños escriben preguntas en el mismo chat de Telegram («¿cuántas cervez
   - El proveedor del modelo es configurable (`MODELO_PROVEEDOR` = `openai` | `anthropic`, `MODELO_ID`); se elige con el banco entre `gpt-6-luna` y Haiku 5.5. Con OpenAI van con `store: false`. Siempre con herramientas de esquema estricto, tope de tokens de salida y tiempo límite.
   - **Tamaño del cuerpo** (A2-09): el cuerpo de un update se limita a 128 KB **antes** de interpretarlo. Un tamaño declarado mayor se descarta sin leerlo, y al leerlo se cuentan los bytes reales. Un texto de más de 1000 caracteres no se le entrega al modelo.
   - **Forma del update** (A2-14): un mensaje sin `message_id`, con un tipo de chat que no existe o con un texto de más de 4096 caracteres no es válido y se descarta.
-  - **Estado sin texto de la conversación** (A2-03, A2-07): lo que queda guardado para el seguimiento y las aclaraciones son parámetros validados por el servidor; lo que escribió el modelo y el servidor no usó no se guarda, y lo guardado se vuelve a validar al leerlo.
+  - **Estado sin texto de la conversación** (A2-03, A2-07; la única excepción es la nota de voz por confirmar, 007 R4): lo que queda guardado para el seguimiento y las aclaraciones son parámetros validados por el servidor; lo que escribió el modelo y el servidor no usó no se guarda, y lo guardado se vuelve a validar al leerlo.
   - **Secretos y despliegue** (A2-12, A2-13): `.gitignore` cubre `.dev.vars` y `.dev.vars.<entorno>`; `wrangler` está fijado con versión exacta en `bot/package.json` y en el lockfile.
   - **Concurrencia** (A2-04): la admisión, los topes, el gasto, las aclaraciones y los PDF pedidos usan operaciones atómicas (plan §6). Dos mensajes simultáneos no pasan de ningún tope ni reciben la misma aclaración.
 - **R3. Respuesta inmediata.** El Worker responde 200 a Telegram antes de procesar (`ctx.waitUntil`). Todo el proceso dura menos de 25 s, y cada petición al modelo, menos de 15 s. El envío a Telegram tiene un plazo propio: 29 s desde que llegó el mensaje. Cada `sendMessage` espera como mucho **lo que queda** de ese plazo (y nunca más de 10 s); sin tiempo, no se envía y se registra `telegram_tiempo` (A2-11). Las operaciones de estado y la base también se cortan con el vencimiento del mensaje, y quedan 4 s para el texto de respaldo. Si se acaba el tiempo:

@@ -57,6 +57,8 @@ PRESUPUESTO_DIARIO_USD = "10.00"
 # Precios de gpt-6.2-sol, en USD por millón de tokens.
 PRECIO_ENTRADA_USD_MTOK = "2.00"
 PRECIO_SALIDA_USD_MTOK = "10.00"
+# Notas de voz (007): precio de gpt-transcribe, en USD por minuto de audio.
+PRECIO_AUDIO_USD_MIN = "0.0045"
 # Mensajes por chat (003 plan §7).
 LIMITE_MENSAJES_DIA = "200"
 LIMITE_MENSAJES_MINUTO = "20"
@@ -103,6 +105,8 @@ PRESUPUESTO_DIARIO_USD = "0.50"
 # Precios de gpt-6-luna del 16/11/2026, en USD por millón de tokens.
 PRECIO_ENTRADA_USD_MTOK = "0.10"
 PRECIO_SALIDA_USD_MTOK = "0.50"
+# Notas de voz (007): precio de gpt-transcribe del 3/12/2026, en USD por minuto de audio.
+PRECIO_AUDIO_USD_MIN = "0.0045"
 LIMITE_MENSAJES_DIA = "40"
 LIMITE_MENSAJES_MINUTO = "6"
 

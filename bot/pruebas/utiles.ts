@@ -218,6 +218,7 @@ export function vigilarObjetos(entorno: Env = env) {
 /**
  * El bot trata de usted (decisión de Julio, 2/12/2026): ni «te», «tu», «vendiste» o «ganaste».
  * Con límites de palabra que entienden las tildes: «teórico» no es «te», y «existe» no es un «-iste».
+ * «¿Me lo escribe?» sí es de usted; «escribe» solo, no.
  */
 export const TUTEO =
-  /(?<!\p{L})(?:tus?|tú|te|ti|vos|puedes|podés|quieres|querés|tienes|tenés|escribe|escríbeme|pregúntame|dime|(?!exist|consist|trist)\p{L}+(?:aste|iste))(?!\p{L})/iu;
+  /(?<!\p{L})(?:tus?|tú|te|ti|vos|puedes|podés|quieres|querés|tienes|tenés|(?<!me lo )escribe|escríbeme|pregúntame|dime|(?!exist|consist|trist)\p{L}+(?:aste|iste))(?!\p{L})/iu;

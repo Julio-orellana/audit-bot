@@ -19,7 +19,7 @@ describe("leerTopes", () => {
   test("lee las variables de wrangler.toml", () => {
     expect(leerTopes(env)).toEqual({
       mensajesDia: 40, mensajesMinuto: 6, presupuestoUsd: 0.5,
-      precioEntradaUsdMtok: 0.1, precioSalidaUsdMtok: 0.5, configInvalida: false, precioDudoso: false,
+      precioEntradaUsdMtok: 0.1, precioSalidaUsdMtok: 0.5, precioAudioUsdMin: 0.0045, configInvalida: false, precioDudoso: false,
     });
   });
 

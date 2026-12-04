@@ -42,20 +42,23 @@ Un producto nuevo se encuentra por su nombre desde el primer día, porque `busca
   - nombre con doble espacio.
 
   Se miran solo los productos **activos** (en Audit App, desactivar es la forma de quitar un duplicado). Una señal se repite cada día mientras no se corrija.
-- **R4. Propuesta (004-b).** Por cada producto nuevo, un modelo de mayor calidad (Terra o Sonnet, configurable) recibe el nombre, la categoría, la base, el factor y el diccionario actual. Devuelve hasta 5 apodos y de 3 a 5 preguntas de prueba. Usa el modo de salida estructurada y `store: false`. Tope: US$0.05 por producto.
+- **R4. Propuesta (004-b).** Por cada producto nuevo, un modelo de mayor calidad (`MODELO_PROPUESTA`, por defecto `gpt-6.1-terra` de OpenAI) recibe el nombre, la categoría, la base, el factor y el diccionario actual. Devuelve hasta 5 apodos y de 3 a 5 preguntas de prueba. Usa el modo de salida estructurada y `store: false`. Tope: US$0.05 por producto.
 - **R5. Validación (004-b).** Reglas fijas, sin modelo, rechazan apodos que:
   - ya pertenezcan a otro producto o categoría;
   - estén en la lista de palabras genéricas (`litro`, `grande`, `pequeño`, `oferta`, `agua`, `light`, `unidad`, `botella`, `caja`…);
   - tengan menos de 3 letras;
   - choquen, ya normalizados, con el nombre de otro producto.
+
+  Las reglas miran también el apodo sin sus palabras genéricas: "marinero grande" choca igual que "marinero".
+
   Las preguntas de prueba se corren con el bot; si alguna falla o una del banco existente deja de pasar, el apodo se marca con advertencia.
 - **R6. Aprobación (004-b).** Mensaje a Julio con botones **Aprobar**, **Elegir** y **Rechazar**:
   - **Elegir** permite marcar apodos uno por uno y escribir `agregar: <apodo>`.
   - Solo se aceptan pulsaciones del chat de administrador, con un código de propuesta que sirve una sola vez.
   - Sin respuesta, hay un recordatorio a los 3 días y se archiva a los 7. **Nunca se aprueba sola.**
 - **R7. Aplicación inmediata (004-b).** Lo aprobado se guarda en KV (`sinonimos:aprobados`) y el bot lo usa desde la siguiente pregunta, sin redesplegar. `quitar: <apodo>` lo borra al momento.
-- **R8. Respaldo (004-b).** Una vez por semana, un flujo de GitHub copia los apodos aprobados de KV a `bot/catalogo/sinonimos-aprobados.json`, con un commit propio.
-- **R9. Palabras no encontradas (004-b).** Cuando `buscar_productos` no encuentra nada, se guarda **solo el término normalizado** (por ejemplo `pilsener`) con un contador, en KV y sin el resto del mensaje. Los términos que se repitan 2 veces o más entran al mismo flujo de propuesta y aprobación.
+- **R8. Respaldo (004-b).** Una vez por semana, un flujo de GitHub copia los apodos aprobados de KV a `bot/catalogo/sinonimos-aprobados.json`, con un commit propio. **Contradice la regla de no publicar nombres** (el repositorio es público): ver `plan.md` §5; lo resuelve L2 antes de T9.
+- **R9. Palabras no encontradas (004-b).** Cuando `buscar_productos` no encuentra nada, se guarda **solo el término normalizado** (por ejemplo `pilsener`) con un contador, en KV y sin el resto del mensaje. Los términos que se repitan 2 veces o más entran al mismo flujo de propuesta y aprobación. El flujo diario llama al bot todos los días, haya o no productos nuevos (decisión de Julio, 3/12/2026).
 
 ## 4. Criterios de aceptación
 

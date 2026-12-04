@@ -39,8 +39,8 @@ export interface Env {
   MODELO_ESFUERZO?: string;
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
-  /** Modelo de las propuestas de apodos (004 plan §3). */
-  MODELO_PROPUESTAS?: string;
+  /** Modelo de OpenAI de las propuestas de apodos (004 plan §3). Sin ella, `gpt-6.1-terra`. */
+  MODELO_PROPUESTA?: string;
 
   /** Números en texto; topes.ts los lee y usa valores seguros si no se pueden leer. */
   PRESUPUESTO_DIARIO_USD: string;
@@ -51,7 +51,7 @@ export interface Env {
   LIMITE_MENSAJES_DIA: string;
   LIMITE_MENSAJES_MINUTO: string;
 
-  /** Encabezado X-Interno-Secreto de /interno/proponer (004, Sprint 2). */
+  /** Encabezado X-Interno-Secreto de /interno/proponer (004): el mismo valor que el secreto de GitHub. */
   INTERNO_SECRETO: string;
 
   /**

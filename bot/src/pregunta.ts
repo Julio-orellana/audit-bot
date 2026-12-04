@@ -29,6 +29,7 @@ import {
   esEntreProductos, leerOpciones, opcionesElegidas, opcionesParaGuardar, separarOpciones, tomarAclaracion,
   type Opcion,
 } from "./aclaracion";
+import { anotarNoEncontrados, terminosNoEncontrados } from "./catalogo/no_encontrados";
 import { abrirLector, type Consultor, type Lector } from "./consultas";
 import type { Env } from "./env";
 import { aTiempo } from "./estado";
@@ -424,6 +425,10 @@ export async function responderPregunta(
   // tokens ya se cobraron. Si esta escritura falla, queda la reserva, que es mayor (A2-05).
   const costo = costoUsd(conversacion.uso.entrada, conversacion.uso.salida, topes);
   const tareas: Promise<unknown>[] = [cerrada, liquidarGasto(env, ahora, reserva.id, costo, entrega).catch(fallaDeEstado)];
+
+  // 004 R9: lo que buscó y no existe, solo el término. El dueño no lo espera.
+  const noEncontrados = terminosNoEncontrados(conversacion.ejecuciones);
+  if (noEncontrados.length > 0) tareas.push(aTiempo(anotarNoEncontrados(env, noEncontrados, ahora), entrega).catch(fallaDeKv));
 
   const registro: Registro = {
     evento: "mensaje",

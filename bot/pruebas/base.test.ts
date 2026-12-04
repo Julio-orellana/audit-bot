@@ -327,6 +327,8 @@ describe.skipIf(!CON_BASE)("contra Postgres", () => {
       expect(resultado.productos_base).toHaveLength(1);
       const [gallo] = resultado.productos_base;
       expect(gallo).toMatchObject({ producto_base_id: 1, producto_base: "Gallo", base_unidades: 22, base_importe: "500.00" });
+      expect(gallo).toMatchObject({ base_costo: "264.00", base_ganancia: "236.00", con_perdidas: true });
+      expect(gallo.presentaciones.map((p: any) => p.ganancia)).toEqual(["80.00", "156.00"]);
       expect(gallo.presentaciones.map((p: any) => [p.producto, p.cantidad, p.unidades_base, p.importe])).toEqual([
         ["Gallo", 10, 10, "200.00"],
         ["Cubetazo gallo", 2, 12, "300.00"],
@@ -372,12 +374,20 @@ describe.skipIf(!CON_BASE)("contra Postgres", () => {
         ["Cubetazo gallo", "300.00"], ["Gallo", "200.00"], ["Gallo lata", "75.00"],
       ]);
       expect(resultado.categorias).toEqual(expect.arrayContaining([
-        { categoria_id: 1, categoria: "Cervezas", categoria_cantidad: 15, categoria_unidades_base: 15, categoria_importe: "275.00" },
-        { categoria_id: 2, categoria: "Cubetazos", categoria_cantidad: 2, categoria_unidades_base: 12, categoria_importe: "300.00" },
+        { categoria_id: 1, categoria: "Cervezas", categoria_cantidad: 15, categoria_unidades_base: 15, categoria_importe: "275.00", categoria_costo: "165.00", categoria_ganancia: "110.00" },
+        { categoria_id: 2, categoria: "Cubetazos", categoria_cantidad: 2, categoria_unidades_base: 12, categoria_importe: "300.00", categoria_costo: "144.00", categoria_ganancia: "156.00" },
       ]));
       // La venta de Michelada se borró (caso 6): no queda nada vendido de Preparadas.
       expect(resultado.categorias_sin_ventas).toEqual(["Preparadas"]);
       expect(resultado).toMatchObject({ total_productos: 3, total_cantidad: 17, total_importe: "575.00", recortado: false });
+      // El día tiene pérdidas de Gallo (Cervezas); los avisos que no aplican no van.
+      expect(resultado).toMatchObject({ total_costo: "309.00", total_ganancia: "266.00", con_perdidas: true });
+      expect(resultado).not.toHaveProperty("total_lineas_sin_costo");
+      const cubetazos = await herramienta("ventas", {
+        producto_ids: null, categorias: ["Cubetazos"], periodo: periodo("ayer"), orden: null, limite: null,
+      });
+      expect(cubetazos).toMatchObject({ total_ganancia: "156.00" });
+      expect(cubetazos).not.toHaveProperty("con_perdidas");
     });
 
     test("ventas por categoría con límite: recorta los productos, no los totales", async () => {

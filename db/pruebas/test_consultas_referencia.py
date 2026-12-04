@@ -500,3 +500,33 @@ def test_las_consultas_cuadran_entre_si(lector):
     assert resumen["perdida_mermas"] == perdidas[0]["total_mermas"]
     assert resumen["perdida_faltantes"] == perdidas[0]["total_faltantes"]
     assert resumen["ganancia"] == resumen["vendio"] - resumen["costo"] - resumen["perdida"]
+
+
+# ------------------------------------------------------------------ ganancia por producto y por categoría (003 T28)
+
+
+def test_ganancia_de_cada_producto_base(lector):
+    filas = _por(lector.consulta("ventas_unidades_base", desde=D, hasta=D, producto_base_ids=[GALLO, MICHELADA]), "producto")
+    assert {n: (f["costo"], f["ganancia"], f["lineas_sin_costo"]) for n, f in filas.items()} == {
+        "Gallo": (Q("120.00"), Q("80.00"), 0),
+        "Cubetazo gallo": (Q("144.00"), Q("156.00"), 0),
+        "Michelada": (Q("0.00"), Q("0.00"), 0),  # sin ventas: cero, no nula
+    }
+    gallo, michelada = filas["Gallo"], filas["Michelada"]
+    assert (gallo["base_costo"], gallo["base_ganancia"], gallo["base_lineas_sin_costo"]) == (Q("264.00"), Q("236.00"), 0)
+    assert michelada["base_ganancia"] == Q("0.00")
+
+
+def test_ganancia_por_categoria_y_en_total(lector):
+    filas = lector.consulta("ventas_por_categoria", desde=D, hasta=D, categoria_ids=[CERVEZAS, CUBETAZOS], limite=1)
+    assert (filas[0]["ganancia"], filas[0]["categoria_ganancia"], filas[0]["total_ganancia"]) == (
+        Q("156.00"), Q("156.00"), Q("266.00"))
+    assert (filas[0]["total_costo"], filas[0]["total_lineas_sin_costo"]) == (Q("309.00"), 0)
+
+
+def test_la_ganancia_cuadra_con_el_resumen(lector):
+    """Todo lo vendido menos su costo, menos las pérdidas, es la ganancia del negocio."""
+    resumen = lector.una("resumen", desde=D, hasta=D)
+    for orden in ("mas", "menos"):
+        fila = lector.consulta("ventas_por_producto", desde=D, hasta=D, orden=orden, limite=1)[0]
+        assert (fila["total_costo"], fila["total_ganancia"]) == (resumen["costo"], resumen["ganancia"] + resumen["perdida"])

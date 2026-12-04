@@ -566,6 +566,41 @@ describe("plantilla de respaldo", () => {
     expect(con("ventas", pedida)).toBe("Ayer se vendieron 2 cubetazo Gallo.");
   });
 
+  test("la ganancia de un producto o una categoría, con sus avisos (T28)", () => {
+    const dice = (r: Record<string, unknown>, hoy = HOY) => {
+      const texto = con("ventas", r, hoy, { ganancia: true });
+      expect(revisarCifras(texto, { resultados: [r], pregunta: "" }), texto).toMatchObject({ ok: true });
+      return texto;
+    };
+    // El ejemplo del encargo.
+    const [cervezas, cubetazos] = CATEGORIA.categorias;
+    const solo = { ...CATEGORIA, categorias: [cervezas], total_importe: "410.00", total_ganancia: "120.00" };
+    expect(dice(solo)).toBe("Ayer, las cervezas vendieron Q410 y dejaron Q120 de ganancia (antes de gastos fijos).");
+    expect(dice({ ...solo, categorias: [cervezas, cubetazos], total_lineas_sin_costo: 2, con_perdidas: true })).toBe([
+      "Ayer, las cervezas y los cubetazos vendieron Q410 y dejaron Q120 de ganancia (antes de gastos fijos).",
+      "(2 ventas sin costo registrado no entran en la ganancia)", "No resta las pérdidas de esos productos.",
+    ].join("\n"));
+    expect(dice({ ...solo, total_lineas_sin_costo: 1 })).toContain("\n(1 venta sin costo registrado no entra en la ganancia)");
+    expect(dice({ ...solo, total_ganancia: "-20.00" })).toBe("Ayer, las cervezas vendieron Q410 y la ganancia fue −Q20 (antes de gastos fijos).");
+    // Nula no es Q0, y una cifra que no está en los resultados no pasa.
+    expect(dice({ ...solo, total_ganancia: null, total_lineas_sin_costo: 3 }))
+      .toBe("Ayer, las cervezas vendieron Q410, pero no hay costo registrado para saber la ganancia.");
+    expect(revisarCifras("Dejaron Q121 de ganancia.", { resultados: [solo], pregunta: "" }).ok).toBe(false);
+    expect(dice({ ...CATEGORIA, categorias: [] })).toBe("Ayer no se vendió nada de Gaseosas.");
+
+    const gallo = deProducto("Gallo", [["Gallo", 10], ["cubetazo Gallo", 16, 2]]);
+    Object.assign(gallo.productos_base[0]!, { base_ganancia: "900.00", con_perdidas: true });
+    expect(dice(gallo)).toBe("Ayer, Gallo vendió Q2,010 y dejó Q900 de ganancia (antes de gastos fijos).\nNo resta las pérdidas de ese producto.");
+    const corona = { ...gallo.productos_base[0]!, producto_base: "Corona", base_importe: "80.00", base_ganancia: "30.00", con_perdidas: false };
+    expect(dice({ ...gallo, productos_base: [...gallo.productos_base, corona] })).toBe([
+      "Ayer, la ganancia de cada uno (antes de gastos fijos):", "• Gallo vendió Q2,010 y dejó Q900 de ganancia.",
+      "• Corona vendió Q80 y dejó Q30 de ganancia.", "No resta las pérdidas de esos productos.",
+    ].join("\n"));
+    // Si preguntó por el cubetazo, la suya.
+    Object.assign(gallo.productos_base[0]!.presentaciones[1]!, { pedida: true, ganancia: "4.00" });
+    expect(dice(gallo)).toBe("Ayer, cubetazo Gallo vendió Q10 y dejó Q4 de ganancia (antes de gastos fijos).");
+  });
+
   test("ranking, categorías y precios", () => {
     expect(con("ventas", RANKING)).toBe("Lo más vendido ayer:\n1. Gallo: 9 | Q225\n2. Cubetazo gallo: 1 | Q350");
     expect(con("ventas", CATEGORIA)).toBe("Ayer se vendieron 17 de Cervezas y Cubetazos:\n• 9 de Cervezas\n• 8 de Cubetazos");

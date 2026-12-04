@@ -319,7 +319,7 @@ describe("pistas corregidas (30/11/2026)", () => {
       expect(delModelo(texto), texto).not.toContain("resumen →");
       expect(delModelo(texto), texto).not.toContain("→ resumen");
     }
-    expect(delModelo("¿cuánto se ganó con la Quetza?")).toContain("no la ganancia");
+    expect(delModelo("¿cuánto se ganó con la Quetza?")).toContain("`ventas` da unidades, importe y ganancia");
     // De todo el negocio sigue siendo resumen, y una pérdida sigue siendo pérdida.
     for (const texto of ["¿cuánto se vendió ayer?", "¿cuánto pisto este mes?", "¿cómo nos fue?", "¿cuánta ganancia hubo?"]) {
       expect(pistasDe(texto).funciones, texto).toEqual(["resumen"]);

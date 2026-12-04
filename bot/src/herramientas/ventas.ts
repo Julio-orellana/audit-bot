@@ -8,8 +8,8 @@ export const definicion = {
   name: "ventas",
   description:
     "Lo que se vendió en un período. Con `producto_ids`: por producto base, en unidades base y con el desglose " +
-    "por presentación. Con `categorias`: por producto dentro de esas categorías, con totales. Sin ninguno de los " +
-    "dos: lo más vendido o lo menos vendido.",
+    "por presentación. Con `categorias`: por producto dentro de esas categorías, con totales. Los dos traen importe, " +
+    "costo y ganancia. Sin ninguno de los dos: lo más vendido o lo menos vendido.",
   strict: true,
   parameters: {
     type: "object",
@@ -46,15 +46,31 @@ export interface Argumentos {
   limite: number | null;
 }
 
-const PRESENTACION = ["producto_id", "producto", "es_derivado", "factor", "cantidad", "unidades_base", "importe"] as const;
+const PRESENTACION = ["producto_id", "producto", "es_derivado", "factor", "cantidad", "unidades_base", "importe", "costo"] as const;
 const POR_CATEGORIA = [
   "categoria_id", "categoria", "producto_id", "producto", "producto_base_id", "producto_base", "es_derivado",
-  "factor", "cantidad", "unidades_base", "importe",
+  "factor", "cantidad", "unidades_base", "importe", "costo",
 ] as const;
+// Sin ganancia: se ordena por importe, y «lo que más dejó» puede no estar entre lo más vendido.
 const RANKING = [
   "puesto", "producto_id", "producto", "categoria", "activo", "es_derivado", "producto_base_id", "producto_base",
   "factor", "cantidad", "unidades_base", "importe",
 ] as const;
+
+/**
+ * La ganancia de una fila o de un total, tal como la calculó la consulta (§3.7 y §3.8), y sus dos
+ * avisos, que solo van cuando aplican: ventas sin costo registrado, que no entran en ella, y
+ * pérdidas en el período, que no resta. `de` es el prefijo de las columnas.
+ */
+function ganancia(f: Fila | undefined, de: "" | "base_" | "categoria_" | "total_", con_perdidas: unknown = false) {
+  const sin_costo = f?.[`${de}lineas_sin_costo`];
+  return {
+    // Sin filas no se vendió nada: cero, como los demás totales. Nula: no se sabe el costo.
+    [`${de}ganancia`]: f === undefined ? "0.00" : f[`${de}ganancia`],
+    ...(typeof sin_costo === "number" && sin_costo > 0 ? { [`${de}lineas_sin_costo`]: sin_costo } : {}),
+    ...(con_perdidas === true ? { con_perdidas: true } : {}),
+  };
+}
 
 /**
  * Las ventas de cada id pedido, por su producto base (§4.4): el modelo puede mandar el
@@ -103,8 +119,7 @@ async function porProductoBase(producto_ids: number[], periodo: PeriodoResuelto,
   // exactamente lo pedido: la cifra que se pidió es la de esa fila, no la del base.
   if (hubo_presentaciones) ajustes.push({ parametro: "producto_ids", motivo: "presentacion_cambiada_por_su_base" });
   const pedidas = new Set(producto_ids);
-  const bases = new Map<unknown, { producto_base_id: unknown; producto_base: unknown; base_unidades: unknown;
-    base_importe: unknown; presentaciones: Record<string, unknown>[] }>();
+  const bases = new Map<unknown, { presentaciones: Record<string, unknown>[]; [clave: string]: unknown }>();
   let mostradas = 0;
   for (const f of filas) {
     let base = bases.get(f.producto_base_id);
@@ -112,13 +127,16 @@ async function porProductoBase(producto_ids: number[], periodo: PeriodoResuelto,
       // Los totales de cada base vienen en cada fila (§3.7): aunque se recorten las
       // presentaciones, el total de la base no se pierde.
       base = { producto_base_id: f.producto_base_id, producto_base: f.producto_base,
-        base_unidades: f.base_unidades, base_importe: f.base_importe, presentaciones: [] };
+        base_unidades: f.base_unidades, base_importe: f.base_importe, base_costo: f.base_costo,
+        ...ganancia(f, "base_", f.base_con_perdidas), presentaciones: [] };
       bases.set(f.producto_base_id, base);
     }
     // Una presentación pedida se muestra siempre, aunque el desglose se recorte.
     const pedida = f.es_derivado === true && pedidas.has(Number(f.producto_id));
     if (mostradas < MAX_FILAS || pedida) {
-      base.presentaciones.push(pedida ? { ...columnas(f, PRESENTACION), pedida: true } : columnas(f, PRESENTACION));
+      base.presentaciones.push({
+        ...columnas(f, PRESENTACION), ...ganancia(f, "", pedida && f.con_perdidas), ...(pedida ? { pedida: true } : {}),
+      });
       mostradas++;
     }
   }
@@ -145,16 +163,21 @@ async function porCategoria(categorias: { ids: number[]; nombres: string[] }, cu
   const total_productos = (primera?.total_productos as number | undefined) ?? 0;
   return {
     modo: "por_categoria" as const,
-    categorias: [...totales.values()].map((f) => columnas(f, [
-      "categoria_id", "categoria", "categoria_cantidad", "categoria_unidades_base", "categoria_importe",
-    ] as const)),
+    categorias: [...totales.values()].map((f) => ({
+      ...columnas(f, [
+        "categoria_id", "categoria", "categoria_cantidad", "categoria_unidades_base", "categoria_importe", "categoria_costo",
+      ] as const),
+      ...ganancia(f, "categoria_"),
+    })),
     categorias_sin_ventas: categorias.nombres.filter((n) => ![...totales.values()].some((f) => f.categoria === n)),
-    productos: filas.slice(0, cuantos).map((f) => columnas(f, POR_CATEGORIA)),
+    productos: filas.slice(0, cuantos).map((f) => ({ ...columnas(f, POR_CATEGORIA), ...ganancia(f, "") })),
     // Sin filas no se vendió nada (§3.8): los totales son cero, no se calculan aquí.
     total_productos,
     total_cantidad: primera?.total_cantidad ?? 0,
     total_unidades_base: primera?.total_unidades_base ?? 0,
     total_importe: primera?.total_importe ?? "0.00",
+    total_costo: primera?.total_costo ?? "0.00",
+    ...ganancia(primera, "total_", primera?.con_perdidas),
     recortado: total_productos > cuantos,
   };
 }

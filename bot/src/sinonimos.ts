@@ -265,7 +265,8 @@ export const SINONIMOS_INTENCIONES: readonly EntradaIntencion[] = [
     cedeAntePerdidas: true,
   },
   {
-    frases: normalizadas("cuánto se ganó", "cuánto quedó", "cuánto nos quedó", "lo que queda limpio", "utilidad", "ganancia"),
+    frases: normalizadas("cuánto se ganó", "cuánto se ha ganado", "cuánto ganamos", "cuánto hemos ganado", "cuánto quedó", "cuánto nos quedó",
+      "lo que queda limpio", "utilidad", "ganancia"),
     // Sin «del día»: eso se leía como una fecha y el modelo mandaba periodo hoy (V03).
     significado: "Ganancia",
     funcion: "resumen",
@@ -431,7 +432,7 @@ export const PERIODO_POR_DEFECTO = { hora_corte: 18, antes: "ayer", desde: "hoy"
 const DINERO_DE_UN_PRODUCTO = {
   significado: "Lo vendido de ese producto o categoría (resumen es de todo el negocio y no filtra)",
   funcion: "ventas",
-  nota: "Filtre por ese producto o categoría. `ventas` da unidades e importe, no la ganancia.",
+  nota: "Filtre por ese producto o categoría. `ventas` da unidades, importe y ganancia.",
 } as const;
 
 /** «¿cómo vamos de gaseosas?»: pregunta cuánto queda, no cuánto se vendió. */
@@ -811,7 +812,7 @@ const VERBOS: ReadonlySet<string> = new Set([
   "va", "van", "vamo", "lleva", "llevan", "llevamo", "vende", "venden", "vendio", "vendieron", "vendimo", "vendido", "vender",
   "sale", "salen", "salio", "salieron", "salido", "fue", "fueron", "es", "son", "era", "cuesta", "cuestan", "vale", "valen",
   "cobra", "cobran", "cobramo", "perdio", "perdieron", "quebro", "quebraron", "falta", "faltan", "falto", "faltaron",
-  "entro", "cayo", "gano", "ganamo", "hizo", "pidieron", "pidio", "compro", "compraron", "despacho", "movio",
+  "ha", "han", "hemo", "entro", "cayo", "gano", "ganamo", "ganado", "ganaron", "hizo", "pidieron", "pidio", "compro", "compraron", "despacho", "movio",
 ]);
 const TERMINACION_VERBAL = /(?:aron|ieron|amos|imos|ando|iendo)$/;
 
@@ -826,6 +827,18 @@ export function cuantoSinVerbo(texto: string): boolean {
   if (lista.some((p) => VERBOS.has(p) || VERBOS.has(sinPlural(p)) || TERMINACION_VERBAL.test(p))) return false;
   if (diceCuando(texto)) return false;
   return buscarSinonimos(texto, ["intencion"]).length === 0;
+}
+
+/** Además de las frases del diccionario: cualquier forma de preguntar por la ganancia. */
+const DE_GANANCIA = /\b(?:gano|ganamos|ganado|ganaron|ganancias?|utilidad(?:es)?)\b/;
+export const preguntaGanancia = (texto: string): boolean => DE_GANANCIA.test(palabras(texto).join(" "));
+
+const DE_LO_ANTERIOR: ReadonlySet<string> = new Set(["esa", "esas", "ese", "esos", "eso", "estas", "estos", "ellas", "ellos"]);
+
+/** «¿cuánto se ganó con esas?»: habla de lo que ya se consultó. «Esa semana» o «ese día» son fechas. */
+export function hablaDeLoAnterior(texto: string): boolean {
+  const deFecha = (p: string) => PALABRAS_DE_FECHA.has(p) || OTRAS_DE_FECHA.has(p);
+  return palabras(texto).some((p, i, lista) => DE_LO_ANTERIOR.has(p) && !deFecha(lista[i + 1] ?? "") && !deFecha(sinPlural(lista[i + 1] ?? "")));
 }
 
 /** Cortesías y pedidos («hola, ¿me podés decir…?»): no cambian lo que se pregunta. */

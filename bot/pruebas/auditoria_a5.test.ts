@@ -273,7 +273,8 @@ test("A5-03: sin saldo para la segunda petición, no sale", async () => {
 
 test("voz: dos toques de Corregir consumen una sola vez, y Copiar queda en el chat", async () => {
   const r = red();
-  await procesar(entorno, 5, nota(), AHORA);
+  // La alarma que borra la nota suena con la hora de verdad: con AHORA, ya pasado, la borraba antes del toque.
+  await procesar(entorno, 5, nota(), new Date());
   const [ok, no] = r.envios[0]!.reply_markup!.inline_keyboard[0]!.map((b) => b.callback_data!);
   for (const chat of [ADMIN, EXTRANO]) await payload(chat, no!, 6 + chat % 100);
   await payload(DUENO, "apodo:guardar:" + ok!.split(":")[2], 9);
@@ -902,7 +903,11 @@ const reclamar = async (cuerpo: unknown, ahora = AHORA) => {
   return [respuesta.status, respuesta.status === 200 ? await respuesta.json() : null];
 };
 
+/** El objeto borra los reclamos caducados con la hora de verdad, y la de EMITIDO ya pasó. */
+const alReloj = (ahora: Date) => vi.spyOn(Date, "now").mockReturnValue(ahora.getTime());
+
 test("A5-13: el mismo pedido se reclama una sola vez, y quien lo reclamó puede repetir el reclamo", async () => {
+  alReloj(AHORA);
   expect(await reclamar(reclamo())).toEqual([200, { reclamado: true }]);
   // Otra ejecución del mismo pedido firmado, dentro de su vigencia.
   expect(await reclamar(reclamo({ reclamante: OTRO_RECLAMANTE }))).toEqual([200, { reclamado: false }]);
@@ -916,6 +921,7 @@ test("A5-13: el mismo pedido se reclama una sola vez, y quien lo reclamó puede 
 });
 
 test("A5-13: de dos reclamos simultáneos del mismo pedido, pasa uno", async () => {
+  alReloj(AHORA);
   const respuestas = await Promise.all([RECLAMANTE, OTRO_RECLAMANTE].map((reclamante) => reclamar(reclamo({ reclamante }))));
   expect(respuestas.map(([, cuerpo]) => (cuerpo as { reclamado: boolean }).reclamado).sort()).toEqual([false, true]);
 });

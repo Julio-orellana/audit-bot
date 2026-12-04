@@ -39,6 +39,8 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   precio_venta_actual: "dinero", precio_unitario: "dinero", precio_venta_unitario: "dinero",
   importe: "dinero", base_importe: "dinero", categoria_importe: "dinero", total_importe: "dinero",
   costo: "dinero", costo_unitario: "dinero", costo_unitario_snapshot: "dinero", total_costo: "dinero",
+  base_costo: "dinero", categoria_costo: "dinero",
+  base_ganancia: "dinero", categoria_ganancia: "dinero", total_ganancia: "dinero",
   monto: "dinero",
   vendio: "dinero", ganancia: "dinero", perdida: "dinero", perdida_mermas: "dinero", perdida_faltantes: "dinero",
   total_perdida: "dinero", total_mermas: "dinero", total_faltantes: "dinero",
@@ -48,6 +50,9 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   categoria_cantidad: "cantidad", categoria_unidades_base: "cantidad",
   total_cantidad: "cantidad", total_unidades_base: "cantidad", total_productos: "cantidad",
   productos_vendidos: "cantidad", lineas_venta: "cantidad",
+  // «2 ventas sin costo registrado»: la herramienta solo las devuelve si hay alguna.
+  lineas_sin_costo: "cantidad", base_lineas_sin_costo: "cantidad", categoria_lineas_sin_costo: "cantidad",
+  total_lineas_sin_costo: "cantidad",
   existencias: "cantidad", existencias_base: "cantidad", total_existencias: "cantidad", alcanza_para: "cantidad",
   ultimo_conteo_cantidad: "cantidad",
   // «×6 = 12 unidades»: a cuántas unidades equivale una presentación.
@@ -127,6 +132,8 @@ export const TIPOS_DE_CAMPO: Readonly<Record<string, TipoCampo>> = {
   texto_buscado: "otro", nombre_coincide: "otro", pedida: "otro", sugeridas: "otro",
   // existencias() de reportes 1.1.0 (PR #22): si el producto tuvo compras en el período.
   con_compras: "otro",
+  // Si en el período hubo pérdidas de lo consultado (§3.19).
+  con_perdidas: "otro", base_con_perdidas: "otro",
 };
 
 /** Dentro de una medida (`vendio`, `productos_vendidos`…) estas claves toman su tipo. */

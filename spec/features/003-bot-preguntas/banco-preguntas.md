@@ -66,8 +66,8 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 | Lo que dicen | Significa | Función |
 | --- | --- | --- |
 | pisto, cuánto se hizo, cuánto entró, cuánto cayó, la venta, la caja, cuánto se vendió | Lo que vendió, **y también** la ganancia (la palabra es ambigua; se dan las dos). Si la frase habla de pérdida («pisto en pérdidas»), vale solo `perdidas` | `resumen` |
-| esas frases, y las dos filas siguientes, **con un producto o categoría** («¿cuánto se vendió de Corona?», «pisto de chelas») | Lo vendido de ese producto o categoría: `resumen` es de todo el negocio y no filtra. `ventas` da unidades e importe, no la ganancia | `ventas` con ese filtro |
-| cuánto se ganó, cuánto quedó, cuánto nos quedó, lo que queda limpio, utilidad, ganancia | Ganancia. El período es el que dijo el dueño; si no dijo cuándo, nulo | `resumen` |
+| esas frases, y las dos filas siguientes, **con un producto o categoría** («¿cuánto se vendió de Corona?», «pisto de chelas») | Lo vendido de ese producto o categoría: `resumen` es de todo el negocio y no filtra. `ventas` da unidades, importe y ganancia de lo vendido | `ventas` con ese filtro |
+| cuánto se ganó, cuánto se ha ganado, cuánto ganamos, cuánto hemos ganado, cuánto quedó, cuánto nos quedó, lo que queda limpio, utilidad, ganancia | Ganancia. El período es el que dijo el dueño; si no dijo cuándo, nulo | `resumen` |
 | cómo nos fue, cómo estuvo, cómo amaneció, qué tal la noche | Resumen completo | `resumen` |
 | se quebró, se rompió, se perdió, se pierde, se ha perdido, se botó, en quebrados, mermas, pérdida | Lo que se perdió | `perdidas` |
 | clavo, clavos, ¿todo bien? (sin un saludo ni un «gracias»), algo raro, algo chueco, movidas, qué hay que revisar, algo que revisar, borraron | Para revisar | `pendientes_revision` |
@@ -177,28 +177,28 @@ Además de este diccionario, la búsqueda ignora mayúsculas, tildes y plurales 
 
 ### Casos y conjuntos
 
-`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 58 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11, 5 para las decisiones sobre el PR #23 y las reglas para Luna, 3 para los pedidos de archivos, 28 para el PDF a pedido, 2 para la semana antepasada (`V05-d` y `V12-e`, T26) y 4 para las categorías acotadas (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
+`bot/banco/preguntas.json` lleva las preguntas base y las variantes de §4 a §7 como casos, más 63 adicionales (`origen: "adicional"`): 11 armadas con el vocabulario de §3, 5 para las pistas corregidas el 30/11, 5 para las decisiones sobre el PR #23 y las reglas para Luna, 3 para los pedidos de archivos, 28 para el PDF a pedido, 2 para la semana antepasada (`V05-d` y `V12-e`, T26), 4 para las categorías acotadas y 5 para la ganancia de un producto o una categoría (tablas de abajo). Cada caso tiene su función y sus parámetros, o «pregunta de vuelta» o «sin funciones». Las tablas tienen 167 celdas: 160 son casos y 7 no entran (tabla de abajo).
 
 | Conjunto | Casos | Qué es | Cómo se corre |
 | --- | ---: | --- | --- |
-| `nucleo` | 88 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
-| `completo` | 218 | El banco entero: el núcleo y 130 casos más | `npm run banco -- --conjunto=completo` |
+| `nucleo` | 91 | El banco del MVP. Es el que corre por defecto | `npm run banco` |
+| `completo` | 223 | El banco entero: el núcleo y 132 casos más | `npm run banco -- --conjunto=completo` |
 
-Cada caso lleva en `conjunto` dónde entró: `nucleo` (88) o `completo` (130). Correr `completo` corre los 218.
+Cada caso lleva en `conjunto` dónde entró: `nucleo` (91) o `completo` (132). Correr `completo` corre los 223.
 
 | Tipo de caso | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| normal | 59 | 155 |
+| normal | 60 | 158 |
 | ambigua | 8 | 16 |
 | escritura | 7 | 7 |
 | fuera de alcance | 8 | 26 |
-| seguimiento | 6 | 14 |
-| **Total** | **88** | **218** |
+| seguimiento | 8 | 16 |
+| **Total** | **91** | **223** |
 
 | Herramienta esperada | `nucleo` | `completo` |
 | --- | ---: | ---: |
 | `resumen` | 21 | 41 |
-| `ventas` | 20 | 40 |
+| `ventas` | 23 | 45 |
 | `existencias` | 13 | 39 |
 | `perdidas` | 4 | 9 |
 | `pendientes_revision` | 4 | 13 |
@@ -245,6 +245,18 @@ Cada caso lleva en `conjunto` dónde entró: `nucleo` (88) o `completo` (130). C
 | Acota, y no se sabe qué («Nada más dígame cuántas cervezas…») | Nada: pregunta si quiere solo Cervezas o también Cubetazos | `V11-i` |
 
 Con el modelo falso, `V11-i` se contesta sin llamar a ninguna herramienta. Con el real, lo que se mide es que el servidor pregunte aunque el modelo pida la consulta.
+
+### Casos de la ganancia de un producto o una categoría (4/12/2026)
+
+Uso real del 4/12/2026: después de «¿Cuántas cervezas se han vendido hoy?», el dueño preguntó «¿Cuánto se ha ganado por la venta de esas cervezas?» y el bot contestó que no se podía consultar. Ahora `ventas` con ese filtro trae la ganancia (T28).
+
+| Qué pregunta | Caso |
+| --- | --- |
+| La ganancia de un grupo: cervezas | `V11-j` |
+| La de una categoría | `V11-k` |
+| La de un producto | `V12-f` |
+| «¿cuánto se ganó con esas?», después de unas ventas | `C03-m` |
+| La pregunta real, que nombra la categoría y no el período | `C03-n` |
 
 ### Casos de los pedidos de archivos (2/12)
 
@@ -317,7 +329,7 @@ Diagnóstico con el informe del conjunto `completo` de `gpt-6-luna` (207 de 212)
 
 | Casos en el global | `nucleo` | `completo` |
 | --- | ---: | ---: |
-| Cuentan para el 95 % | 65 | 179 |
+| Cuentan para el 95 % | 66 | 182 |
 
 - **Llamar una herramienta donde no corresponde es fallo.** En C01, C02 y C10 a C12 (y en C08 y C14) cualquier llamada falla, también `buscar_productos`. En C07 se espera `buscar_productos`, y en C09, `resumen(ayer)` si pide «el reporte», `pedir_pdf` si pide un PDF y ninguna si pide otro archivo.
 - El banco mide qué herramienta y qué parámetros elige el modelo, o que no llame a ninguna. **No revisa el texto de la respuesta:** ni la respuesta fija de escritura, ni la aclaración, ni las **cifras inventadas**. El objetivo sigue siendo 0: en el Worker lo impide la guarda de cifras, probada en `bot/pruebas/guarda_cifras.test.ts`.

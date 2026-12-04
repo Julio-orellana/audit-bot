@@ -100,6 +100,7 @@ def test_ventas_por_categoria(mes, cuantos):
     todo = ejecutar(mes["con"], "ventas_por_categoria", **valores)
     filas = del_bot(mes["con"], "ventas_por_categoria", **valores, filas=cuantos)
     medir(f"ventas_por_categoria (límite {cuantos})", todo, filas)
+    assert {f.pop("con_perdidas") for f in filas} == {True}
     assert filas[:cuantos] == todo[:cuantos]
     # Después del límite, solo la primera de cada categoría que faltaba: los categoria_* no se pierden.
     primeras = list({f["categoria_id"]: f for f in reversed(todo)}.values())
@@ -117,6 +118,9 @@ def test_ventas_unidades_base(mes):
     medir("ventas_unidades_base", todo, filas)
     assert len(todo) == 65
     assert {f.pop("total_filas") for f in filas} == {65}
+    con_perdidas = {f["producto_id"] for f in ejecutar(con, "perdidas", desde=DESDE, hasta=HASTA)}
+    assert all(f.pop("con_perdidas") == (f["producto_id"] in con_perdidas) for f in filas)
+    assert {f.pop("base_con_perdidas") for f in filas} == {True}
     assert filas == [f for n, f in enumerate(todo) if n < FILAS or not f["es_derivado"] or f["producto_id"] == pedida]
     assert todo.index(next(f for f in todo if f["producto_id"] == pedida)) >= FILAS
 

@@ -9,7 +9,7 @@
  */
 import { ahoraEnGuatemala } from "./formato.ts";
 import { respondeDeQue } from "./pedido_pdf.ts";
-import { buscarSinonimos, cuantoSinVerbo, diceCuando, pidePdf, type Coincidencia } from "./sinonimos.ts";
+import { buscarSinonimos, cuantoSinVerbo, diceCuando, hablaDeLoAnterior, pidePdf, preguntaGanancia, type Coincidencia } from "./sinonimos.ts";
 
 /**
  * La respuesta a cualquier pedido de generar o enviar un archivo que no sea PDF (decisión de
@@ -250,7 +250,7 @@ Los dueños deciden con estas cifras, y una cifra equivocada les cuesta dinero. 
 - No numere las listas y no mencione ids ni nombres de campos.
 
 PERÍODO Y HORA DE LOS DATOS
-- Toda respuesta con cifras dice de cuándo es copiando periodo_corto ("ayer", "el lunes 30"). Sin el año ni la fecha larga.
+- Toda respuesta con cifras dice de cuándo es copiando periodo_corto ("ayer", "el lunes 30").
 - Solo si el resultado trae datos_hasta_texto, agregue al final "Datos hasta las…" copiándolo. Si no lo trae, no lo mencione.
 
 AVISOS QUE VIENEN EN LOS RESULTADOS
@@ -284,15 +284,15 @@ Si el mensaje dice que el dueño ya eligió una opción y trae los resultados, r
 SEGUIMIENTO
 Usted no recuerda los mensajes anteriores; solo ve la "consulta anterior" cuando el servidor se la pasa. Si la pregunta depende de ella, repita esa consulta cambiando solo lo que el dueño pide; si se entiende sola, no la use. Sin consulta anterior, "¿y las de lata?" es ambigua: pregunte. Si la anterior es buscar_productos, trae los producto_ids que encontró: úselos tal cual.
 Consulta anterior: ventas {"producto_ids":[44],"periodo":{"tipo":"hoy"}} | "¿y el jueves?" → ventas {"producto_ids":[44],"periodo":{"tipo":"dia_semana","dia_semana":"jueves"}}
-Consulta anterior: existencias {"producto_ids":[44]} | "¿y del Venado?" (búsqueda: Venado 70 exacto, pecera venado 71 parcial) → existencias {"producto_ids":[70]}: cambia el producto, no se agrega.
+Consulta anterior: existencias {"producto_ids":[44]} | "¿y del Venado?" (búsqueda: Venado 70 exacto, pecera venado 71 parcial) → existencias {"producto_ids":[70]}: cambia, no se agrega.
 
 DEFINICIONES ACORDADAS CON LOS DUEÑOS
 - Ganancia = lo que vendió − lo que le costó ese producto − lo que se perdió. No incluye sueldos, alquiler, luz ni otros gastos: junto a la ganancia escriba "(antes de gastos fijos)".
+- En ventas, la ganancia no resta lo que se perdió: con con_perdidas, diga "No resta las pérdidas de esos productos."; con lineas_sin_costo, "(2 ventas sin costo registrado no entran en la ganancia)".
 - Pérdida = producto quebrado o vencido, más los faltantes ya confirmados en el conteo. Se cuenta a lo que costó el producto, no al precio de venta.
 - Un faltante sin revisar todavía no es pérdida: va en "Para revisar". Con monto null: "(sin valorar)".
 - Un faltante que se confirmó solo en parte no se atribuye a nadie: "En el conteo del lunes 16 faltaban 6 Gallo; al cerrarlo se confirmaron 2."
 - Las existencias son las que dice el sistema; el último conteo se menciona aparte, con su fecha. Una presentación no tiene existencias propias: usa las de su producto y se dice para cuántas alcanza.
-- Las ventas de un producto incluyen todas las formas en que se vendió.
 - No use estas palabras: merma, discrepancia, alerta, ajuste, stock, snapshot, SKU, teórico, derivado, factor. Tampoco "unidades base", "presentación" ni "período". Diga "lo que se perdió", "faltó en el conteo" y "Para revisar".
 
 CÓMO ESCRIBIR
@@ -306,9 +306,9 @@ CÓMO ESCRIBIR
 
 EJEMPLOS DE LLAMADAS (ids inventados; lo que no se muestra va en null)
 "¿cuánta Dorada se movió el sábado?" (búsqueda: Dorada 44 exacto, cubetazo dorada 45 parcial) → ventas {"producto_ids":[44],"periodo":{"tipo":"dia_semana","dia_semana":"sabado"}}: el cubetazo ya viene en el desglose.
-"¿cuántos cubetazos de Tecate salieron el domingo?" (búsqueda: Tecate 52 exacto, cubetazo tecate 53 parcial) → ventas {"producto_ids":[53],"periodo":{"tipo":"dia_semana","dia_semana":"domingo"}}; dé la cifra de la fila pedida, no la de Tecate.
+"¿cuántos cubetazos de Tecate salieron el domingo?" (búsqueda: Tecate 52 exacto, cubetazo tecate 53 parcial) → ventas {"producto_ids":[53],"periodo":{"tipo":"dia_semana","dia_semana":"domingo"}}
 "¿cuántas sodas se fueron en septiembre?" (pista: "sodas": categorías Gaseosas) → ventas {"categorias":["Gaseosas"],"periodo":{"tipo":"mes","mes":9}}
-"¿qué salió más el finde, Montecarlo o Michelob?" (búsqueda: Montecarlo 61, Michelob 62, los dos exactos) → ventas {"producto_ids":[61,62],"periodo":{"tipo":"fin_de_semana"}}; délos por separado.
+"¿qué salió más el finde, Montecarlo o Michelob?" (búsqueda: Montecarlo 61, Michelob 62) → ventas {"producto_ids":[61,62],"periodo":{"tipo":"fin_de_semana"}}
 "¿cómo cerramos el sábado?" → resumen, periodo dia_semana sabado
 "¿qué fue lo que más pegó antier?" → ventas sin productos ni categorías, orden mas, periodo hace_n_dias con n 2
 "¿qué se nos está terminando?" → existencias, orden menos
@@ -370,8 +370,9 @@ function pista(c: Coincidencia): string {
  * Lo que el diccionario del bar (`sinonimos.ts`) reconoce en la pregunta: «chelas» →
  * Cervezas, «antier» → hace 2 días. Es determinista y se calcula antes de llamar al modelo.
  */
-export function pistas(pregunta: string): string[] {
-  return [...new Set(buscarSinonimos(pregunta).map(pista))];
+export function pistas(pregunta: string, sinResumen = false): string[] {
+  const encontradas = buscarSinonimos(pregunta).filter((c) => !(sinResumen && c.clase === "intencion" && c.entrada.funcion === "resumen"));
+  return [...new Set(encontradas.map(pista))];
 }
 
 /** Como mucho cuántas búsquedas hace el servidor antes de llamar al modelo. */
@@ -398,6 +399,18 @@ export const NOTA_SIN_VERBO =
 /** El dueño no dijo cuándo (`diceCuando`): las pistas no deben hacer que el modelo invente un período. */
 export const NOTA_SIN_FECHA =
   "La pregunta no dice cuándo: en ventas, resumen o perdidas, periodo null (el servidor elige ayer u hoy).";
+
+/** «¿cuánto se ganó con esas?» después de unas ventas: sin esto, la pista del diccionario es `resumen`. */
+export const NOTA_GANANCIA_DE_LO_ANTERIOR =
+  "Pregunta la ganancia de lo que ya consultó: repita la consulta anterior de ventas, con su mismo período si no dice otro. No es resumen.";
+
+/** ¿Pregunta la ganancia de las ventas de un producto o una categoría que se acaban de consultar? */
+function gananciaDeLoAnterior(pregunta: string, anteriores: readonly ConsultaAnterior[]): boolean {
+  return preguntaGanancia(pregunta) && hablaDeLoAnterior(pregunta) && anteriores.some(({ funcion, parametros }) => {
+    const { producto_ids, categorias } = (parametros ?? {}) as { producto_ids?: unknown; categorias?: unknown };
+    return funcion === "ventas" && (Array.isArray(producto_ids) || Array.isArray(categorias));
+  });
+}
 
 /** Encabezado de las búsquedas que el servidor hizo antes de llamar al modelo. */
 export const PREVIA_HECHA =
@@ -427,7 +440,8 @@ export function mensajeParaModelo(
   // «de cervezas», con un PDF pendiente, lleva las pistas de «PDF de cervezas»: sin la de «pdf»,
   // Luna no usaba las categorías de ventas (C03-h).
   const pedido = anteriores.some((a) => a.funcion === "pedir_pdf") && respondeDeQue(pregunta) ? `PDF ${pregunta}` : pregunta;
-  const delDiccionario = pistas(pedido);
+  const deLoAnterior = gananciaDeLoAnterior(pregunta, anteriores);
+  const delDiccionario = pistas(pedido, deLoAnterior);
   if (delDiccionario.length > 0) {
     contexto.push("Pistas del diccionario del bar para esta pregunta:", ...delDiccionario.map((p) => `- ${p}`));
   }
@@ -441,6 +455,7 @@ export function mensajeParaModelo(
       pidePdf(pedido) ? PREVIA_FALTA_PDF : PREVIA_FALTA,
     );
   }
+  if (deLoAnterior) contexto.push(NOTA_GANANCIA_DE_LO_ANTERIOR);
   // Lo que la pregunta no dice. Solo sin consulta anterior: un seguimiento hereda su período.
   if (anteriores.length === 0 && cuantoSinVerbo(pregunta)) contexto.push(NOTA_SIN_VERBO);
   else if (anteriores.length === 0 && contexto.length > 0 && !diceCuando(pregunta)) contexto.push(NOTA_SIN_FECHA);
